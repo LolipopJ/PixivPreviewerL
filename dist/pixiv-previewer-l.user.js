@@ -8,7 +8,7 @@
 // @name:de             Pixiv Previewer L
 // @name:fr             Pixiv Previewer L
 // @namespace           https://github.com/LolipopJ/PixivPreviewer
-// @version             1.10.1-20261121
+// @version             1.10.2-20261130
 // @description         Pixiv userscript to preview illustrations, manga, and Ugoira on hover. Supports sorting by bookmarks, original image downloads with progress tracking, hiding bookmarked artworks, and local tag management.
 // @description:zh-CN   Pixiv 油猴脚本。鼠标悬停即可预览插画、漫画和动图。支持按收藏数排序、原图下载与进度追踪、隐藏已收藏作品和本地标签管理。
 // @description:zh-TW   Pixiv 油猴腳本。滑鼠懸停即可預覽插畫、漫畫與動圖。支援依收藏數排序、原圖下載與進度追蹤、隱藏已收藏作品和本地標籤管理。
@@ -20,7 +20,7 @@
 // @author              Ocrosoft, LolipopJ
 // @license             GPL-3.0-only
 // @homepageURL         https://github.com/LolipopJ/PixivPreviewer
-// @supportURL          https://github.com/LolipopJ/PixivPreviewer/issues
+// @supportURL          https://github.com/LolipopJ/PixivPreviewerL/issues
 // @compatible          chrome 107+
 // @match               *://www.pixiv.net/*
 // @grant               GM_getValue
@@ -38,9 +38,37 @@
 // @require             https://code.jquery.com/jquery-migrate-4.0.2.min.js
 // @run-at              document-start
 // ==/UserScript==
+// src/enums/index.ts
+/** 插画（漫画）作品排序类型 */
+let IllustSortType = /* @__PURE__ */ function(IllustSortType) {
+	/** @link https://www.pixiv.net/tags/%E5%A4%A9%E7%AB%A5%E3%82%A2%E3%83%AA%E3%82%B9/artworks */
+	IllustSortType[IllustSortType["TAG_ARTWORK"] = 0] = "TAG_ARTWORK";
+	/** @link https://www.pixiv.net/tags/%E5%A4%A9%E7%AB%A5%E3%82%A2%E3%83%AA%E3%82%B9/illustrations */
+	IllustSortType[IllustSortType["TAG_ILLUST"] = 1] = "TAG_ILLUST";
+	/** @link https://www.pixiv.net/tags/%E5%A4%A9%E7%AB%A5%E3%82%A2%E3%83%AA%E3%82%B9/manga */
+	IllustSortType[IllustSortType["TAG_MANGA"] = 2] = "TAG_MANGA";
+	/** @link https://www.pixiv.net/search?q=%E5%A4%A9%E7%AB%A5%E3%82%A2%E3%83%AA%E3%82%B9&s_mode=tag&type=illust_ugoira */
+	IllustSortType[IllustSortType["SEARCH_ILLUST"] = 3] = "SEARCH_ILLUST";
+	/** @link https://www.pixiv.net/search?q=%E5%A4%A9%E7%AB%A5%E3%82%A2%E3%83%AA%E3%82%B9&s_mode=tag&type=manga */
+	IllustSortType[IllustSortType["SEARCH_MANGA"] = 4] = "SEARCH_MANGA";
+	/** @link https://www.pixiv.net/bookmark_new_illust.php */
+	IllustSortType[IllustSortType["BOOKMARK_NEW"] = 5] = "BOOKMARK_NEW";
+	/** @link https://www.pixiv.net/bookmark_new_illust_r18.php */
+	IllustSortType[IllustSortType["BOOKMARK_NEW_R18"] = 6] = "BOOKMARK_NEW_R18";
+	/** @link https://www.pixiv.net/users/333556/artworks */
+	IllustSortType[IllustSortType["USER_ARTWORK"] = 7] = "USER_ARTWORK";
+	/** @link https://www.pixiv.net/users/333556/illustrations */
+	IllustSortType[IllustSortType["USER_ILLUST"] = 8] = "USER_ILLUST";
+	/** @link https://www.pixiv.net/users/49906039/manga */
+	IllustSortType[IllustSortType["USER_MANGA"] = 9] = "USER_MANGA";
+	/** @link https://www.pixiv.net/users/17435436/bookmarks/artworks */
+	IllustSortType[IllustSortType["USER_BOOKMARK"] = 10] = "USER_BOOKMARK";
+	return IllustSortType;
+}({});
+
 // src/constants/index.ts
 /** 版本号，发生改变时将会弹窗 */
-const g_version = "1.10.1";
+const g_version = "1.10.2";
 /** 默认设置 */
 const g_defaultSettings = {
 	language: "auto",
@@ -201,6 +229,22 @@ var de_default = {
 	label_sorting: "Werke werden sortiert",
 	label_nextPage: "Zur nächsten Seite",
 	label_hideFav: "Gespeicherte Werke ausblenden",
+	sort_failed: "Werke konnten nicht sortiert werden",
+	sort_listMissing: "Die zu sortierende Werkliste wurde nicht gefunden.",
+	sort_listAmbiguous: "Es wurden %1 Werklisten gefunden. Die zu sortierende Liste ist nicht eindeutig.",
+	sort_nextPageNotReady: "Die Werkliste auf der nächsten Seite wurde nicht vollständig geladen.",
+	sort_emptyWorksPage: "Pixiv hat für Seite %1 eine leere Werkliste zurückgegeben. Die Sortierung wurde abgebrochen.",
+	sort_invalidWorksResponse: "Pixiv hat die Werkliste in einem unerwarteten Format zurückgegeben.",
+	sort_reportIssue: "Problem auf GitHub melden",
+	sort_rateLimited: "Anfragelimit bei Pixiv (HTTP 429)",
+	sort_rateLimitHelp: "Pixiv hat einige Sortieranfragen begrenzt. Du kannst auf weitere Versuche warten oder die Sortierung abbrechen.",
+	sort_rateLimitRetry: "Wiederholungsversuch %1 läuft.",
+	sort_abort: "Sortierung abbrechen",
+	sort_bookmark: "Werk als Lesezeichen speichern",
+	sort_removeBookmark: "Lesezeichen entfernen",
+	sort_bookmarkFailed: "Lesezeichen konnte nicht geändert werden",
+	sort_bookmarkSignIn: "Melde dich bei Pixiv an, um Werke als Lesezeichen zu speichern.",
+	sort_bookmarkUnconfirmed: "Pixiv hat keine Lesezeichen-ID zurückgegeben.",
 	sort_getUserWorks: "Werke dieses Nutzers werden geladen…",
 	sort_getWorks: "Werke auf Seite %1 werden geladen…",
 	sort_retryWorks: "Seite %1 wird erneut geladen (Versuch %2)…",
@@ -435,6 +479,22 @@ var en_default = {
 	label_sorting: "Sorting artworks",
 	label_nextPage: "Go to the next page",
 	label_hideFav: "Hide bookmarked artworks",
+	sort_failed: "Could not sort artworks",
+	sort_listMissing: "Could not find the artwork list to sort.",
+	sort_listAmbiguous: "Found %1 artwork lists. The sort target is ambiguous.",
+	sort_nextPageNotReady: "The artwork list on the next page did not finish loading.",
+	sort_emptyWorksPage: "Pixiv returned an empty artwork list for page %1. Sorting stopped.",
+	sort_invalidWorksResponse: "Pixiv returned artwork list data in an unexpected format.",
+	sort_reportIssue: "Report this problem on GitHub",
+	sort_rateLimited: "Pixiv rate limit (HTTP 429)",
+	sort_rateLimitHelp: "Pixiv limited some sorting requests. You can wait for retries or stop sorting.",
+	sort_rateLimitRetry: "Retry attempt %1 is in progress.",
+	sort_abort: "Stop sorting",
+	sort_bookmark: "Bookmark artwork",
+	sort_removeBookmark: "Remove bookmark",
+	sort_bookmarkFailed: "Could not update bookmark",
+	sort_bookmarkSignIn: "Sign in to Pixiv to bookmark artworks.",
+	sort_bookmarkUnconfirmed: "Pixiv did not return a bookmark ID.",
 	sort_getUserWorks: "Loading this user's artworks…",
 	sort_getWorks: "Loading artworks on page %1…",
 	sort_retryWorks: "Retrying page %1 (retry %2)…",
@@ -669,6 +729,22 @@ var fr_default = {
 	label_sorting: "Tri des œuvres en cours",
 	label_nextPage: "Page suivante",
 	label_hideFav: "Masquer les œuvres en favoris",
+	sort_failed: "Impossible de trier les œuvres",
+	sort_listMissing: "La liste d’œuvres à trier est introuvable.",
+	sort_listAmbiguous: "%1 listes d’œuvres ont été trouvées. La liste à trier est ambiguë.",
+	sort_nextPageNotReady: "La liste d’œuvres de la page suivante ne s’est pas chargée complètement.",
+	sort_emptyWorksPage: "Pixiv a renvoyé une liste d’œuvres vide pour la page %1. Le tri a été arrêté.",
+	sort_invalidWorksResponse: "Pixiv a renvoyé les données de la liste d’œuvres dans un format inattendu.",
+	sort_reportIssue: "Signaler le problème sur GitHub",
+	sort_rateLimited: "Limite de requêtes Pixiv (HTTP 429)",
+	sort_rateLimitHelp: "Pixiv a limité certaines requêtes de tri. Vous pouvez attendre les nouvelles tentatives ou arrêter le tri.",
+	sort_rateLimitRetry: "Nouvelle tentative n° %1 en cours.",
+	sort_abort: "Arrêter le tri",
+	sort_bookmark: "Ajouter l’œuvre aux favoris",
+	sort_removeBookmark: "Retirer des favoris",
+	sort_bookmarkFailed: "Impossible de modifier le favori",
+	sort_bookmarkSignIn: "Connectez-vous à Pixiv pour ajouter des œuvres aux favoris.",
+	sort_bookmarkUnconfirmed: "Pixiv n’a renvoyé aucun identifiant de favori.",
 	sort_getUserWorks: "Chargement des œuvres de cet utilisateur…",
 	sort_getWorks: "Chargement des œuvres de la page %1…",
 	sort_retryWorks: "Nouvelle tentative pour la page %1 (essai %2)…",
@@ -903,6 +979,22 @@ var ja_default = {
 	label_sorting: "作品を並べ替え中",
 	label_nextPage: "次のページへ",
 	label_hideFav: "ブックマーク済みの作品を非表示",
+	sort_failed: "作品を並べ替えられませんでした",
+	sort_listMissing: "並べ替え対象の作品一覧が見つかりませんでした。",
+	sort_listAmbiguous: "作品一覧が %1 件見つかったため、並べ替え対象を特定できません。",
+	sort_nextPageNotReady: "次のページの作品一覧を読み込めませんでした。",
+	sort_emptyWorksPage: "Pixiv から %1 ページ目の作品が返されなかったため、並べ替えを中止しました。",
+	sort_invalidWorksResponse: "Pixiv が予期しない形式の作品一覧データを返しました。",
+	sort_reportIssue: "GitHub の Issue ページで報告",
+	sort_rateLimited: "Pixiv のアクセス制限（HTTP 429）",
+	sort_rateLimitHelp: "並べ替え中のリクエストが一部制限されました。再試行を待つか、並べ替えを中止できます。",
+	sort_rateLimitRetry: "%1 回目の再試行中です。",
+	sort_abort: "並べ替えを中止",
+	sort_bookmark: "作品をブックマーク",
+	sort_removeBookmark: "ブックマークを解除",
+	sort_bookmarkFailed: "ブックマークを変更できませんでした",
+	sort_bookmarkSignIn: "作品をブックマークするには Pixiv にログインしてください。",
+	sort_bookmarkUnconfirmed: "Pixiv からブックマーク ID が返されませんでした。",
 	sort_getUserWorks: "このユーザーの作品を取得中…",
 	sort_getWorks: "%1 ページ目の作品を取得中…",
 	sort_retryWorks: "%1 ページ目の作品を再取得中（%2 回目）…",
@@ -1137,6 +1229,22 @@ var ko_default = {
 	label_sorting: "작품 정렬 중",
 	label_nextPage: "다음 페이지로 이동",
 	label_hideFav: "북마크한 작품 숨기기",
+	sort_failed: "작품을 정렬하지 못했습니다",
+	sort_listMissing: "정렬할 작품 목록을 찾을 수 없습니다.",
+	sort_listAmbiguous: "작품 목록이 %1개 있어 정렬 대상을 확인할 수 없습니다.",
+	sort_nextPageNotReady: "다음 페이지의 작품 목록을 불러오지 못했습니다.",
+	sort_emptyWorksPage: "Pixiv가 %1페이지의 빈 작품 목록을 반환하여 정렬을 중단했습니다.",
+	sort_invalidWorksResponse: "Pixiv의 작품 목록 데이터 형식이 올바르지 않습니다.",
+	sort_reportIssue: "GitHub 이슈 페이지에서 문제 신고",
+	sort_rateLimited: "Pixiv 요청 제한(HTTP 429)",
+	sort_rateLimitHelp: "일부 정렬 요청이 제한되었습니다. 재시도를 기다리거나 정렬을 중단할 수 있습니다.",
+	sort_rateLimitRetry: "%1번째 재시도 중입니다.",
+	sort_abort: "정렬 중단",
+	sort_bookmark: "작품 북마크",
+	sort_removeBookmark: "북마크 해제",
+	sort_bookmarkFailed: "북마크를 변경하지 못했습니다",
+	sort_bookmarkSignIn: "작품을 북마크하려면 Pixiv에 로그인하세요.",
+	sort_bookmarkUnconfirmed: "Pixiv가 북마크 ID를 반환하지 않았습니다.",
 	sort_getUserWorks: "이 사용자의 작품을 불러오는 중…",
 	sort_getWorks: "%1페이지의 작품을 불러오는 중…",
 	sort_retryWorks: "%1페이지의 작품을 다시 불러오는 중(%2번째 재시도)…",
@@ -1371,6 +1479,22 @@ var ru_default = {
 	label_sorting: "Сортировка работ",
 	label_nextPage: "На следующую страницу",
 	label_hideFav: "Скрыть работы в закладках",
+	sort_failed: "Не удалось отсортировать работы",
+	sort_listMissing: "Не найден список работ для сортировки.",
+	sort_listAmbiguous: "Найдено несколько списков работ (%1). Не удалось определить, какой список сортировать.",
+	sort_nextPageNotReady: "Список работ на следующей странице не загрузился.",
+	sort_emptyWorksPage: "Pixiv вернул пустой список работ для страницы %1. Сортировка остановлена.",
+	sort_invalidWorksResponse: "Pixiv вернул список работ в неожиданном формате.",
+	sort_reportIssue: "Сообщить о проблеме на GitHub",
+	sort_rateLimited: "Ограничение запросов Pixiv (HTTP 429)",
+	sort_rateLimitHelp: "Pixiv ограничил часть запросов сортировки. Можно дождаться повторных попыток или остановить сортировку.",
+	sort_rateLimitRetry: "Выполняется повторная попытка № %1.",
+	sort_abort: "Остановить сортировку",
+	sort_bookmark: "Добавить работу в закладки",
+	sort_removeBookmark: "Убрать из закладок",
+	sort_bookmarkFailed: "Не удалось изменить закладку",
+	sort_bookmarkSignIn: "Войдите в Pixiv, чтобы добавлять работы в закладки.",
+	sort_bookmarkUnconfirmed: "Pixiv не вернул идентификатор закладки.",
 	sort_getUserWorks: "Загрузка работ автора…",
 	sort_getWorks: "Загрузка работ на странице %1…",
 	sort_retryWorks: "Повторная загрузка страницы %1 (попытка %2)…",
@@ -1605,6 +1729,22 @@ const zh = {
 	label_sorting: "正在排序作品",
 	label_nextPage: "前往下一页",
 	label_hideFav: "隐藏已收藏作品",
+	sort_failed: "作品排序失败",
+	sort_listMissing: "找不到可排序的作品列表。",
+	sort_listAmbiguous: "找到 %1 个作品列表，无法确定要排序的列表。",
+	sort_nextPageNotReady: "下一页的作品列表未能完成渲染。",
+	sort_emptyWorksPage: "Pixiv 第 %1 页的作品接口返回了空列表，排序已中止。",
+	sort_invalidWorksResponse: "作品接口返回的数据格式异常。",
+	sort_reportIssue: "前往 GitHub Issue 页反馈",
+	sort_rateLimited: "Pixiv 请求限流（HTTP 429）",
+	sort_rateLimitHelp: "部分排序请求被限流。你可以等待重试，或中断本次排序。",
+	sort_rateLimitRetry: "正在进行第 %1 次重试。",
+	sort_abort: "中断排序",
+	sort_bookmark: "收藏作品",
+	sort_removeBookmark: "取消收藏",
+	sort_bookmarkFailed: "修改收藏失败",
+	sort_bookmarkSignIn: "请登录 Pixiv 后再收藏作品。",
+	sort_bookmarkUnconfirmed: "Pixiv 未返回收藏编号。",
 	sort_getUserWorks: "正在获取当前用户的作品…",
 	sort_getWorks: "正在获取第 %1 页作品…",
 	sort_retryWorks: "正在重新获取第 %1 页作品（第 %2 次重试）…",
@@ -1839,6 +1979,22 @@ var zh_tw_default = {
 	label_sorting: "正在排序作品",
 	label_nextPage: "前往下一頁",
 	label_hideFav: "隱藏已收藏作品",
+	sort_failed: "作品排序失敗",
+	sort_listMissing: "找不到可排序的作品清單。",
+	sort_listAmbiguous: "找到 %1 個作品清單，無法確定要排序的清單。",
+	sort_nextPageNotReady: "下一頁的作品清單未能完成顯示。",
+	sort_emptyWorksPage: "Pixiv 第 %1 頁的作品介面傳回空清單，排序已中止。",
+	sort_invalidWorksResponse: "作品介面傳回的資料格式異常。",
+	sort_reportIssue: "前往 GitHub Issue 頁回報問題",
+	sort_rateLimited: "Pixiv 請求頻率受限（HTTP 429）",
+	sort_rateLimitHelp: "部分排序請求受到頻率限制。你可以等待重試，或中斷這次排序。",
+	sort_rateLimitRetry: "正在進行第 %1 次重試。",
+	sort_abort: "中斷排序",
+	sort_bookmark: "收藏作品",
+	sort_removeBookmark: "取消收藏",
+	sort_bookmarkFailed: "變更收藏失敗",
+	sort_bookmarkSignIn: "請登入 Pixiv 後再收藏作品。",
+	sort_bookmarkUnconfirmed: "Pixiv 未傳回收藏編號。",
 	sort_getUserWorks: "正在取得目前使用者的作品…",
 	sort_getWorks: "正在取得第 %1 頁作品…",
 	sort_retryWorks: "正在重新取得第 %1 頁作品（第 %2 次重試）…",
@@ -3234,9 +3390,18 @@ var stop_default = "<svg\r\n  xmlns=\"http://www.w3.org/2000/svg\"\r\n  viewBox=
 var trash_default = "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n  aria-hidden=\"true\"\n  focusable=\"false\"\n>\n  <path d=\"M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7\" />\n</svg>";
 
 // src/utils/utils.ts
-const pause = (ms) => {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-};
+const pause = (ms, signal) => new Promise((resolve, reject) => {
+	signal?.throwIfAborted();
+	const abort = () => {
+		clearTimeout(timer);
+		reject(signal?.reason);
+	};
+	const timer = setTimeout(() => {
+		signal?.removeEventListener("abort", abort);
+		resolve();
+	}, ms);
+	signal?.addEventListener("abort", abort, { once: true });
+});
 const convertObjectKeysFromSnakeToCamel = (obj) => {
 	function snakeToCamel(snake) {
 		return snake.replace(/_([a-z])/g, (result) => result[1].toUpperCase());
@@ -3324,22 +3489,38 @@ const request = (options) => {
 		}
 	});
 };
+const requestAttempt = (options, signal) => {
+	signal?.throwIfAborted();
+	const pending = request(options);
+	if (!signal) return pending;
+	let abort;
+	return new Promise((resolve, reject) => {
+		abort = () => {
+			reject(signal.reason);
+			pending.abort();
+		};
+		signal.addEventListener("abort", abort, { once: true });
+		pending.then(resolve, reject);
+	}).finally(() => signal.removeEventListener("abort", abort));
+};
 const requestWithRetry = async (options) => {
-	const { retryDelay, maxRetryTimes, onRetry, ...restOptions } = options;
+	const { retryDelay, maxRetryTimes, onRetry, onRateLimit, signal, ...restOptions } = options;
 	const maxAttempts = maxRetryTimes === void 0 ? getSettings().requestMaxAttempts ?? 1e400 : maxRetryTimes ?? 1e400;
 	let response;
 	let attempts = 0;
 	while (attempts < maxAttempts) {
-		response = await request(restOptions);
+		response = await requestAttempt(restOptions, signal);
+		signal?.throwIfAborted();
 		if (response.status === 200) {
 			if (!response.response.error) return response;
 		}
 		attempts += 1;
-		if (attempts >= maxAttempts) break;
-		onRetry?.(response, attempts);
-		await pause(retryDelay ?? getSettings().requestRetryIntervalMs);
+		const willRetry = attempts < maxAttempts;
+		if (response.status === 429 && onRateLimit) onRateLimit(willRetry ? attempts : attempts - 1);
+		else if (willRetry) onRetry?.(response, attempts);
+		if (willRetry) await pause(retryDelay ?? getSettings().requestRetryIntervalMs, signal);
 	}
-	throw new Error(`Request for ${restOptions.url} failed: ${response?.responseText}`);
+	throw Object.assign(/* @__PURE__ */ new Error(`Request for ${restOptions.url} failed (HTTP ${response?.status}): ${response?.responseText}`), { status: response?.status });
 };
 
 // src/services/download.ts
@@ -3355,6 +3536,7 @@ const abortedAttempts = /* @__PURE__ */ new Set();
 const legacyTimeoutOverrides = /* @__PURE__ */ new Map();
 let downloads;
 let heartbeat;
+const MAX_REMOVED_IDS = 1e3;
 const getEffectiveOwnerTimeoutMs = (record, defaultTimeoutMs) => {
 	if (record.status !== "downloading") {
 		legacyTimeoutOverrides.delete(record.id);
@@ -3366,14 +3548,15 @@ const getEffectiveOwnerTimeoutMs = (record, defaultTimeoutMs) => {
 	legacyTimeoutOverrides.delete(record.id);
 	return defaultTimeoutMs;
 };
+/** 生成严格递增的时间戳，避免同毫秒状态变更在合并时被旧快照覆盖 */
+const nextTimestamp = (prev) => Math.max(Date.now(), (prev ?? 0) + 1);
 /** 清除记录上的下载归属信息 */
 const releaseOwnership = (record) => {
 	delete record.owner;
-	record.updatedAt = Date.now();
+	record.updatedAt = nextTimestamp(record.updatedAt);
 };
-/** 读取存储中由各标签页共享的下载记录 */
-const readStoredDownloads = () => {
-	const saved = GM_getValue(STORAGE_KEY, []);
+/** 校验并规范化存储中的下载记录 */
+const parseStoredDownloads = (saved) => {
 	if (!Array.isArray(saved)) return [];
 	const now = Date.now();
 	const defaultTimeoutMs = getSettings().downloadOwnerTimeoutMs;
@@ -3397,26 +3580,37 @@ const readStoredDownloads = () => {
 		if (typeof item.error === "string") record.error = item.error;
 		if (typeof item.owner === "string") record.owner = item.owner;
 		if (Number.isFinite(item.updatedAt)) record.updatedAt = item.updatedAt;
-		if (record.status === "downloading" && (!record.owner || record.updatedAt === void 0 || now - record.updatedAt > getEffectiveOwnerTimeoutMs(record, defaultTimeoutMs))) {
-			record.status = "interrupted";
-			releaseOwnership(record);
-			legacyTimeoutOverrides.delete(record.id);
-		} else if (record.status !== "downloading") legacyTimeoutOverrides.delete(record.id);
+		if (record.status === "downloading") {
+			const effectiveTimeoutMs = getEffectiveOwnerTimeoutMs(record, defaultTimeoutMs);
+			if (!record.owner || record.updatedAt === void 0 || now - record.updatedAt > effectiveTimeoutMs) {
+				record.status = "interrupted";
+				delete record.owner;
+				record.updatedAt = record.updatedAt === void 0 ? 0 : Math.min(now - 1, record.updatedAt + effectiveTimeoutMs);
+				legacyTimeoutOverrides.delete(record.id);
+			}
+		} else legacyTimeoutOverrides.delete(record.id);
 		return record;
 	});
 };
-/** 本标签页已删除的记录，避免合并存储快照时被旧数据带回 */
+/** 读取存储中由各标签页共享的下载记录 */
+const readStoredDownloads = () => parseStoredDownloads(GM_getValue(STORAGE_KEY, []));
+/** 本标签页已删除或淘汰的记录，避免合并存储快照时被其他标签页旧数据带回 */
 const removedIds = /* @__PURE__ */ new Set();
-/** 其他标签页写入存储后置为 `true`，下次落盘前才需要重新读取 */
-let remoteChangePending = false;
+const markRemoved = (id) => {
+	removedIds.delete(id);
+	removedIds.add(id);
+	if (removedIds.size > MAX_REMOVED_IDS) {
+		const oldest = removedIds.values().next().value;
+		if (oldest !== void 0) removedIds.delete(oldest);
+	}
+};
 /**
 * 合并存储快照与本地记录：按更新时间取较新状态，本标签页进行中的下载始终以本地对象为准。
-* `allowDelete` 用于同步其他标签页的删除操作。
 */
-const applyStored = (stored, allowDelete) => {
+const applyStored = (stored) => {
 	const remote = stored.filter((record) => !removedIds.has(record.id));
 	if (!downloads) {
-		downloads = remote;
+		downloads = remote.sort((a, b) => b.createdAt - a.createdAt);
 		return;
 	}
 	const remoteById = new Map(remote.map((record) => [record.id, record]));
@@ -3427,18 +3621,15 @@ const applyStored = (stored, allowDelete) => {
 			continue;
 		}
 		const remoteRecord = remoteById.get(record.id);
-		if (!remoteRecord) {
-			if (!allowDelete) result.push(record);
-			continue;
-		}
-		result.push((remoteRecord.updatedAt ?? 0) >= (record.updatedAt ?? 0) ? remoteRecord : record);
+		if (!remoteRecord) continue;
+		result.push((remoteRecord.updatedAt ?? 0) > (record.updatedAt ?? 0) ? remoteRecord : record);
 	}
 	const known = new Set(result.map((record) => record.id));
 	for (const record of remote) if (!known.has(record.id)) result.push(record);
 	downloads = result.sort((a, b) => b.createdAt - a.createdAt);
 };
-const syncFromStorage = (allowDelete = false) => {
-	applyStored(readStoredDownloads(), allowDelete);
+const syncFromStorage = () => {
+	applyStored(readStoredDownloads());
 };
 /** 记录数超出上限时，移除最早的已完成记录和最早的待重试记录 */
 const trimDownloads = () => {
@@ -3457,7 +3648,7 @@ const trimDownloads = () => {
 			counts[type] += 1;
 			return true;
 		}
-		removedIds.add(record.id);
+		markRemoved(record.id);
 		return false;
 	});
 	if (kept.length === downloads.length) return;
@@ -3477,16 +3668,12 @@ const publish = (persist = true) => {
 		const now = Date.now();
 		for (const record of downloads ?? []) if (record.status === "downloading" && attempts.has(record.id)) {
 			record.owner = TAB_ID;
-			record.updatedAt = now;
+			record.updatedAt = Math.max(now, record.updatedAt ?? 0);
 		}
-		if (remoteChangePending) {
-			remoteChangePending = false;
-			if (downloads) applyStored(readStoredDownloads(), true);
-		}
+		if (downloads) applyStored(readStoredDownloads());
 		trimDownloads();
 		try {
-			GM_setValue(STORAGE_KEY, downloads);
-			removedIds.clear();
+			GM_setValue(STORAGE_KEY, structuredClone(downloads ?? []));
 		} catch (error) {
 			iLog.e("保存下载记录失败：", error);
 		}
@@ -3553,11 +3740,12 @@ subscribeSettings((next, prev) => {
 		ensureHeartbeat();
 	}
 });
-GM_addValueChangeListener(STORAGE_KEY, (_key, _oldValue, _newValue, remote) => {
+GM_addValueChangeListener(STORAGE_KEY, (_key, _oldValue, newValue, remote) => {
 	if (!remote) return;
-	remoteChangePending = true;
-	syncFromStorage(true);
-	publish(false);
+	const remoteRecords = parseStoredDownloads(newValue);
+	const resurrected = remoteRecords.some((record) => removedIds.has(record.id));
+	applyStored(remoteRecords);
+	publish(resurrected);
 });
 const getDownloads = () => {
 	if (!downloads) {
@@ -3622,7 +3810,7 @@ const startDownload = (record, options = {}) => {
 	record.loaded = 0;
 	record.total = 0;
 	record.owner = TAB_ID;
-	record.updatedAt = Date.now();
+	record.updatedAt = nextTimestamp(record.updatedAt);
 	delete record.completedAt;
 	delete record.error;
 	const attempt = Symbol();
@@ -3761,33 +3949,42 @@ const retryDownload = (id) => {
 	syncFromStorage();
 	const record = downloads.find((item) => item.id === id);
 	if (record?.status === "failed" || record?.status === "interrupted") startDownload(record);
+	else publish(false);
 };
 /** 移除指定的失败或中断下载记录 */
 const removeDownload = (id) => {
 	getDownloads();
-	syncFromStorage(true);
+	syncFromStorage();
 	const record = downloads.find((item) => item.id === id);
 	if (record?.status !== "failed" && record?.status !== "interrupted") {
 		publish(false);
 		return;
 	}
-	removedIds.add(id);
+	markRemoved(id);
 	downloads = downloads.filter((item) => item.id !== id);
 	publish();
 };
 const clearCompletedDownloads = () => {
 	getDownloads();
-	syncFromStorage(true);
+	syncFromStorage();
 	const removed = downloads.filter((record) => record.status === "completed");
-	for (const record of removed) removedIds.add(record.id);
+	if (!removed.length) {
+		publish(false);
+		return;
+	}
+	for (const record of removed) markRemoved(record.id);
 	downloads = downloads.filter((record) => record.status !== "completed");
 	publish();
 };
 const ignoreRetryableDownloads = () => {
 	getDownloads();
-	syncFromStorage(true);
+	syncFromStorage();
 	const removed = downloads.filter((record) => record.status === "failed" || record.status === "interrupted");
-	for (const record of removed) removedIds.add(record.id);
+	if (!removed.length) {
+		publish(false);
+		return;
+	}
+	for (const record of removed) markRemoved(record.id);
 	downloads = downloads.filter((record) => record.status !== "failed" && record.status !== "interrupted");
 	publish();
 };
@@ -3804,19 +4001,21 @@ window.addEventListener("pagehide", (event) => {
 });
 document.addEventListener("visibilitychange", () => {
 	if (document.visibilityState !== "visible") return;
-	syncFromStorage(true);
+	syncFromStorage();
 	publish(false);
 });
 window.addEventListener("pageshow", (event) => {
 	if (!event.persisted) return;
 	attempts.clear();
 	requests.clear();
+	syncFromStorage();
+	let changed = false;
 	for (const record of downloads ?? []) if (record.status === "downloading" && record.owner === TAB_ID) {
 		record.status = "interrupted";
 		releaseOwnership(record);
+		changed = true;
 	}
-	syncFromStorage(true);
-	publish();
+	publish(changed);
 });
 
 // src/utils/dom.ts
@@ -3858,6 +4057,7 @@ const waitFor = (probe, action, { interval, maxAttempts, onGiveUp } = {}) => {
 	const probeInterval = interval ?? settings.domProbeIntervalMs;
 	const probeMaxAttempts = maxAttempts ?? settings.domProbeMaxAttempts;
 	let attempt = 1;
+	let timer;
 	const step = () => {
 		const value = probe();
 		if (value) {
@@ -3869,7 +4069,7 @@ const waitFor = (probe, action, { interval, maxAttempts, onGiveUp } = {}) => {
 			return;
 		}
 		attempt += 1;
-		setTimeout(deferredStep, probeInterval);
+		timer = setTimeout(deferredStep, probeInterval);
 	};
 	/**
 	* 后续尝试在定时器中执行，异常无法传播回调用方，只能就地记录并停止。
@@ -3883,6 +4083,7 @@ const waitFor = (probe, action, { interval, maxAttempts, onGiveUp } = {}) => {
 		}
 	};
 	step();
+	return () => clearTimeout(timer);
 };
 
 // src/features/downloads.ts
@@ -5352,6 +5553,7 @@ const pendingIllustrationDetails = createPendingPromiseCache();
 const requestIllustrationDetails = async (id, retry) => {
 	const requestUrl = `/touch/ajax/illust/details?illust_id=${id}`;
 	const getIllustDetailsRes = retry ? await requestWithRetry({
+		...retry,
 		url: requestUrl,
 		onRetry: (response, retryTimes) => {
 			iLog.w(`Get illustration details via api \`${requestUrl}\` failed:`, response, `${retryTimes} times retrying...`);
@@ -5368,31 +5570,43 @@ const requestIllustrationDetails = async (id, retry) => {
 * @param maxStale 可变字段的额外容忍时长（毫秒）。预览等不要求收藏数实时的场景
 * 可以传入更大的值，减少重复请求。
 */
-const getIllustrationDetailsWithCache = (id, retry = false, { maxStale = 0 } = {}) => pendingIllustrationDetails.run(`${id}|${retry}|${maxStale}`, async () => {
-	const { illustrationMutableCacheTtlMs } = getSettings();
-	const cached = await getCachedIllustrationDetails(id, Date.now(), illustrationMutableCacheTtlMs + maxStale);
-	if (cached?.mutableFresh) {
-		iLog.d(`Use cached details of illustration ${id}`, cached.details);
-		return cached.details;
-	}
-	try {
-		const illustDetails = await requestIllustrationDetails(id, retry);
-		if (illustDetails) {
-			cacheIllustrationDetails([illustDetails]);
-			return illustDetails;
+const getIllustrationDetailsWithCache = (id, { maxStale = 0, retry } = {}) => {
+	const signal = retry?.signal;
+	const getDetails = async () => {
+		signal?.throwIfAborted();
+		const { illustrationMutableCacheTtlMs } = getSettings();
+		const cached = await getCachedIllustrationDetails(id, Date.now(), illustrationMutableCacheTtlMs + maxStale);
+		signal?.throwIfAborted();
+		if (cached?.mutableFresh) {
+			iLog.d(`Use cached details of illustration ${id}`, cached.details);
+			return cached.details;
 		}
-	} catch (error) {
-		iLog.w(`Failed to fetch details of illustration ${id}:`, error);
-	}
-	if (cached) {
-		iLog.d(`Use stale cached details of illustration ${id}`, cached.details);
-		return cached.details;
-	}
-	return null;
-});
+		try {
+			const illustDetails = await requestIllustrationDetails(id, retry);
+			signal?.throwIfAborted();
+			if (illustDetails) {
+				cacheIllustrationDetails([illustDetails]);
+				return illustDetails;
+			}
+		} catch (error) {
+			signal?.throwIfAborted();
+			if (!(retry?.onRateLimit && error instanceof Error && "status" in error && error.status === 429)) iLog.w(`Failed to fetch details of illustration ${id}:`, error);
+		}
+		if (cached) {
+			iLog.d(`Use stale cached details of illustration ${id}`, cached.details);
+			return cached.details;
+		}
+		return null;
+	};
+	return retry ? getDetails() : pendingIllustrationDetails.run(`${id}|${maxStale}`, getDetails);
+};
 /** 获取用户发布的所有作品，按照发布时间倒叙 */
-const getUserIllustrations = async (userId) => {
-	const responseData = (await request({ url: `/ajax/user/${userId}/profile/all?sensitiveFilterMode=userSetting&lang=zh` })).response.body;
+const getUserIllustrations = async (userId, controls) => {
+	const responseData = (await requestWithRetry({
+		...controls,
+		maxRetryTimes: 1,
+		url: `/ajax/user/${userId}/profile/all?sensitiveFilterMode=userSetting&lang=zh`
+	})).response.body;
 	const illusts = Object.keys(responseData.illusts).reverse();
 	const manga = Object.keys(responseData.manga).reverse();
 	return {
@@ -5448,7 +5662,8 @@ const writeUserIllustrationsCache = (userId, illustrations) => {
 	}
 };
 /** 从 Session Storage 或接口获取指定用户的作品列表 */
-const getUserIllustrationsWithCache = async (userId, { onRequesting } = {}) => {
+const getUserIllustrationsWithCache = async (userId, { onRequesting, ...controls }) => {
+	controls.signal?.throwIfAborted();
 	const cached = readUserIllustrationsCache(userId);
 	if (cached) return {
 		illusts: cached.illusts,
@@ -5456,7 +5671,7 @@ const getUserIllustrationsWithCache = async (userId, { onRequesting } = {}) => {
 		artworks: cached.artworks
 	};
 	onRequesting?.();
-	const userIllustrations = await getUserIllustrations(userId);
+	const userIllustrations = await getUserIllustrations(userId, controls);
 	writeUserIllustrationsCache(userId, userIllustrations);
 	return userIllustrations;
 };
@@ -6169,7 +6384,7 @@ const loadIllustPreview = () => {
 				iLog.i("动图预览已禁用，跳过");
 				return;
 			}
-			const illustDetailsPromise = getIllustrationDetailsWithCache(illustId, false, { maxStale: settings.previewDetailsMaxStaleMs }).catch((error) => {
+			const illustDetailsPromise = getIllustrationDetailsWithCache(illustId, { maxStale: settings.previewDetailsMaxStaleMs }).catch((error) => {
 				iLog.e(`An error occurred while fetching illustration details of ${illustId}: ${error}`);
 				return null;
 			});
@@ -7875,26 +8090,200 @@ const openSettingsPanel = () => {
 	activePanel.focus();
 };
 
+// src/icons/play.svg
+var play_default = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg viewBox=\"0 0 24 24\"\n     style=\"width: 48px; height: 48px; stroke: none; line-height: 0; font-size: 0px; vertical-align: middle;\">\n    <circle cx=\"12\"\n            cy=\"12\"\n            r=\"10\"\n            style=\"fill: rgba(0, 0, 0, 0.32);\" />\n    <path d=\"M9,8.74841664 L9,15.2515834 C9,15.8038681 9.44771525,16.2515834 10,16.2515834&#xA;C10.1782928,16.2515834 10.3533435,16.2039156 10.5070201,16.1135176 L16.0347118,12.8619342&#xA;C16.510745,12.5819147 16.6696454,11.969013 16.3896259,11.4929799&#xA;C16.3034179,11.3464262 16.1812655,11.2242738 16.0347118,11.1380658 L10.5070201,7.88648243&#xA;C10.030987,7.60646294 9.41808527,7.76536339 9.13806578,8.24139652&#xA;C9.04766776,8.39507316 9,8.57012386 9,8.74841664 Z\"\n          style=\"fill: rgb(245, 245, 245);\" />\n</svg>";
+
 // src/icons/heart.svg
 var heart_default = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg viewBox=\"0 0 32 32\"\n     width=\"32\"\n     height=\"32\">\n    <path d=\"&#xA;M21,5.5 C24.8659932,5.5 28,8.63400675 28,12.5 C28,18.2694439 24.2975093,23.1517313 17.2206059,27.1100183&#xA;C16.4622493,27.5342993 15.5379984,27.5343235 14.779626,27.110148 C7.70250208,23.1517462 4,18.2694529 4,12.5&#xA;C4,8.63400691 7.13400681,5.5 11,5.5 C12.829814,5.5 14.6210123,6.4144028 16,7.8282366&#xA;C17.3789877,6.4144028 19.170186,5.5 21,5.5 Z\" />\n    <path d=\"M16,11.3317089 C15.0857201,9.28334665 13.0491506,7.5 11,7.5&#xA;C8.23857625,7.5 6,9.73857647 6,12.5 C6,17.4386065 9.2519779,21.7268174 15.7559337,25.3646328&#xA;C15.9076021,25.4494645 16.092439,25.4494644 16.2441073,25.3646326 C22.7480325,21.7268037 26,17.4385986 26,12.5&#xA;C26,9.73857625 23.7614237,7.5 21,7.5 C18.9508494,7.5 16.9142799,9.28334665 16,11.3317089 Z\"\n          style=\"fill: #fafafa;\" />\n</svg>";
 
 // src/icons/heart-filled.svg
 var heart_filled_default = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg viewBox=\"0 0 32 32\"\n     width=\"32\"\n     height=\"32\">\n    <path d=\"&#xA;M21,5.5 C24.8659932,5.5 28,8.63400675 28,12.5 C28,18.2694439 24.2975093,23.1517313 17.2206059,27.1100183&#xA;C16.4622493,27.5342993 15.5379984,27.5343235 14.779626,27.110148 C7.70250208,23.1517462 4,18.2694529 4,12.5&#xA;C4,8.63400691 7.13400681,5.5 11,5.5 C12.829814,5.5 14.6210123,6.4144028 16,7.8282366&#xA;C17.3789877,6.4144028 19.170186,5.5 21,5.5 Z\" />\n    <path d=\"M16,11.3317089 C15.0857201,9.28334665 13.0491506,7.5 11,7.5&#xA;C8.23857625,7.5 6,9.73857647 6,12.5 C6,17.4386065 9.2519779,21.7268174 15.7559337,25.3646328&#xA;C15.9076021,25.4494645 16.092439,25.4494644 16.2441073,25.3646326 C22.7480325,21.7268037 26,17.4385986 26,12.5&#xA;C26,9.73857625 23.7614237,7.5 21,7.5 C18.9508494,7.5 16.9142799,9.28334665 16,11.3317089 Z\"\n          style=\"fill: #dc2626;\" />\n</svg>";
 
-// src/icons/play.svg
-var play_default = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg viewBox=\"0 0 24 24\"\n     style=\"width: 48px; height: 48px; stroke: none; line-height: 0; font-size: 0px; vertical-align: middle;\">\n    <circle cx=\"12\"\n            cy=\"12\"\n            r=\"10\"\n            style=\"fill: rgba(0, 0, 0, 0.32);\" />\n    <path d=\"M9,8.74841664 L9,15.2515834 C9,15.8038681 9.44771525,16.2515834 10,16.2515834&#xA;C10.1782928,16.2515834 10.3533435,16.2039156 10.5070201,16.1135176 L16.0347118,12.8619342&#xA;C16.510745,12.5819147 16.6696454,11.969013 16.3896259,11.4929799&#xA;C16.3034179,11.3464262 16.1812655,11.2242738 16.0347118,11.1380658 L10.5070201,7.88648243&#xA;C10.030987,7.60646294 9.41808527,7.76536339 9.13806578,8.24139652&#xA;C9.04766776,8.39507316 9,8.57012386 9,8.74841664 Z\"\n          style=\"fill: rgb(245, 245, 245);\" />\n</svg>";
+// src/services/bookmark.ts
+const postBookmark = async (action, data) => {
+	const rawPageData = document.getElementById("__NEXT_DATA__")?.textContent;
+	const props = (rawPageData ? JSON.parse(rawPageData) : void 0)?.props?.pageProps;
+	if (!props?.isLoggedIn || !props.serverSerializedPreloadedState) throw new Error(texts.sort_bookmarkSignIn);
+	const token = JSON.parse(props.serverSerializedPreloadedState).api?.token;
+	if (!token) throw new Error(texts.sort_bookmarkSignIn);
+	const response = await request({
+		url: `/ajax/illusts/bookmarks/${action}`,
+		method: "POST",
+		headers: {
+			"Content-Type": typeof data === "string" ? "application/json" : "application/x-www-form-urlencoded;charset=UTF-8",
+			"x-csrf-token": token,
+			...props.gaUserData?.userId ? { "x-user-id": String(props.gaUserData.userId) } : {}
+		},
+		data: data.toString()
+	});
+	const result = response.response;
+	if (response.status !== 200 || !result || result.error) throw new Error(result?.message || `HTTP ${response.status}`);
+	return result.body;
+};
+const addBookmark = async (illustId) => {
+	const result = await postBookmark("add", JSON.stringify({
+		illust_id: illustId,
+		restrict: 0,
+		comment: "",
+		tags: []
+	}));
+	if (!result?.last_bookmark_id) throw new Error(texts.sort_bookmarkUnconfirmed);
+	return String(result.last_bookmark_id);
+};
+const deleteBookmark = async (bookmarkId) => {
+	await postBookmark("delete", new URLSearchParams({ bookmark_id: bookmarkId }));
+};
+
+// src/features/sort-notice.ts
+const SORT_ERROR_PANEL_ID = "pp-sort-error";
+const SORT_RATE_LIMIT_PANEL_ID = "pp-sort-rate-limit";
+const showSortNotice = (id, title, message, actions) => {
+	injectStyle(`
+      .pp-sort-notice {
+        position: fixed; right: 20px; bottom: 20px; z-index: 100002;
+        width: min(400px, calc(100vw - 40px)); max-height: calc(100vh - 40px);
+        box-sizing: border-box; padding: 14px 16px; overflow: auto;
+        overflow-wrap: anywhere; font: 14px/1.5 sans-serif;
+        color-scheme: light dark; background: Canvas; color: CanvasText;
+        border: 1px solid GrayText; border-radius: 12px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, .24);
+      }
+      #${SORT_RATE_LIMIT_PANEL_ID} { z-index: 100003; }
+      .pp-sort-notice p { margin: 6px 0 12px; }
+      .pp-sort-notice footer {
+        display: flex; align-items: center; flex-wrap: wrap;
+        justify-content: space-between; gap: 8px;
+      }
+      .pp-sort-notice a { color: LinkText; text-decoration: underline; }
+      .pp-sort-notice button {
+        padding: 4px 8px; border: 1px solid GrayText; border-radius: 6px;
+        background: Canvas; color: inherit; font: inherit; cursor: pointer;
+      }
+      .pp-sort-notice :is(a, button):focus-visible {
+        outline: 2px solid Highlight; outline-offset: 2px;
+      }
+    `, "pp-sort-notice-style");
+	$(`#${id}`).remove();
+	const alert = $("<div>").attr("role", "alert");
+	const panel = $("<aside>").attr("id", id).addClass("pp-sort-notice").append(alert, $("<footer>").append(actions)).appendTo("body");
+	alert.append($("<strong>").text(title), $("<p>").text(message));
+	return panel;
+};
+const showSortError = (error, title = texts.sort_failed, returnFocus = document.getElementById(SORT_BUTTON_ID)) => {
+	const message = error instanceof Error ? error.message : String(error);
+	const close = () => {
+		const hadFocus = panel.get(0)?.contains(document.activeElement);
+		panel.remove();
+		if (hadFocus) returnFocus?.focus();
+	};
+	const issueLink = $("<a>").attr({
+		href: "https://github.com/LolipopJ/PixivPreviewerL/issues",
+		target: "_blank",
+		rel: "noopener noreferrer"
+	}).text(texts.sort_reportIssue);
+	const closeButton = $("<button>").attr("type", "button").text(texts.close).on("click", close);
+	const panel = showSortNotice(SORT_ERROR_PANEL_ID, title, message, issueLink.add(closeButton));
+	panel.on("keydown", (event) => {
+		if (event.key !== "Escape") return;
+		event.preventDefault();
+		event.stopPropagation();
+		close();
+	});
+};
+const showSortRateLimit = (abort) => {
+	const button = $("<button>").attr("type", "button").text(texts.sort_abort).on("click", () => {
+		const hadFocus = button.is(":focus");
+		abort();
+		panel.remove();
+		if (hadFocus) document.getElementById(SORT_BUTTON_ID)?.focus();
+	});
+	const panel = showSortNotice(SORT_RATE_LIMIT_PANEL_ID, texts.sort_rateLimited, texts.sort_rateLimitHelp, button);
+	return {
+		setRetryTimes: (retryTimes) => panel.find("p").text(`${texts.sort_rateLimitHelp} ${formatText(texts.sort_rateLimitRetry, retryTimes)}`),
+		remove: () => panel.remove()
+	};
+};
+
+// src/features/sort-bookmark.ts
+const createSortBookmarkButton = (illustId, initialBookmarkId, onToggle) => {
+	injectStyle(`
+      .pp-sort-bookmark {
+        position: absolute; right: 4px; bottom: 4px;
+        display: grid; place-items: end center; width: 36px; height: 36px;
+        padding: 0; border: 0; border-radius: 50%;
+        background: transparent; cursor: pointer;
+      }
+      .pp-sort-bookmark:disabled { cursor: wait; opacity: .65; }
+      .pp-sort-bookmark:focus-visible { outline: 2px solid #0096fa; }
+      .pp-sort-bookmark svg {
+        display: block; width: 32px; height: 32px;
+        /* 补偿 SVG 底部留白，使爱心图案的底边与收藏数对齐。 */
+        transform: translateY(4.6px);
+      }
+    `, "pp-sort-bookmark-style");
+	let bookmarkId = initialBookmarkId;
+	const button = $("<button>").attr({
+		type: "button",
+		"aria-label": texts.sort_bookmark
+	}).addClass("pp-sort-bookmark");
+	const render = () => {
+		button.attr({
+			"aria-pressed": String(Boolean(bookmarkId)),
+			title: bookmarkId ? texts.sort_removeBookmark : texts.sort_bookmark
+		}).html(bookmarkId ? heart_filled_default : heart_default).find("svg").attr("aria-hidden", "true");
+	};
+	render();
+	button.on("click", async (event) => {
+		event.stopPropagation();
+		if (button.prop("disabled")) return;
+		button.prop("disabled", true).attr("aria-busy", "true");
+		try {
+			if (bookmarkId) {
+				await deleteBookmark(bookmarkId);
+				bookmarkId = void 0;
+			} else bookmarkId = await addBookmark(illustId);
+			render();
+			onToggle(Boolean(bookmarkId));
+			deleteCachedIllustrationDetails([illustId]);
+		} catch (error) {
+			iLog.e("Failed to change bookmark for illustration:", illustId, error);
+			const element = button.get(0);
+			if (element?.isConnected) showSortError(error, texts.sort_bookmarkFailed, element);
+		} finally {
+			button.prop("disabled", false).removeAttr("aria-busy");
+		}
+	});
+	return button;
+};
 
 // src/features/sort.ts
 const BOOKMARK_USER_PAGE_ILLUSTRATION_LIST_SELECTOR = "ul.sc-e967f3f1-1.cEOodl";
 const USER_TYPE_ARTWORKS_PER_PAGE = 48;
+const ARTWORK_LINK_SELECTOR = "a[href*=\"/artworks/\"]";
+const NEXT_SORT_PAGE_STORAGE_KEY = "PIXIV_PREVIEWER_L_NEXT_SORT_PAGE";
+const getSortPathname = (url) => url.pathname.replace(/^\/en(?=\/)/, "");
+const getSortPageKey = (url) => {
+	const params = new URLSearchParams(url.search);
+	params.sort();
+	return `${getSortPathname(url)}?${params}`;
+};
+const takeNextSortPage = () => {
+	try {
+		const pageKey = sessionStorage.getItem(NEXT_SORT_PAGE_STORAGE_KEY);
+		if (pageKey !== null) sessionStorage.removeItem(NEXT_SORT_PAGE_STORAGE_KEY);
+		return pageKey;
+	} catch (error) {
+		iLog.w("Failed to read pending artwork sort page:", error);
+		return null;
+	}
+};
 const parseExcludedTags = (raw) => raw.split(",").map((tag) => tag.trim().toLowerCase()).filter(Boolean);
 let isInitialized = false;
-const loadIllustSort = () => {
+const loadIllustSort = (setButtonsVisible) => {
 	if (isInitialized) return;
 	class IllustSorter {
 		type;
 		illustrations = [];
-		sorting = false;
 		nextSortPage;
 		listElement = $();
 		progressElement = $();
@@ -7903,56 +8292,45 @@ const loadIllustSort = () => {
 		get sortButtonElement() {
 			return $(`#${SORT_BUTTON_ID}`);
 		}
-		reset({ type }) {
-			try {
-				this.type = type;
-				this.illustrations = [];
-				this.sorting = false;
-				this.nextSortPage = 1;
-				this.listElement = getIllustrationsListDom(type);
-				this.progressElement?.remove();
-				this.progressElement = $(document.createElement("div")).attr({ id: "pp-sort-progress" }).css({
-					width: "100%",
-					display: "flex",
-					"flex-direction": "column",
-					"align-items": "center",
-					"justify-content": "center",
-					gap: "6px"
-				}).append($(new Image(96, 96)).attr({
-					id: "sort-progress__loading",
-					src: g_loadingImage
-				}).css({ "border-radius": "50%" })).prependTo(this.listElement).hide();
-				this.progressText = $(document.createElement("div")).attr({ id: "pp-sort-progress__text" }).css({
-					"text-align": "center",
-					"font-size": "16px",
-					"font-weight": "bold",
-					color: "initial"
-				}).appendTo(this.progressElement);
-				this.sortButtonElement.attr({
-					title: texts.label_sort,
-					"aria-label": texts.label_sort,
-					"aria-busy": "false"
-				});
-			} catch (error) {
-				iLog.e(`An error occurred while resetting sorter:`, error);
-				throw new Error(String(error), { cause: error });
-			}
+		reset(type) {
+			this.type = type;
+			this.illustrations = [];
+			this.nextSortPage = void 0;
+			this.listElement = getIllustrationsListDom(type);
+			this.progressElement.remove();
+			this.progressElement = $(document.createElement("div")).attr({ id: "pp-sort-progress" }).css({
+				width: "100%",
+				display: "flex",
+				"flex-direction": "column",
+				"align-items": "center",
+				"justify-content": "center",
+				gap: "6px"
+			}).append($(new Image(96, 96)).attr({
+				id: "sort-progress__loading",
+				src: g_loadingImage
+			}).css({ "border-radius": "50%" })).prependTo(this.listElement).hide();
+			this.progressText = $(document.createElement("div")).attr({ id: "pp-sort-progress__text" }).css({
+				"text-align": "center",
+				"font-size": "16px",
+				"font-weight": "bold",
+				color: "initial"
+			}).appendTo(this.progressElement);
 		}
-		async sort({ type, api, searchParams, settings }) {
-			this.sorting = true;
+		async sort({ type, api, searchParams, settings, isCurrentPage, retryControls }) {
 			iLog.i("Start to sort illustrations.");
 			const { pageCount, favFilter, orderType, hideFavorite, hideByTag, hideByTagList, aiFilter, aiAssistedFilter } = settings;
 			const excludedTags = hideByTag ? parseExcludedTags(hideByTagList) : [];
-			this.sortButtonElement.attr({
-				title: texts.label_sorting,
-				"aria-label": texts.label_sorting,
-				"aria-busy": "true"
-			});
 			try {
-				let illustrations = [];
+				this.sortButtonElement.attr({
+					title: texts.label_sorting,
+					"aria-label": texts.label_sorting,
+					"aria-busy": "true"
+				});
+				const illustrationsById = /* @__PURE__ */ new Map();
 				const startPage = Number(searchParams.get("p") ?? 1);
-				this.nextSortPage = startPage + pageCount;
-				for (let page = startPage; page < startPage + pageCount; page += 1) {
+				let nextPage = startPage;
+				let lastPage;
+				for (let page = startPage; page < startPage + pageCount && page <= (lastPage ?? 1e400); page += 1) {
 					searchParams.set("p", String(page));
 					if ([
 						7,
@@ -7962,30 +8340,39 @@ const loadIllustSort = () => {
 						searchParams.set("is_first_page", page > 1 ? "0" : "1");
 						searchParams.delete("ids[]");
 						const userId = searchParams.get("user_id") || "";
-						const userIllustrations = await getUserIllustrationsWithCache(userId, { onRequesting: () => this.setProgress(texts.sort_getUserWorks) });
+						const userIllustrations = await getUserIllustrationsWithCache(userId, {
+							...retryControls,
+							onRequesting: () => this.setProgress(texts.sort_getUserWorks)
+						});
+						if (!isCurrentPage()) return;
+						const ids = type === 7 ? userIllustrations.artworks : type === 8 ? userIllustrations.illusts : userIllustrations.manga;
+						lastPage = Math.ceil(ids.length / USER_TYPE_ARTWORKS_PER_PAGE);
+						if (page > lastPage) throw new Error(formatText(texts.sort_emptyWorksPage, page));
 						const fromIndex = (page - 1) * USER_TYPE_ARTWORKS_PER_PAGE;
-						const toIndex = page * USER_TYPE_ARTWORKS_PER_PAGE;
-						switch (type) {
-							case 7:
-								userIllustrations.artworks.slice(fromIndex, toIndex).forEach((id) => searchParams.append("ids[]", id));
-								break;
-							case 8:
-								userIllustrations.illusts.slice(fromIndex, toIndex).forEach((id) => searchParams.append("ids[]", id));
-								break;
-							case 9: userIllustrations.manga.slice(fromIndex, toIndex).forEach((id) => searchParams.append("ids[]", id));
-						}
+						ids.slice(fromIndex, page * USER_TYPE_ARTWORKS_PER_PAGE).forEach((id) => searchParams.append("ids[]", id));
 					} else if ([10].includes(type)) searchParams.set("offset", String((page - 1) * USER_TYPE_ARTWORKS_PER_PAGE));
 					this.setProgress(formatText(texts.sort_getWorks, page));
 					const requestUrl = `${api}?${searchParams}`;
-					const extractedIllustrations = getIllustrationsFromResponse(type, (await requestWithRetry({
+					const getIllustRes = await requestWithRetry({
+						...retryControls,
 						url: requestUrl,
 						onRetry: (response, retryTimes) => {
 							iLog.w(`Get illustration list through \`${requestUrl}\` failed:`, response, `${retryTimes} times retrying...`);
 							this.setProgress(formatText(texts.sort_retryWorks, page, retryTimes));
 						}
-					})).response);
-					illustrations = illustrations.concat(extractedIllustrations);
+					});
+					if (!isCurrentPage()) return;
+					const artworkPage = getArtworkPageFromResponse(type, getIllustRes.response);
+					if (artworkPage.illustrations.length === 0) {
+						const expectedLastPage = lastPage ?? artworkPage.lastPage;
+						if (page === startPage || expectedLastPage !== void 0 && page <= expectedLastPage) throw new Error(formatText(texts.sort_emptyWorksPage, page));
+						break;
+					}
+					lastPage = artworkPage.lastPage ?? lastPage;
+					for (const illustration of artworkPage.illustrations) illustrationsById.set(illustration.id, illustration);
+					nextPage = page + 1;
 				}
+				const illustrations = Array.from(illustrationsById.values());
 				const getDetailedIllustrationPromises = [];
 				for (let i = 0; i < illustrations.length; i += 1) {
 					const illustration = illustrations[i];
@@ -7993,8 +8380,9 @@ const loadIllustSort = () => {
 					const illustrationAuthorId = illustration.userId;
 					if (String(illustrationAuthorId) === "0") continue;
 					getDetailedIllustrationPromises.push(async () => {
+						retryControls.signal.throwIfAborted();
 						this.setProgress(formatText(texts.sort_getDetails, i + 1, illustrations.length));
-						const illustrationDetails = await getIllustrationDetailsWithCache(illustrationId, true);
+						const illustrationDetails = await getIllustrationDetailsWithCache(illustrationId, { retry: retryControls });
 						return {
 							...illustration,
 							bookmarkUserTotal: illustrationDetails?.bookmarkUserTotal ?? -1
@@ -8002,6 +8390,7 @@ const loadIllustSort = () => {
 					});
 				}
 				const detailedIllustrations = await execLimitConcurrentPromises(getDetailedIllustrationPromises);
+				if (!isCurrentPage()) return;
 				iLog.d("Queried detailed illustrations:", detailedIllustrations);
 				this.setProgress(texts.sort_filtering);
 				const filteredIllustrations = detailedIllustrations.filter((illustration) => {
@@ -8014,19 +8403,19 @@ const loadIllustSort = () => {
 				this.setProgress(texts.sort_sorting);
 				const sortedIllustrations = orderType === 0 ? filteredIllustrations.sort((a, b) => b.bookmarkUserTotal - a.bookmarkUserTotal) : filteredIllustrations;
 				iLog.d("Filtered and sorted illustrations:", sortedIllustrations);
-				iLog.i("Sort illustrations successfully.");
+				if (!this.listElement.get(0)?.isConnected) throw new Error(texts.sort_listMissing);
 				this.illustrations = sortedIllustrations;
 				this.showIllustrations();
-			} catch (error) {
-				iLog.e("Sort illustrations failed:", error);
+				this.nextSortPage = nextPage;
+				iLog.i("Sort illustrations successfully.");
+			} finally {
+				this.hideProgress();
+				this.sortButtonElement.attr({
+					title: texts.label_sort,
+					"aria-label": texts.label_sort,
+					"aria-busy": "false"
+				});
 			}
-			this.hideProgress();
-			this.sorting = false;
-			this.sortButtonElement.attr({
-				title: texts.label_sort,
-				"aria-label": texts.label_sort,
-				"aria-busy": "false"
-			});
 		}
 		setProgress(text) {
 			this.progressText.text(text);
@@ -8052,7 +8441,10 @@ const loadIllustSort = () => {
 				illustrationAnchor.setAttribute("data-gtm-value", id);
 				illustrationAnchor.setAttribute("data-gtm-user-id", userId);
 				illustrationAnchor.href = `/artworks/${id}`;
-				markSortedArtworkLink(illustrationAnchor, getSettings().linkBlank);
+				const illustrationTitle = illustrationAnchor.cloneNode();
+				const linkBlank = getSettings().linkBlank;
+				markSortedArtworkLink(illustrationAnchor, linkBlank);
+				markSortedArtworkLink(illustrationTitle, linkBlank);
 				illustrationAnchor.style = "display: block; position: relative; width: 184px;";
 				const illustrationImageWrapper = document.createElement("div");
 				illustrationImageWrapper.style = "position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;";
@@ -8076,15 +8468,16 @@ const loadIllustSort = () => {
                   </div>
                 </div>` : ""}
         `;
-				const illustrationToolbar = document.createElement("div");
-				illustrationToolbar.style = "position: absolute; top: 164px; left: 0px; right: 0px; display: flex; align-items: center; padding: 0 4px 4px; pointer-events: none; font-size: 12px;";
-				illustrationToolbar.innerHTML = `
-          <div style="padding: 0px 4px; border-radius: 4px; color: rgb(245, 245, 245); background: ${bookmarkUserTotal > 5e4 ? "rgb(159, 18, 57)" : bookmarkUserTotal > 1e4 ? "rgb(220, 38, 38)" : bookmarkUserTotal > 5e3 ? "rgb(29, 78, 216)" : bookmarkUserTotal > 1e3 ? "rgb(21, 128, 61)" : "rgb(71, 85, 105)"}; font-weight: bold; line-height: 16px; user-select: none;">❤ ${bookmarkUserTotal}</div>
-          <div style="margin-left: auto; display: none;">${bookmarkData ? heart_filled_default : heart_default}</div>
-        `;
-				const illustrationTitle = document.createElement("div");
-				illustrationTitle.innerHTML = title;
-				illustrationTitle.style = "margin-top: 4px; max-width: 100%; overflow: hidden; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; line-height: 22px; font-size: 14px; font-weight: bold; color: rgb(245, 245, 245); transition: color 0.2s;";
+				const bookmarkCount = document.createElement("span");
+				bookmarkCount.style = `position: absolute; bottom: 4px; left: 4px; padding: 0 4px; border-radius: 4px; color: rgb(245, 245, 245); background: ${bookmarkUserTotal > 5e4 ? "rgb(159, 18, 57)" : bookmarkUserTotal > 1e4 ? "rgb(220, 38, 38)" : bookmarkUserTotal > 5e3 ? "rgb(29, 78, 216)" : bookmarkUserTotal > 1e3 ? "rgb(21, 128, 61)" : "rgb(71, 85, 105)"}; font-size: 12px; font-weight: bold; line-height: 16px; pointer-events: none; user-select: none;`;
+				let visibleBookmarkCount = bookmarkUserTotal;
+				bookmarkCount.textContent = `❤ ${visibleBookmarkCount}`;
+				const bookmarkButton = createSortBookmarkButton(id, bookmarkData?.id, (bookmarked) => {
+					visibleBookmarkCount = Math.max(0, visibleBookmarkCount + (bookmarked ? 1 : -1));
+					bookmarkCount.textContent = `❤ ${visibleBookmarkCount}`;
+				});
+				illustrationTitle.textContent = title;
+				illustrationTitle.style = "display: block; margin-top: 4px; max-width: 100%; overflow: hidden; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; line-height: 22px; font-size: 14px; font-weight: bold; color: rgb(245, 245, 245); transition: color 0.2s;";
 				const illustrationAuthor = document.createElement("a");
 				illustrationAuthor.setAttribute("data-gtm-value", userId);
 				illustrationAuthor.href = `/users/${userId}`;
@@ -8099,10 +8492,11 @@ const loadIllustSort = () => {
 				if (isUgoira) illustrationImageWrapper.appendChild(ugoriaSvg);
 				illustrationAnchor.appendChild(illustrationImageWrapper);
 				illustrationAnchor.appendChild(illustrationMeta);
-				illustrationAnchor.appendChild(illustrationToolbar);
-				illustrationAnchor.appendChild(illustrationTitle);
-				container.appendChild(illustrationAnchor);
-				container.appendChild(illustrationAuthor);
+				illustrationAnchor.appendChild(bookmarkCount);
+				const thumbnail = document.createElement("div");
+				thumbnail.style.position = "relative";
+				thumbnail.append(illustrationAnchor, bookmarkButton[0]);
+				container.append(thumbnail, illustrationTitle, illustrationAuthor);
 				listItem.appendChild(container);
 				fragment.appendChild(listItem);
 			}
@@ -8119,75 +8513,166 @@ const loadIllustSort = () => {
 		}
 	}
 	const illustSorter = new IllustSorter();
-	window.addEventListener(SORT_EVENT_NAME, () => {
-		if (illustSorter.sorting) {
+	let currentPage;
+	let activeSort;
+	let cancelAutoSort;
+	const diagnoseSortPage = debounce((url, type) => {
+		if (url.href !== location.href) return;
+		try {
+			getIllustrationsListDom(type);
+		} catch (error) {
+			iLog.w("Artwork sorting page check failed:", url.href, IllustSortType[type], error);
+		}
+	}, () => {
+		const { domProbeIntervalMs, domProbeMaxAttempts } = getSettings();
+		return domProbeIntervalMs * (domProbeMaxAttempts - 1);
+	});
+	const refreshSortPage = () => {
+		const url = new URL(location.href);
+		if (url.href === currentPage?.href) return;
+		currentPage = url;
+		cancelAutoSort?.();
+		cancelAutoSort = void 0;
+		activeSort?.abort();
+		illustSorter.nextSortPage = void 0;
+		illustSorter.progressElement.remove();
+		$(`#${SORT_ERROR_PANEL_ID}, #${SORT_RATE_LIMIT_PANEL_ID}`).remove();
+		const options = getSortOptionsFromUrl(url);
+		setButtonsVisible(Boolean(options));
+		diagnoseSortPage.cancel();
+		const pendingNextPage = takeNextSortPage();
+		if (!options) return;
+		if (pendingNextPage !== getSortPageKey(url)) {
+			diagnoseSortPage(url, options.type);
+			return;
+		}
+		const isDestination = () => currentPage === url && location.href === url.href;
+		cancelAutoSort = waitFor(() => {
+			if (activeSort) return false;
+			const list = findIllustrationsListDom(options.type);
+			return list.length === 1 && list.find(ARTWORK_LINK_SELECTOR).length > 0;
+		}, () => {
+			if (isDestination()) sortCurrentPage();
+		}, { onGiveUp: () => {
+			cancelAutoSort = void 0;
+			if (!isDestination()) return;
+			const error = new Error(texts.sort_nextPageNotReady);
+			iLog.e("Next artwork page did not render:", url.href, error);
+			showSortError(error);
+		} });
+	};
+	const sortCurrentPage = async () => {
+		cancelAutoSort?.();
+		cancelAutoSort = void 0;
+		if (activeSort) {
 			iLog.w("Current is in sorting progress.");
 			return;
 		}
 		const url = new URL(location.href);
-		const { type, api, searchParams: defaultSearchParams } = getSortOptionsFromUrl(url);
-		const mergedSearchParams = new URLSearchParams(defaultSearchParams);
-		url.searchParams.forEach((value, key) => {
-			mergedSearchParams.set(key, value);
-		});
-		illustSorter.reset({ type });
-		illustSorter.sort({
-			type,
-			api,
-			searchParams: mergedSearchParams,
-			settings: getSettings()
-		});
-	});
+		const page = currentPage;
+		const isCurrentPage = () => page === currentPage && url.href === location.href;
+		const controller = new AbortController();
+		let rateLimitPanel;
+		let highestRetry = 0;
+		const logRateLimit = debounce(() => {
+			iLog.w("Pixiv rate-limited artwork sorting (HTTP 429):", url.href);
+		}, 250);
+		const onRateLimit = (retryTimes) => {
+			logRateLimit();
+			rateLimitPanel ??= showSortRateLimit(() => controller.abort());
+			if (retryTimes <= highestRetry) return;
+			highestRetry = retryTimes;
+			rateLimitPanel.setRetryTimes(highestRetry);
+		};
+		activeSort = controller;
+		try {
+			const options = getSortOptionsFromUrl(url);
+			if (!options) return;
+			const { type, api, searchParams } = options;
+			url.searchParams.forEach((value, key) => {
+				searchParams.set(key, value);
+			});
+			$(`#${SORT_ERROR_PANEL_ID}`).remove();
+			illustSorter.reset(type);
+			await illustSorter.sort({
+				type,
+				api,
+				searchParams,
+				settings: getSettings(),
+				isCurrentPage,
+				retryControls: {
+					signal: controller.signal,
+					onRateLimit
+				}
+			});
+		} catch (error) {
+			if (controller.signal.aborted || !isCurrentPage()) return;
+			iLog.e("Sort illustrations failed:", url.href, error);
+			showSortError(error);
+		} finally {
+			controller.abort();
+			rateLimitPanel?.remove();
+			activeSort = void 0;
+		}
+	};
+	window.addEventListener(SORT_EVENT_NAME, sortCurrentPage);
 	window.addEventListener(SORT_NEXT_PAGE_EVENT_NAME, () => {
-		const { origin, pathname, searchParams } = new URL(location.href);
+		const url = new URL(location.href);
+		if (!getSortOptionsFromUrl(url)) return;
+		const { searchParams } = url;
 		let nextPage = Number(searchParams.get("p") ?? 1) + 1;
-		if (illustSorter.listElement?.length && illustSorter.nextSortPage) {
+		if (url.href === currentPage?.href && illustSorter.nextSortPage && illustSorter.listElement.get(0)?.isConnected) {
 			iLog.i("Illustrations in current page are sorted, jump to next available page...");
 			nextPage = illustSorter.nextSortPage;
 		}
 		searchParams.set("p", String(nextPage));
-		location.href = `${origin}${pathname}?${searchParams}`;
+		url.hash = "";
+		try {
+			sessionStorage.setItem(NEXT_SORT_PAGE_STORAGE_KEY, getSortPageKey(url));
+			location.href = url.href;
+		} catch (error) {
+			iLog.e("Failed to open the next artwork sort page:", url.href, error);
+			showSortError(error);
+		}
 	});
+	window.addEventListener("urlchange", refreshSortPage);
+	refreshSortPage();
 	isInitialized = true;
 };
-/** 获取作品节点 li 的父节点 ul */
-function getIllustrationsListDom(type) {
-	let dom;
-	if ([
+/** 获取作品列表候选节点 */
+function findIllustrationsListDom(type) {
+	let dom = [
 		0,
 		1,
 		2,
 		3,
 		4
-	].includes(type)) {
-		dom = $("div[data-ga4-label=\"works_content\"]").children("div").last();
-		if (!dom.length) dom = $("section").find("ul").last();
-	} else if ([
-		5,
-		6,
-		10
-	].includes(type)) {
-		dom = $(BOOKMARK_USER_PAGE_ILLUSTRATION_LIST_SELECTOR);
-		if (!dom.length) dom = $("section").find("ul").last();
-	} else if ([
-		7,
-		8,
-		9
-	].includes(type)) {
-		dom = $(BOOKMARK_USER_PAGE_ILLUSTRATION_LIST_SELECTOR);
-		if (!dom.length) dom = $(".__top_side_menu_body").find("ul").last();
+	].includes(type) ? $("div[data-ga4-label=\"works_content\"]").children("div").last() : $(BOOKMARK_USER_PAGE_ILLUSTRATION_LIST_SELECTOR);
+	if (!dom.length) {
+		const selector = [
+			7,
+			8,
+			9
+		].includes(type) ? ".__top_side_menu_body ul" : "section ul";
+		dom = $(selector).has(ARTWORK_LINK_SELECTOR);
 	}
-	if (!dom || !dom.length) throw new Error(`Illustrations list DOM not found in current page: ${location.href}. Please create a new issue here: https://github.com/LolipopJ/PixivPreviewer/issues`);
+	return dom;
+}
+function getIllustrationsListDom(type) {
+	const dom = findIllustrationsListDom(type);
+	if (!dom.length) throw new Error(texts.sort_listMissing);
+	if (dom.length > 1) throw new Error(formatText(texts.sort_listAmbiguous, dom.length));
 	return dom;
 }
 /** 根据当前路由获取接口参数 */
 function getSortOptionsFromUrl(url) {
-	const { pathname, searchParams } = url;
+	const { searchParams } = url;
+	const pathname = getSortPathname(url);
 	let type;
 	let api;
 	let defaultSearchParams;
 	let match;
-	if (match = pathname.match(/\/tags\/(.+)\/(artworks|illustrations|manga)$/)) {
+	if (match = pathname.match(/^\/tags\/([^/]+)\/(artworks|illustrations|manga)$/)) {
 		const tagName = match[1];
 		switch (match[2]) {
 			case "artworks":
@@ -8205,8 +8690,9 @@ function getSortOptionsFromUrl(url) {
 				api = `/ajax/search/manga/${tagName}`;
 				defaultSearchParams = `word=${tagName}&order=date_d&mode=all&p=1&csw=0&s_mode=s_tag_full&type=manga&lang=zh`;
 		}
-	} else if (pathname.match(/\/search/)) {
-		const tagName = searchParams.get("q");
+	} else if (pathname === "/search") {
+		const tagName = searchParams.get("q")?.trim();
+		if (!tagName) return;
 		switch (searchParams.get("type")) {
 			case "illust_ugoira":
 				type = 3;
@@ -8218,22 +8704,17 @@ function getSortOptionsFromUrl(url) {
 				api = `/ajax/search/manga/${tagName}`;
 				defaultSearchParams = `word=${tagName}&order=date_d&mode=all&p=1&csw=0&s_mode=s_tag_full&type=manga&lang=zh`;
 		}
-	} else if (match = pathname.match(/\/bookmark_new_illust(_r18)?\.php$/)) {
+	} else if (match = pathname.match(/^\/bookmark_new_illust(_r18)?\.php$/)) {
 		const isR18 = !!match[1];
 		api = "/ajax/follow_latest/illust";
-		if (isR18) {
-			type = 5;
-			defaultSearchParams = "mode=r18&lang=zh";
-		} else {
-			type = 6;
-			defaultSearchParams = "mode=all&lang=zh";
-		}
-	} else if (match = pathname.match(/\/users\/(\d+)\/bookmarks\/artworks$/)) {
+		type = isR18 ? 6 : 5;
+		defaultSearchParams = `mode=${isR18 ? "r18" : "all"}&lang=zh`;
+	} else if (match = pathname.match(/^\/users\/(\d+)\/bookmarks\/artworks$/)) {
 		const userId = match[1];
 		type = 10;
 		api = `/ajax/user/${userId}/illusts/bookmarks`;
 		defaultSearchParams = `tag=&offset=0&limit=${USER_TYPE_ARTWORKS_PER_PAGE}&rest=show&lang=zh`;
-	} else if (match = pathname.match(/\/users\/(\d+)\/(artworks|illustrations|manga)$/)) {
+	} else if (match = pathname.match(/^\/users\/(\d+)\/(artworks|illustrations|manga)$/)) {
 		const userId = match[1];
 		const filterType = match[2];
 		api = `/ajax/user/${userId}/profile/illusts`;
@@ -8251,26 +8732,47 @@ function getSortOptionsFromUrl(url) {
 				defaultSearchParams = `work_category=manga&is_first_page=1&sensitiveFilterMode=userSetting&user_id=${userId}&lang=zh`;
 		}
 	}
-	if (type === void 0 || api === void 0 || defaultSearchParams === void 0) throw new Error("Current page doesn't support sorting illustrations.");
+	if (type === void 0 || api === void 0 || defaultSearchParams === void 0) return;
 	return {
 		type,
 		api,
 		searchParams: new URLSearchParams(defaultSearchParams)
 	};
 }
-/** 从响应值里提取作品数据列表 */
-function getIllustrationsFromResponse(type, response) {
-	if (type === 0) return response.body.illustManga.data ?? [];
-	else if (type === 1 || type === 3) return response.body.illust.data ?? [];
-	else if (type === 2 || type === 4) return response.body.manga.data ?? [];
-	else if ([5, 6].includes(type)) return response.body.thumbnails.illust ?? [];
-	else if ([
-		7,
-		8,
-		9,
-		10
-	].includes(type)) return Object.values(response.body.works);
-	return [];
+function getArtworkPageFromResponse(type, response) {
+	const body = response?.body;
+	if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error(texts.sort_invalidWorksResponse);
+	let page;
+	switch (type) {
+		case 0:
+			page = body.illustManga;
+			break;
+		case 1:
+		case 3:
+			page = body.illust;
+			break;
+		case 2:
+		case 4:
+			page = body.manga;
+			break;
+		case 5:
+		case 6:
+			page = { data: body.thumbnails?.illust };
+			break;
+		case 7:
+		case 8:
+		case 9:
+		case 10: if (body.works && typeof body.works === "object") {
+			page = { data: Object.values(body.works) };
+			if (type === 10 && typeof body.total === "number") page.lastPage = Math.ceil(body.total / USER_TYPE_ARTWORKS_PER_PAGE);
+		}
+	}
+	const { data, lastPage } = page ?? {};
+	if (!Array.isArray(data) || data.some((work) => !work || typeof work.id !== "string" && typeof work.id !== "number")) throw new Error(texts.sort_invalidWorksResponse);
+	return {
+		illustrations: data,
+		lastPage: lastPage !== void 0 && Number.isSafeInteger(lastPage) && lastPage >= 0 ? lastPage : void 0
+	};
 }
 
 // src/icons/hide-favorites.svg
@@ -8551,10 +9053,11 @@ const ShowUpgradeMessage = () => {
 	}).appendTo("body");
 };
 /** 向工具栏追加按钮。按钮可能已由上一次初始化创建，因此先确认其不存在 */
-const appendToolbarButton = (toolBar, { id, title, icon, onClick }) => {
+const appendToolbarButton = (toolBar, { id, title, icon, onClick, hidden = false }) => {
 	if ($(`#${id}`).length) return;
 	const newListItem = document.createElement("div");
 	newListItem.title = title;
+	newListItem.hidden = hidden;
 	const newButton = document.createElement("button");
 	newButton.id = id;
 	newButton.className = "pp-toolbar-button";
@@ -8578,18 +9081,22 @@ const setToolbarButtonTitle = (id, title) => {
 };
 const mountToolbar = (toolBar) => {
 	DoLog(4, toolBar);
-	appendToolbarButton(toolBar, {
-		id: SORT_BUTTON_ID,
-		title: texts.label_sort,
-		icon: sort_default,
-		onClick: () => window.dispatchEvent(new Event(SORT_EVENT_NAME))
-	});
-	appendToolbarButton(toolBar, {
-		id: SORT_NEXT_PAGE_BUTTON_ID,
-		title: texts.label_nextPage,
-		icon: next_page_default,
-		onClick: () => window.dispatchEvent(new Event(SORT_NEXT_PAGE_EVENT_NAME))
-	});
+	if (toolBar.id === "pp-toolbar") {
+		appendToolbarButton(toolBar, {
+			id: SORT_BUTTON_ID,
+			title: texts.label_sort,
+			icon: sort_default,
+			hidden: true,
+			onClick: () => window.dispatchEvent(new Event(SORT_EVENT_NAME))
+		});
+		appendToolbarButton(toolBar, {
+			id: SORT_NEXT_PAGE_BUTTON_ID,
+			title: texts.label_nextPage,
+			icon: next_page_default,
+			hidden: true,
+			onClick: () => window.dispatchEvent(new Event(SORT_NEXT_PAGE_EVENT_NAME))
+		});
+	}
 	appendToolbarButton(toolBar, {
 		id: HIDE_FAVORITES_BUTTON_ID,
 		title: texts.label_hideFav,
@@ -8597,6 +9104,10 @@ const mountToolbar = (toolBar) => {
 		onClick: hideFavorites
 	});
 	loadDownloadPanel(toolBar);
+};
+const updateSortButtons = (visible) => {
+	if (visible && !findToolbar()) mountToolbar(createToolbar());
+	$(`#${SORT_BUTTON_ID}, #${SORT_NEXT_PAGE_BUTTON_ID}`).parent().prop("hidden", !visible);
 };
 /** 匹配当前页面类型。仅依赖 URL，可在 `document-start` 执行 */
 const matchPageType = () => {
@@ -8629,7 +9140,6 @@ const initializeEarly = () => {
 			}
 		}
 		loadIllustPreview();
-		loadIllustSort();
 	} catch (e) {
 		DoLog(1, "An error occurred while initializing:", e);
 	}
@@ -8659,19 +9169,22 @@ const initializeDom = () => {
 			if (next.enableLocalTags) loadLocalTags();
 			else unloadLocalTags();
 		});
-		if (g_settings.version !== "1.10.1") ShowUpgradeMessage();
-		if (g_pageType === void 0) return;
-		if (g_pageType === 3) waitFor(() => matchPageType() === 3 && document.querySelector("span[to]"), () => showSearchLinksForDeletedArtworks());
-		const page = Pages[g_pageType];
-		if ("CreateToolBar" in page) mountToolbar(page.CreateToolBar());
-		else {
-			const { toolbarProbeIntervalMs, toolbarProbeMaxAttempts } = getSettings();
-			waitFor(page.FindToolBar, mountToolbar, {
-				interval: toolbarProbeIntervalMs,
-				maxAttempts: toolbarProbeMaxAttempts,
-				onGiveUp: () => DoLog(2, "Get toolbar failed.")
-			});
+		if (g_settings.version !== "1.10.2") ShowUpgradeMessage();
+		const pageType = matchPageType();
+		if (pageType === 3) waitFor(() => matchPageType() === 3 && document.querySelector("span[to]"), () => showSearchLinksForDeletedArtworks());
+		if (pageType !== void 0) {
+			const page = Pages[pageType];
+			if ("CreateToolBar" in page) mountToolbar(page.CreateToolBar());
+			else {
+				const { toolbarProbeIntervalMs, toolbarProbeMaxAttempts } = getSettings();
+				waitFor(page.FindToolBar, mountToolbar, {
+					interval: toolbarProbeIntervalMs,
+					maxAttempts: toolbarProbeMaxAttempts,
+					onGiveUp: () => DoLog(2, "Get toolbar failed.")
+				});
+			}
 		}
+		loadIllustSort(updateSortButtons);
 	} catch (e) {
 		DoLog(1, "An error occurred while initializing:", e);
 	}

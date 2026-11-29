@@ -6,6 +6,8 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ## [Unreleased]
 
+## [1.10.2] - 2026-11-30
+
 ### Added
 
 - Show a stop button when Pixiv rate-limits sorting and debounce warnings from parallel requests.
@@ -52,6 +54,7 @@ This section covers the `1.10.0-20261119` userscript on Greasy Fork, including t
 
 - Fixed missing local tag controls on English, Japanese, and Korean Pixiv tag pages.
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/1.10.1...master
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/1.10.2...master
+[1.10.2]: https://github.com/LolipopJ/PixivPreviewerL/compare/1.10.1...1.10.2
 [1.10.1]: https://github.com/LolipopJ/PixivPreviewerL/compare/1.10.0...1.10.1
 [1.10.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/1.9.0...1.10.0
