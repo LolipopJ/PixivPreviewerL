@@ -38,6 +38,8 @@ const legacyTimeoutOverrides = new Map<
 let downloads: DownloadRecord[] | undefined;
 let heartbeat: ReturnType<typeof setInterval> | undefined;
 
+const MAX_REMOVED_IDS = 1000;
+
 const getEffectiveOwnerTimeoutMs = (
   record: Pick<DownloadRecord, "id" | "status" | "updatedAt">,
   defaultTimeoutMs: number
@@ -55,15 +57,17 @@ const getEffectiveOwnerTimeoutMs = (
   return defaultTimeoutMs;
 };
 
+/** 生成严格递增的时间戳，避免同毫秒状态变更在合并时被旧快照覆盖 */
+const nextTimestamp = (prev?: number) => Math.max(Date.now(), (prev ?? 0) + 1);
+
 /** 清除记录上的下载归属信息 */
 const releaseOwnership = (record: DownloadRecord) => {
   delete record.owner;
-  record.updatedAt = Date.now();
+  record.updatedAt = nextTimestamp(record.updatedAt);
 };
 
-/** 读取存储中由各标签页共享的下载记录 */
-const readStoredDownloads = (): DownloadRecord[] => {
-  const saved: unknown = GM_getValue(STORAGE_KEY, []);
+/** 校验并规范化存储中的下载记录 */
+const parseStoredDownloads = (saved: unknown): DownloadRecord[] => {
   if (!Array.isArray(saved)) return [];
   const now = Date.now();
   const defaultTimeoutMs = getSettings().downloadOwnerTimeoutMs;
@@ -102,38 +106,55 @@ const readStoredDownloads = (): DownloadRecord[] => {
       if (typeof item.error === "string") record.error = item.error;
       if (typeof item.owner === "string") record.owner = item.owner;
       if (Number.isFinite(item.updatedAt)) record.updatedAt = item.updatedAt;
-      if (
-        record.status === "downloading" &&
-        (!record.owner ||
+      if (record.status === "downloading") {
+        const effectiveTimeoutMs = getEffectiveOwnerTimeoutMs(
+          record,
+          defaultTimeoutMs
+        );
+        if (
+          !record.owner ||
           record.updatedAt === undefined ||
-          now - record.updatedAt >
-            getEffectiveOwnerTimeoutMs(record, defaultTimeoutMs))
-      ) {
-        // 执行下载的标签页已关闭，保留记录以便重试
-        record.status = "interrupted";
-        releaseOwnership(record);
-        legacyTimeoutOverrides.delete(record.id);
-      } else if (record.status !== "downloading") {
+          now - record.updatedAt > effectiveTimeoutMs
+        ) {
+          // 执行下载的标签页已关闭，保留记录以便重试；时间戳保持早于当前时刻，避免覆盖刚完成的本地状态
+          record.status = "interrupted";
+          delete record.owner;
+          record.updatedAt =
+            record.updatedAt === undefined
+              ? 0
+              : Math.min(now - 1, record.updatedAt + effectiveTimeoutMs);
+          legacyTimeoutOverrides.delete(record.id);
+        }
+      } else {
         legacyTimeoutOverrides.delete(record.id);
       }
       return record;
     });
 };
 
-/** 本标签页已删除的记录，避免合并存储快照时被旧数据带回 */
+/** 读取存储中由各标签页共享的下载记录 */
+const readStoredDownloads = (): DownloadRecord[] =>
+  parseStoredDownloads(GM_getValue(STORAGE_KEY, []));
+
+/** 本标签页已删除或淘汰的记录，避免合并存储快照时被其他标签页旧数据带回 */
 const removedIds = new Set<string>();
 
-/** 其他标签页写入存储后置为 `true`，下次落盘前才需要重新读取 */
-let remoteChangePending = false;
+const markRemoved = (id: string) => {
+  removedIds.delete(id);
+  removedIds.add(id);
+  if (removedIds.size > MAX_REMOVED_IDS) {
+    const oldest = removedIds.values().next().value;
+    if (oldest !== undefined) removedIds.delete(oldest);
+  }
+};
 
 /**
  * 合并存储快照与本地记录：按更新时间取较新状态，本标签页进行中的下载始终以本地对象为准。
- * `allowDelete` 用于同步其他标签页的删除操作。
  */
-const applyStored = (stored: DownloadRecord[], allowDelete: boolean) => {
+const applyStored = (stored: DownloadRecord[]) => {
   const remote = stored.filter((record) => !removedIds.has(record.id));
   if (!downloads) {
-    downloads = remote;
+    downloads = remote.sort((a, b) => b.createdAt - a.createdAt);
     return;
   }
   const remoteById = new Map(remote.map((record) => [record.id, record]));
@@ -144,12 +165,9 @@ const applyStored = (stored: DownloadRecord[], allowDelete: boolean) => {
       continue;
     }
     const remoteRecord = remoteById.get(record.id);
-    if (!remoteRecord) {
-      if (!allowDelete) result.push(record);
-      continue;
-    }
+    if (!remoteRecord) continue;
     result.push(
-      (remoteRecord.updatedAt ?? 0) >= (record.updatedAt ?? 0)
+      (remoteRecord.updatedAt ?? 0) > (record.updatedAt ?? 0)
         ? remoteRecord
         : record
     );
@@ -161,8 +179,8 @@ const applyStored = (stored: DownloadRecord[], allowDelete: boolean) => {
   downloads = result.sort((a, b) => b.createdAt - a.createdAt);
 };
 
-const syncFromStorage = (allowDelete = false) => {
-  applyStored(readStoredDownloads(), allowDelete);
+const syncFromStorage = () => {
+  applyStored(readStoredDownloads());
 };
 
 /** 记录数超出上限时，移除最早的已完成记录和最早的待重试记录 */
@@ -189,7 +207,7 @@ const trimDownloads = () => {
       counts[type] += 1;
       return true;
     }
-    removedIds.add(record.id);
+    markRemoved(record.id);
     return false;
   });
   if (kept.length === downloads.length) return;
@@ -213,18 +231,15 @@ const publish = (persist = true) => {
     for (const record of downloads ?? []) {
       if (record.status === "downloading" && attempts.has(record.id)) {
         record.owner = TAB_ID;
-        record.updatedAt = now;
+        record.updatedAt = Math.max(now, record.updatedAt ?? 0);
       }
     }
-    // 只有其他标签页写入过新数据时才需要读回存储，避免每次进度更新都全量反序列化
-    if (remoteChangePending) {
-      remoteChangePending = false;
-      if (downloads) applyStored(readStoredDownloads(), true);
-    }
+    // 写入前始终合并存储中的最新状态，避免并发或唤醒的标签页用旧快照覆盖其他标签页的改动
+    if (downloads) applyStored(readStoredDownloads());
     trimDownloads();
     try {
-      GM_setValue(STORAGE_KEY, downloads);
-      removedIds.clear();
+      // 写入深拷贝，避免后续原地修改对象影响存储缓存与变更检测
+      GM_setValue(STORAGE_KEY, structuredClone(downloads ?? []));
     } catch (error) {
       iLog.e("保存下载记录失败：", error);
     }
@@ -321,11 +336,13 @@ subscribeSettings((next, prev) => {
   }
 });
 
-GM_addValueChangeListener(STORAGE_KEY, (_key, _oldValue, _newValue, remote) => {
+GM_addValueChangeListener(STORAGE_KEY, (_key, _oldValue, newValue, remote) => {
   if (!remote) return;
-  remoteChangePending = true;
-  syncFromStorage(true);
-  publish(false);
+  const remoteRecords = parseStoredDownloads(newValue);
+  const resurrected = remoteRecords.some((record) => removedIds.has(record.id));
+  applyStored(remoteRecords);
+  // 若其他标签页的并发写入带回了本标签页已删除的记录，重新落盘以清理存储中的残留
+  publish(resurrected);
 });
 
 export const getDownloads = (): readonly DownloadRecord[] => {
@@ -414,7 +431,7 @@ const startDownload = (
   record.loaded = 0;
   record.total = 0;
   record.owner = TAB_ID;
-  record.updatedAt = Date.now();
+  record.updatedAt = nextTimestamp(record.updatedAt);
   delete record.completedAt;
   delete record.error;
   const attempt = Symbol();
@@ -571,39 +588,49 @@ export const retryDownload = (id: string) => {
   const record = downloads!.find((item) => item.id === id);
   if (record?.status === "failed" || record?.status === "interrupted") {
     startDownload(record);
+  } else {
+    publish(false);
   }
 };
 
 /** 移除指定的失败或中断下载记录 */
 export const removeDownload = (id: string) => {
   getDownloads();
-  syncFromStorage(true);
+  syncFromStorage();
   const record = downloads!.find((item) => item.id === id);
   if (record?.status !== "failed" && record?.status !== "interrupted") {
     publish(false);
     return;
   }
-  removedIds.add(id);
+  markRemoved(id);
   downloads = downloads!.filter((item) => item.id !== id);
   publish();
 };
 
 export const clearCompletedDownloads = () => {
   getDownloads();
-  syncFromStorage(true);
+  syncFromStorage();
   const removed = downloads!.filter((record) => record.status === "completed");
-  for (const record of removed) removedIds.add(record.id);
+  if (!removed.length) {
+    publish(false);
+    return;
+  }
+  for (const record of removed) markRemoved(record.id);
   downloads = downloads!.filter((record) => record.status !== "completed");
   publish();
 };
 
 export const ignoreRetryableDownloads = () => {
   getDownloads();
-  syncFromStorage(true);
+  syncFromStorage();
   const removed = downloads!.filter(
     (record) => record.status === "failed" || record.status === "interrupted"
   );
-  for (const record of removed) removedIds.add(record.id);
+  if (!removed.length) {
+    publish(false);
+    return;
+  }
+  for (const record of removed) markRemoved(record.id);
   downloads = downloads!.filter(
     (record) => record.status !== "failed" && record.status !== "interrupted"
   );
@@ -629,7 +656,7 @@ window.addEventListener("pagehide", (event) => {
 // 切回标签页时重新读取共享状态，避免后台节流导致的状态滞后
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;
-  syncFromStorage(true);
+  syncFromStorage();
   publish(false);
 });
 
@@ -638,12 +665,14 @@ window.addEventListener("pageshow", (event) => {
   if (!event.persisted) return;
   attempts.clear();
   requests.clear();
+  syncFromStorage();
+  let changed = false;
   for (const record of downloads ?? []) {
     if (record.status === "downloading" && record.owner === TAB_ID) {
       record.status = "interrupted";
       releaseOwnership(record);
+      changed = true;
     }
   }
-  syncFromStorage(true);
-  publish();
+  publish(changed);
 });

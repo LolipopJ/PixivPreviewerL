@@ -18,6 +18,7 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ### Fixed
 
+- Persist download history snapshots safely across tabs so cleared completed records stay removed and newly failed or updated records are not lost on browser restart.
 - Show sorting and next-page controls only on supported Pixiv routes, and update them during navigation.
 - Report sorting failures in a bottom-right notice with a link to GitHub Issues, and log artwork-list problems before sorting.
 - Stop sorting and preserve the original list when Pixiv returns an invalid response or an unexpectedly empty artwork page.
