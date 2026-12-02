@@ -8,6 +8,7 @@
 - Hide currently loaded liked posts on a profile’s media tab when the filter button is clicked.
 - Edit preview and language settings in a Shadow DOM panel with cross-tab draft merging.
 - Manage original downloads across tabs with progress-based stall detection, cancellation, and retries.
+- Run ESLint and Prettier on staged files before commits with Husky and lint-staged.
 
 ### Changed
 

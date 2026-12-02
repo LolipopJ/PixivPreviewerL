@@ -2,48 +2,67 @@
 
 import eslint from "@eslint/js";
 import { defineConfig, globalIgnores } from "eslint/config";
-import eslintPluginPrettierRecommended from "eslint-plugin-prettier/recommended";
+import eslintConfigPrettier from "eslint-config-prettier/flat";
 import simpleImportSort from "eslint-plugin-simple-import-sort";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  globalIgnores(["**/dist/", "**/node_modules/"]),
+  globalIgnores(["**/dist/"]),
   eslint.configs.recommended,
-  tseslint.configs.recommended,
+  {
+    files: ["**/*.{ts,cts,mts}"],
+    extends: [tseslint.configs.recommended],
+    rules: {
+      "@typescript-eslint/no-import-type-side-effects": "error",
+    },
+  },
+  {
+    files: [
+      "**/*.{js,mjs}",
+      "apps/*/tsdown.config.ts",
+      "apps/*/scripts/**/*.ts",
+    ],
+    languageOptions: { globals: globals.nodeBuiltin },
+  },
+  {
+    files: ["**/*.cjs"],
+    languageOptions: { globals: globals.node },
+  },
+  {
+    files: ["{apps,packages}/*/src/**/*.{ts,cts,mts}"],
+    languageOptions: { globals: globals.browser },
+  },
+  {
+    files: ["apps/pixiv/src/**/*.{ts,cts,mts}"],
+    languageOptions: { globals: globals.jquery },
+  },
   {
     plugins: {
       "simple-import-sort": simpleImportSort,
     },
     rules: {
-      "no-unused-vars": "off",
-      "@typescript-eslint/no-unused-vars": "warn",
-      "no-undef": "off",
       "simple-import-sort/imports": "error",
       "simple-import-sort/exports": "error",
     },
-    languageOptions: {
-      globals: {
-        ...globals.browser,
-        ...globals.node,
-      },
-    },
   },
   {
-    files: ["apps/pixiv/**"],
-    languageOptions: { globals: globals.jquery },
-  },
-  {
-    files: ["packages/**/*.{ts,mjs}", "apps/**/*.{ts,mjs}"],
+    files: ["{apps,packages}/**/*.{js,cjs,mjs,ts,cts,mts}"],
     ignores: ["apps/pixiv/**"],
     rules: {
       "no-restricted-globals": ["error", "$", "jQuery"],
       "no-restricted-imports": ["error", "jquery", "@types/jquery"],
+    },
+  },
+  {
+    files: ["{apps,packages}/**/*.{ts,cts,mts}"],
+    ignores: ["apps/pixiv/**"],
+    rules: {
       "@typescript-eslint/no-restricted-types": [
         "error",
         { types: { JQuery: true, JQueryStatic: true } },
       ],
     },
   },
-  eslintPluginPrettierRecommended
+  eslintConfigPrettier
 );

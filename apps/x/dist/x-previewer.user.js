@@ -1182,7 +1182,7 @@ const previewStyle = `
   }
   .preview-badge {
     box-sizing: border-box;
-    height: 20px;
+    height: 24px;
     border-radius: 12px;
     color: rgb(245, 245, 245);
     background: rgba(0, 0, 0, 0.32);
@@ -1190,7 +1190,7 @@ const previewStyle = `
     font-size: 12px;
     line-height: 1;
     font-weight: bold;
-    padding: 3px 6px;
+    padding: 0 8px;
     display: flex;
     align-items: center;
     gap: 4px;

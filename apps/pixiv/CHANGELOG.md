@@ -11,6 +11,7 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 - Build and publish Pixiv from the manual GitHub Actions workflow using its own version, update URL, and pixiv-prefixed release tag.
 - Add the **Show bookmark count** (`showFavoriteCount`) setting to control bookmark count badges in hover previews while keeping `R-18`/`R-18G`, Ugoira, and AI badges visible.
 - Isolate script version metadata under the dedicated storage key `pixiv-previewer-l.internal.version`.
+- Run ESLint and Prettier on staged files before commits with Husky and lint-staged.
 
 ### Changed
 

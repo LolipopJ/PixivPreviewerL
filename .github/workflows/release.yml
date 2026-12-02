@@ -25,6 +25,7 @@ jobs:
       contents: write
     env:
       TZ: Asia/Shanghai
+      HUSKY: "0"
     steps:
       - name: Check release branch
         env:

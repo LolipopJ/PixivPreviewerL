@@ -15,6 +15,8 @@
 
 后续阶段将添加微博应用，并在预览窗口渲染推文正文标签。
 
+请使用 Node.js 24 和 pnpm 12 进行工作区开发。
+
 ```sh
 pnpm install --frozen-lockfile
 pnpm typecheck
@@ -24,7 +26,9 @@ pnpm test
 pnpm --filter pixiv-previewer-l verify:regression
 ```
 
-运行 `pnpm build` 构建两个脚本。仅验证构建时，可运行 `pnpm --filter x-previewer run build --out-dir <临时目录>`。验证 Pixiv 时将包名换为 `pixiv-previewer-l`。
+安装依赖时会设置 Husky 的 pre-commit 钩子。提交时，lint-staged 会对暂存的 JavaScript 和 TypeScript 文件运行 ESLint 自动修复，并格式化 Prettier 支持的暂存文件。
+
+运行 `pnpm build` 构建两个脚本。仅验证构建时，可运行 `pnpm --filter x-previewer run build --no-clean --out-dir <临时目录>`。验证 Pixiv 时将包名换为 `pixiv-previewer-l`。
 
 ## 发布
 

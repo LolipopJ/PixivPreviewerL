@@ -15,6 +15,8 @@ These userscripts require Chrome 107 or newer.
 
 The next stages are to add a Weibo app and display post hashtags in the preview.
 
+Use Node.js 24 and pnpm 12 for workspace development.
+
 ```sh
 pnpm install --frozen-lockfile
 pnpm typecheck
@@ -24,7 +26,9 @@ pnpm test
 pnpm --filter pixiv-previewer-l verify:regression
 ```
 
-Run `pnpm build` to build both userscripts. To check a build temporarily, run `pnpm --filter x-previewer run build --out-dir <temporary-directory>`. Use the Pixiv package name `pixiv-previewer-l` for its build.
+Installing dependencies sets up the Husky pre-commit hook. It runs lint-staged to fix ESLint issues in staged JavaScript and TypeScript and format staged files supported by Prettier.
+
+Run `pnpm build` to build both userscripts. To check a build temporarily, run `pnpm --filter x-previewer run build --no-clean --out-dir <temporary-directory>`. Use the Pixiv package name `pixiv-previewer-l` for its build.
 
 ## Release
 
