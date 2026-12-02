@@ -1,20 +1,17 @@
 {
   "compilerOptions": {
-    "target": "esnext",
+    "target": "es2022",
     "lib": ["es2023", "dom"],
     "moduleDetection": "force",
     "module": "preserve",
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
-    "types": ["jquery", "node", "tampermonkey"],
+    "types": ["node", "tampermonkey"],
     "strict": true,
     "noUnusedLocals": true,
-    "declaration": true,
     "esModuleInterop": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true
-  },
-  "include": ["src/"],
-  "exclude": ["node_modules/", "dist/"]
+  }
 }

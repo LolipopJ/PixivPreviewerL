@@ -11,9 +11,6 @@ importers:
       '@eslint/js':
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.15.0)
-      '@types/jquery':
-        specifier: ^4.0.1
-        version: 4.0.1
       '@types/node':
         specifier: ^24.19.2
         version: 24.19.2
@@ -38,9 +35,6 @@ importers:
       prettier:
         specifier: ^3.10.1
         version: 3.10.1
-      rollup-plugin-svg:
-        specifier: ^2.0.0
-        version: 2.0.0
       tsdown:
         specifier: ^0.23.7
         version: 0.23.7(typescript@6.0.3)
@@ -50,6 +44,23 @@ importers:
       typescript-eslint:
         specifier: ^8.73.0
         version: 8.73.0(eslint@10.15.0)(typescript@6.0.3)
+
+  apps/pixiv:
+    devDependencies:
+      '@types/jquery':
+        specifier: ^4.0.1
+        version: 4.0.1
+      rollup-plugin-svg:
+        specifier: ^2.0.0
+        version: 2.0.0
+
+  apps/x:
+    dependencies:
+      '@previewer/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+
+  packages/core: {}
 
 packages:
 

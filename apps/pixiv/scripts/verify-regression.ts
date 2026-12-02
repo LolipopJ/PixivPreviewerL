@@ -22,6 +22,7 @@ g.window = {
   addEventListener: () => {},
 };
 g.document = {
+  documentElement: { lang: "zh-CN" },
   addEventListener: () => {},
   visibilityState: "visible",
 };
@@ -116,7 +117,7 @@ const { downloadFile, getDownloads } = await import("../src/services/download");
 const { requestWithRetry } = await import("../src/services/request");
 
 // --- Task 1.2 / 2.1: 字段清单、草稿隔离、0 收藏阈值与存储失败 ---
-assert.equal(SETTING_FIELDS.filter((f) => f.section === "common").length, 18);
+assert.equal(SETTING_FIELDS.filter((f) => f.section === "common").length, 19);
 assert.equal(
   SETTING_FIELDS.some((f) => (f.key as string) === "version"),
   false
@@ -274,8 +275,8 @@ assert.equal(getSettings().previewDelay, 300);
 assert.equal(getSettings().version, "1.9.0");
 unsubPanelSync();
 
-// --- Task 2.1 - 2.3: 常用区 18 个字段、允许 0 延迟与旧计时取消 ---
-assert.equal(SETTING_FIELDS.filter((f) => f.section === "common").length, 18);
+// --- Task 2.1 - 2.3: 常用区 19 个字段、允许 0 延迟与旧计时取消 ---
+assert.equal(SETTING_FIELDS.filter((f) => f.section === "common").length, 19);
 const zeroDelaySession = createSettingsDraftSession(getSettings());
 zeroDelaySession.setInput("previewDelay", "0");
 zeroDelaySession.setInput("previewLoadingOverlayDelayMs", "0");
@@ -542,8 +543,8 @@ try {
 }
 
 // --- Task 5.1 - 5.4 / 6.1: 52 个用户字段与清单一致性、网络边界、请求尝试次数与调度零延迟 ---
-assert.equal(SETTING_FIELDS.length, 52);
-assert.equal(USER_SETTING_KEYS.length, 52);
+assert.equal(SETTING_FIELDS.length, 53);
+assert.equal(USER_SETTING_KEYS.length, 53);
 assert.deepEqual(
   new Set(Object.keys(g_defaultSettings)),
   new Set([...USER_SETTING_KEYS, "version"])

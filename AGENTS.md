@@ -1,68 +1,51 @@
 # AGENTS.md
 
-PixivPreviewerL is a Tampermonkey userscript for `www.pixiv.net` (artwork preview, sorting, original-image downloads, local tags). It is a personal fork of Ocrosoft/PixivPreviewer; scope and non-goals (no novels, few settings, Chrome ≥ 107 only) are defined in [README.md](README.md). Do not add features that contradict them.
+This pnpm workspace maintains Tampermonkey userscripts for Pixiv and X on Chrome 107 and newer. See the [workspace README](README.md) for platform scope and releases.
 
 ## Repository layout
 
-```
-src/
-  index.ts        Entry: page-type detection (`Pages`), toolbar, menu commands, feature boot
-  constants/      Defaults, cache TTLs/limits, DOM ids, event names (`g_` prefix for globals)
-  enums/          PageType, IllustSortOrder, LogLevel, ...
-  features/       User-facing features: preview, sort, downloads, hide-favorites, local-tags
-  services/       Pixiv API requests, cache, downloads, bookmarks, tags
-  databases/      IndexedDB connection and cache tables (illustration, ugoira)
-  utils/          DOM, logger, settings (GM storage), throttle/debounce, ugoira player
-  i18n/           Userscript UI strings by locale (`Texts`)
-  icons/          SVG sources, inlined at build time (`rollup-plugin-svg`)
-  types/          Shared types; `svg.d.ts` for SVG imports
-tsdown.config.ts  Build config and the userscript metadata block (`banner`)
-dist/             Built `pixiv-previewer-l.user.js`; tracked in Git
-docs/             README images only
-```
+- `apps/pixiv/src/` contains the original Pixiv userscript, its jQuery UI, IndexedDB cache, and platform features. The [Pixiv README](apps/pixiv/README.md) covers scope, settings, and cache limits.
+- `apps/x/src/` contains X photo gallery adapters, GraphQL tweet indexing, and X-specific settings, filtering, and translations.
+- `packages/core/src/` contains shared Shadow DOM UI and Dock, preview, downloads, settings, localization, favorite filtering, and browser utilities. Keep Core free of runtime dependencies.
+- `apps/<app>/tsdown.config.ts` holds each userscript’s build config and metadata banner. Each app owns its version, `CHANGELOG.md`, and `dist/` output.
+- `scripts/release.mjs` and `.github/workflows/release.yml` release one app at a time. `docs/` holds Pixiv README images.
 
-## Commands
+## Checks
 
 ```sh
-pnpm install
-pnpm run build              # tsdown → dist/pixiv-previewer-l.user.js
-pnpm run lint               # eslint src --fix (rewrites files)
-pnpm run prettier           # prettier . --write (rewrites files)
-pnpm exec tsc --noEmit      # type check; no script and no test suite exist
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm lint
+pnpm format:check
+pnpm test
+pnpm --filter pixiv-previewer-l verify:regression
 ```
 
-There are no automated tests. Verify behavior by building and loading `dist/pixiv-previewer-l.user.js` in Tampermonkey on pixiv.net; say so explicitly when a change was not exercised in a browser.
+Run the relevant lint checks on touched files. Build either userscript with `pnpm --filter <package-name> run build --out-dir <temporary-directory>` during development. Follow the [Tampermonkey checklist](README.md#tampermonkey-acceptance) for live verification and report which browser checks were exercised.
 
 ## Build and release
 
-- `dist/pixiv-previewer-l.user.js` is committed. Rebuild it only for a release or when the user asks; never hand-edit it.
-- A release is one `release x.y.z` commit that bumps `package.json` `version`, rebuilds `dist/`, and updates README/lockfile as needed. The version drives the metadata `@version` and the upgrade dialog (`g_version`), so do not bump it otherwise.
-- In the release commit, move the shipped entries from `Unreleased` into a `## [x.y.z] - YYYY-MM-DD` section. Keep `Unreleased` at the top and update the version comparison links in [CHANGELOG.md](CHANGELOG.md).
-- Tampermonkey metadata lives only in the `banner` of [tsdown.config.ts](tsdown.config.ts). Add a `@grant` there for every new `GM_*`/`GM.*` API, and a `@require` for every new CDN library. Keep `@match` limited to `www.pixiv.net`.
-- Build target is `chrome107`, output format is `cjs`, `minify: false`. Do not use syntax or APIs newer than that.
-- `process.env.VERSION` and `process.env.BUG_REPORT_PAGE` are injected by tsdown `env`; declare new build-time values there.
+- Build userscripts with tsdown targeting `chrome107`, using CJS and `minify: false`. Keep each result a single userscript file. Update metadata in the app’s tsdown banner and add grants there for any additional Tampermonkey API.
+- Use the workflow’s `app` and `version` inputs. A release updates the chosen app’s package version, changelog, and distributable and creates an `<app>-v<version>` tag. Move shipped entries from `Unreleased` to `## [x.y.z] - YYYY-MM-DD` and keep comparison links up to date.
+- The Pixiv dist file is tracked. Rebuild it for releases or when requested and generate all distributables with tsdown. The Pixiv version also drives the upgrade dialog.
+- Declare Pixiv build-time values such as `VERSION` and `BUG_REPORT_PAGE` in its tsdown `env`.
 
 ## Conventions
 
-- TypeScript `strict`, ESM, `verbatimModuleSyntax`: use `import type` for type-only imports. Local imports have no file extension.
-- Imports/exports are sorted by `simple-import-sort`; Prettier uses double quotes, semicolons, `trailingComma: "es5"`, 2 spaces. Files use LF (`.gitattributes`). Run `pnpm run lint` on touched files before finishing.
-- jQuery (`$`) is a `@require`d global and is used for DOM work in `src/`; match the surrounding file instead of mixing styles within one function.
-- Network requests go through `services/request.ts` (`GM.xmlHttpRequest` with a Pixiv `referer`); `src/` does not use `fetch`, so do not introduce it.
-- **Pixiv rate limits are the main risk.** Pixiv blocks aggressive clients. Reuse the cache and `requestWithRetry`; never add unbounded parallel requests, polling, or retry loops without a delay.
-- **Cache changes:** TTLs, entry limits, and storage locations are listed in the README table. Update constants in `src/constants/index.ts` and the README table together. Changing an IndexedDB schema requires bumping `INDEX_DB_VERSION` in `databases/connection.ts`; an upgrade drops and recreates the cache tables, so update that version comment.
-- **Settings:** add defaults to `g_defaultSettings` and the `GlobalSettings` type together; settings persist with `GM_setValue`, so keep stored keys backward compatible.
-- **Multi-tab state** (download records, local tags) is shared through GM storage and `GM_addValueChangeListener`; keep writes idempotent.
-- Pixiv markup and internal APIs change without notice. Prefer stable selectors, tolerate missing elements, and log through `iLog` (`utils/logger.ts`) rather than `console` directly.
-- Keep userscript UI strings in `src/i18n`. Follow the Pixiv page language by default (configurable via the `language` setting) and fall back to English for unsupported locales. Match the surrounding language in comments and JSDoc.
-- Keep `//#region` blocks and `g_` global naming in `src/index.ts` as they are; do not reorder unrelated code.
-- Comments explain non-obvious behavior or Pixiv quirks, not control flow.
-- Commit messages use Conventional Commits (`feat(scope):`, `fix:`, `perf:`, `chore:`, `docs:`) plus `release x.y.z`. Split unrelated changes.
+- Use strict TypeScript with ESM and `verbatimModuleSyntax`. Use `import type` for type-only imports and extensionless relative TypeScript imports. Follow simple-import-sort, Prettier, and LF line endings.
+- Keep jQuery types and globals in `apps/pixiv`. Match existing jQuery usage in Pixiv functions. Keep platform adapters in their own apps and assemble Core modules explicitly.
+- Keep userscript UI strings in the relevant i18n module. Follow the site language by default and fall back to English. Match surrounding comments and reserve comments for behavior or platform quirks that need explanation.
+- Use per-record download keys and browser locks for shared downloads. Keep GM writes idempotent. The X interceptor observes timeline JSON in memory, leaving page request results intact.
+- Prefer stable platform selectors. Handle missing or changed markup using the app’s logger.
+- Follow Conventional Commits and use `release <app>-v<version>` for release commits.
+
+### Pixiv
+
+- Keep `@match` limited to `www.pixiv.net`. Use `services/request.ts` for Pixiv requests and retain the existing referer policy, cache, and `requestWithRetry`. Bound parallel requests and delay retries to respect Pixiv rate limits.
+- Update the cache constants and both Pixiv README tables together. For IndexedDB schema changes, increment `INDEX_DB_VERSION` and update its comment about cache recreation.
+- Keep `g_defaultSettings` and `GlobalSettings` in sync. Preserve `//#region` blocks and `g_` naming in the Pixiv entry point.
+- Keep Pixiv credentials outside scripts, storage, output, and repository files. Keep local Serena cache and project settings out of Git.
 
 ## Docs
 
-- Update both the English [README.md](README.md) and the Chinese [README.zh.md](README.zh.md) when a feature, setting, cache policy, or compatibility statement changes.
-- Record every completed code change under `Unreleased` in [CHANGELOG.md](CHANGELOG.md) before handing off the work. Use the appropriate [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) category and summarize the impact for users or maintainers. Update an existing entry when it already covers the change.
-
-## Secrets
-
-The project has no credentials, and the script must never read, store, or send Pixiv cookies or tokens beyond the requests the page already makes. Do not commit `.serena/cache` or `.serena/project.local.yml` (already ignored).
+Update English and Chinese app READMEs when a feature, setting, cache policy, or compatibility statement changes. Record each completed code change under `Unreleased` in its app changelog using the appropriate Keep a Changelog category. Use the root READMEs for shared workspace instructions and manual acceptance.

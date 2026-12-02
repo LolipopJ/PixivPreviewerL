@@ -8,7 +8,7 @@
 // @name:de             Pixiv Previewer L
 // @name:fr             Pixiv Previewer L
 // @namespace           https://github.com/LolipopJ/PixivPreviewer
-// @version             1.10.2-20261130
+// @version             1.10.2-20261202
 // @description         Pixiv userscript to preview illustrations, manga, and Ugoira on hover. Supports sorting by bookmarks, original image downloads with progress tracking, hiding bookmarked artworks, and local tag management.
 // @description:zh-CN   Pixiv 油猴脚本。鼠标悬停即可预览插画、漫画和动图。支持按收藏数排序、原图下载与进度追踪、隐藏已收藏作品和本地标签管理。
 // @description:zh-TW   Pixiv 油猴腳本。滑鼠懸停即可預覽插畫、漫畫與動圖。支援依收藏數排序、原圖下載與進度追蹤、隱藏已收藏作品和本地標籤管理。
@@ -21,6 +21,8 @@
 // @license             GPL-3.0-only
 // @homepageURL         https://github.com/LolipopJ/PixivPreviewer
 // @supportURL          https://github.com/LolipopJ/PixivPreviewerL/issues
+// @updateURL           https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/dist/pixiv-previewer-l.user.js
+// @downloadURL         https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/dist/pixiv-previewer-l.user.js
 // @compatible          chrome 107+
 // @match               *://www.pixiv.net/*
 // @grant               GM_getValue

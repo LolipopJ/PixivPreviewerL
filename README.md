@@ -1,107 +1,47 @@
-<h3 align="center">
-  <a name="readme-top"></a>
-  <img src="https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/logo.jpg">
-</h3>
+# Previewer userscripts
 
-<div align="center">
-  <a href="https://greasyfork.org/en/scripts/533844">
-    <img src="https://img.shields.io/badge/tampermonkey-%2300485B.svg?style=for-the-badge&logo=tampermonkey&logoColor=white" alt="Tampermonkey">
-  </a>
-  <a href="https://github.com/LolipopJ/PixivPreviewerL">
-    <img src="https://img.shields.io/github/stars/LolipopJ/PixivPreviewerL" alt="Github">
-  </a>
-</div>
+[简体中文](README.zh.md)
 
----
+These Tampermonkey userscripts run on Chrome 107 and newer.
 
-English | [中文](https://github.com/LolipopJ/PixivPreviewerL/blob/master/README.zh.md)
+| App               | Features                                                                                                  | Documentation                                                               |
+| ----------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Pixiv Previewer L | Hover previews for illustrations, manga, and Ugoira, bookmark sorting, original downloads, and local tags | [Pixiv README](apps/pixiv/README.md) · [Changelog](apps/pixiv/CHANGELOG.md) |
+| XPreviewer        | Original photo galleries, like counts, on-demand filtering of liked posts, and download management        | [X README](apps/x/README.md) · [Changelog](apps/x/CHANGELOG.md)             |
 
-# Pixiv Previewer (LolipopJ Edition)
+## Workspace
 
-> Original project: [Ocrosoft/PixivPreviewer](https://github.com/Ocrosoft/PixivPreviewer), original userscript page: [Pixiv Previewer](https://greasyfork.org/en/scripts/30766)
+`apps/pixiv` and `apps/x` each own their userscript source, settings, metadata, and release files. `packages/core` supplies the Shadow DOM host, preview engine, download manager, settings, localization, and favorite filter used by X.
 
-As a moderate Pixiv digital hoarder, Ocrosoft/PixivPreviewer has been a huge productivity booster and one of my essential browser extensions. I forked the project, modernized its frontend tooling, and now maintain it strictly according to **my own preferences**.
+The next stages are to adopt Core in Pixiv, add a Weibo app, and display post hashtags in the preview.
 
-![Artwork preview](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/preview.png)
-
-😥 Because of my opinionated choices, this fork has the following trade-offs compared to the original project:
-
-- **No novel support.** I do not use Pixiv to read novels, so novel-related features are neither developed nor maintained.
-- **Fewer configuration options.** Settings for features I do not personally use are removed rather than maintained.
-- **Narrower browser compatibility.** The build targets `Chrome >= 107`; compatibility with older Chrome versions or other browsers is not guaranteed.
-
-🥰 This repository refactors the original project and focuses on the following improvements:
-
-- **Sorting on more pages.** Adds sorting support to pages where it is useful, such as a user's bookmarked artworks and new artworks from followed artists.
-- Improved development ergonomics and type safety.
-
-🤗 In addition, I added the following features for my own workflow:
-
-- **Metadata in the preview window.** Displays bookmark counts and AI-generated badges at the top of the preview window.
-  ![Artwork preview with metadata](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/preview-meta.png)
-- **One-handed preview mode.** Long-press the mouse button while a preview window is open to enter one-handed mode—equivalent to holding `Ctrl`/`Command`—keeping the preview open after releasing the mouse. Press `Esc` or click outside the preview window to exit.
-- **Download history panel for original images.** Click the "Download history" button in the bottom-right toolbar to track original-image download progress and quickly retry downloads interrupted by network drops or closed tabs. Download state is shared across all open Pixiv tabs, so you can check progress or retry interrupted downloads from any tab.
-  ![Download history](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/download-record.png)
-- **Rating-based subdirectories for original-image downloads.** When Tampermonkey's "Download Mode" is set to "Browser API", rated artworks (`R-18` / `R-18G`) are automatically saved into corresponding subdirectories under your default downloads folder, helping organize downloaded artworks during initial triage.
-- **Hide bookmarked artworks on the current page.** Click the "Hide bookmarked artworks" button in the bottom-right toolbar to hide artworks already marked with a heart on the current page, making it easier to discover new works.
-- **Local tag management.** Save and organize favorite tags locally without Pixiv's 10-tag limit for free accounts; hover over any tag to view its details and see how many new works were added since your last visit.
-  ![Local tag management](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/local-tags.png)
-- **Multi-layered local caching.** By default, data is cached locally using the following policies (configurable under "Settings → Advanced settings → Cache"):
-
-  | Data                                                      | Storage         | Default TTL   | Default Limit                                               |
-  | --------------------------------------------------------- | --------------- | ------------- | ----------------------------------------------------------- |
-  | Artwork details (static fields: title, tags, page count)  | IndexedDB       | 30 days       | 5,000 entries                                               |
-  | Artwork details (mutable fields: bookmark count & status) | IndexedDB       | 6 hours       | Same as above (previews tolerate up to 24 hours extra)      |
-  | Image pages (preview image URLs)                          | IndexedDB       | 7 days        | 1,500 entries                                               |
-  | Ugoira frames                                             | IndexedDB       | 7 days        | 20 artworks / 64 MiB                                        |
-  | Tag details and Chinese translations                      | `GM_setValue`   | 30d / 7d      | 2,000 entries (evicts oldest down to `floor(capacity / 2)`) |
-  | User artwork lists                                        | Session Storage | 3 hours       | Per-tab lifecycle                                           |
-  | In-memory preview metadata cache (image pages / Ugoira)   | Memory          | Page lifetime | 100 entries each                                            |
-  | Decoded preview images                                    | Memory          | Page lifetime | 10 images (2× the preload window of 5 images)               |
-
-  Artworks published within the last 1 hour (by default) are not cached so early metadata does not get frozen. Visiting an artwork page automatically invalidates the cached details for that artwork.
-
-  Right-click the Tampermonkey icon and select "Clear cache" to purge all local caches, or "Cache usage" to inspect current entry counts.
-
-## Compatibility
-
-`Chrome >= 107` (2022-10-25); older Chrome versions and other browsers are untested.
-
-## Installation
-
-To get the same experience, install the script from [PixivPreviewerL on Greasy Fork](https://greasyfork.org/en/scripts/533844), or import the prebuilt userscript [`dist/pixiv-previewer-l.user.js`](https://github.com/LolipopJ/PixivPreviewerL/blob/master/dist/pixiv-previewer-l.user.js) directly into Tampermonkey.
-
-[Pixiv Plus](https://greasyfork.org/en/scripts/34153) is another essential userscript in my browser. This project is designed to remain compatible with Pixiv Plus and avoids duplicating its features, so you can safely enable both scripts at the same time.
-
-## Limitations
-
-Because Pixiv enforces **strict API rate limits**, it is recommended to keep "Pages per sort" at the default of 2 pages to reduce the risk of triggering rate limiting.
-
-If rate-limited, based on experience, you need to wait 120 seconds for the restriction to be lifted.
-
-## Development
-
-Install dependencies:
-
-```bash
-pnpm install
+```sh
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm lint
+pnpm format:check
+pnpm test
+pnpm --filter pixiv-previewer-l verify:regression
 ```
 
-Edit source files under `src/` to develop and maintain the script; edit the `banner` option in `tsdown.config.ts` to update the Tampermonkey userscript metadata.
+Run `pnpm build` to build both userscripts. To check a build temporarily, run `pnpm --filter x-previewer run build --out-dir <temporary-directory>`. Use the Pixiv package name `pixiv-previewer-l` for its build.
 
-Lint and format the codebase:
+## Release
 
-```bash
-pnpm run lint     # Fix code quality and formatting issues
-pnpm run prettier # Format all files with Prettier
+From the default branch, open **Actions → Release → Run workflow**, select `pixiv` or `x`, and enter the next version. The workflow updates the selected app’s package and changelog, builds and verifies its userscript, and publishes an app-specific tag such as `pixiv-v1.10.3` or `x-v0.1.1`. Tampermonkey update URLs point to each app’s file in `apps/<app>/dist/`. If GitHub Release publication fails after the tag is pushed, rerun the workflow with the same app and version.
+
+```sh
+node scripts/release.mjs --app x --version 0.1.1 --dry-run
 ```
 
-Build the distributable userscript at `dist/pixiv-previewer-l.user.js`:
+## Tampermonkey acceptance
 
-```bash
-pnpm run build
-```
+Install the locally built userscripts in Tampermonkey on Chrome and check the following on the live sites.
 
-### Release
-
-In GitHub, open **Actions → Release → Run workflow**, select the default branch, and enter the next version (for example, `1.10.3` or `v1.10.3`). The workflow moves the `Unreleased` notes, builds the userscript, pushes a `release x.y.z` commit and an `x.y.z` tag, and attaches the `.user.js` file to the GitHub Release. If publication fails after the tag is pushed, rerun the workflow for the same version.
+- On the X home timeline and a profile’s `/media` tab, hover a multi-photo post. Check original images, pagination, Ctrl/Meta, and long press without link navigation.
+- Preview a liked post with like counts enabled. Check the filled heart and count, then turn counts off in Settings and confirm the badge disappears.
+- Open X Settings in two tabs. Save a change in one while keeping an unsaved edit in the other. Check that the second tab keeps its edit and adopts the saved setting.
+- Start an original download on X. Check steady progress past 30 seconds, timeout after 30 seconds without new bytes, and retry from another tab.
+- On an X `/media` tab, run **Hide liked posts**, scroll to load more tiles, then run it again. Check that new liked tiles are hidden on the second click and previously hidden tiles stay hidden. Navigate away and check that the filter button disappears.
+- Open a `pbs.twimg.com/media/…` image directly. Check preview and Settings and confirm that the download and filter buttons are hidden.
+- On Pixiv, check illustration, manga, and Ugoira previews, bookmark sorting, original downloads, hidden favorites, local tags, and the settings panel.

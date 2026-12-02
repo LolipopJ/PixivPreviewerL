@@ -1,0 +1,19 @@
+{
+  "name": "@previewer/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./host": "./src/host/index.ts",
+    "./i18n": "./src/i18n/index.ts",
+    "./settings": "./src/settings/index.ts",
+    "./downloads": "./src/downloads/index.ts",
+    "./preview": "./src/preview/index.ts",
+    "./fav-filter": "./src/fav-filter/index.ts",
+    "./infra/*": "./src/infra/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src test",
+    "test": "node --test"
+  }
+}

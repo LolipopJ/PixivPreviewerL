@@ -1,0 +1,55 @@
+# Spec Delta
+
+## Purpose
+
+提供基于独立存储键与浏览器锁协调的跨标签原图下载引擎、基于实际下载进度的 30 秒停滞超时机制，以及固定于页面右下角的下载列表管理面板。
+
+## ADDED Requirements
+
+### Requirement: Per-record cross-tab storage and lock coordination
+下载引擎 SHALL 按平台命名空间隔离记录，为每条下载任务分配独立 GM 存储键并通过 `navigator.locks` 串行化启动、重试与清理操作；状态变更时 SHALL 通知其他同源标签页实时同步，避免多标签同时下载不同图片时发生记录互相覆盖。
+
+#### Scenario: Concurrent downloads across two tabs
+- **WHEN** 用户在两个同源标签页几乎同时发起不同图片的原图下载
+- **THEN** 两条下载记录 SHALL 独立持久化并在两个标签页的下载列表中均正确显示，互不覆盖
+
+#### Scenario: Prevent duplicate retry from two tabs
+- **WHEN** 两个标签页同时对同一条待重试记录点击重试
+- **THEN** 仅获取锁的标签页 SHALL 发起网络传输，另一标签页不重复下载
+
+### Requirement: Progress-driven 30s stall timeout and cross-tab expiry
+下载传输期间，每当已下载字节数 `loaded` 发生正向推进时，引擎 SHALL 重置 30 秒（或配置值）的本地停滞计时器并节流刷新记录的存活边界时间 `expiresAt`；若进度（含首包等待）停滞在同一字节数满 30 秒仍无推进，引擎 SHALL 主动中止请求并将记录标记为 `failed`（超时）；其他标签页检测到 `downloading` 记录超过 `expiresAt` 时 SHALL 将其视为 `interrupted` 可重试，且不引入空闲轮询；关闭非 bfcache 页面时 SHALL 立即将本页活动下载标为 `interrupted`。
+
+#### Scenario: Long download with steady progress succeeds
+- **WHEN** 某张大图总耗时 60 秒，但每隔 2 秒均有新的字节进度推进
+- **THEN** 停滞计时器与存活边界持续顺延，下载 SHALL 正常完成而不会被 30 秒限制误杀
+
+#### Scenario: Stalled download aborts after 30s without progress
+- **WHEN** 下载在首包前或传输中途连续 30 秒字节进度停滞不变
+- **THEN** 引擎 SHALL 中止请求，将任务状态更新为超时失败并允许用户后续重试
+
+#### Scenario: Owner tab closed interrupts download for other tabs
+- **WHEN** 正在下载的标签页被用户关闭（或触发卸载）
+- **THEN** 记录 SHALL 转为中断状态，其他已打开的标签页立即看到可重试操作
+
+### Requirement: Pluggable transport, save mode, and link resolution
+下载引擎 SHALL 允许平台配置请求头（如 `Referer`）或匿名模式、可选子目录保存路径（可用时通过 `GM_download` 保存至子目录并保留降级回退方案），以及自定义记录跳转链接解析；引擎 SHALL 按配置上限自动裁剪历史已完成和待重试记录而不影响进行中的下载。
+
+#### Scenario: Save with custom headers or anonymous mode
+- **WHEN** 不同平台分别配置防盗链请求头或匿名无 Cookie 下载模式
+- **THEN** 引擎发起原图请求时 SHALL 严格应用平台指定的请求策略
+
+#### Scenario: Trim oldest terminal records at capacity
+- **WHEN** 已完成记录数量超过配置上限
+- **THEN** 引擎 SHALL 仅淘汰最旧的已完成记录，保持正在下载与可重试记录不受影响
+
+### Requirement: Bottom-right download dock button and management panel
+当下载管理界面启用时，底座 SHALL 在右下角 Dock 挂载带活动下载计数徽章及异常红点提醒的入口按钮；点击后打开下载列表面板，展示汇总计数、单条进度条与取消/重试/移除操作，以及批量清空已完成、重试失败项、忽略待重试项按钮，支持 Escape 与点击面板外关闭。
+
+#### Scenario: Badge and panel reflect live download states
+- **WHEN** 有 1 项下载进行中且另有 1 项失败
+- **THEN** 入口按钮 SHALL 显示数字 `1` 与待处理红点，打开面板后可查看实时百分比进度并对失败项点击重试
+
+#### Scenario: Hide download dock when disabled on media sub-host
+- **WHEN** 脚本运行在仅需预览而无需下载面板的媒体直链页面并禁用下载面板挂载
+- **THEN** 右下角 SHALL 不渲染下载入口按钮，而预览功能照常工作

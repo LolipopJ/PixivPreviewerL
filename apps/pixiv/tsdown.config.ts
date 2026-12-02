@@ -51,6 +51,8 @@ export default defineConfig({
 // @license             ${packageJson.license}
 // @homepageURL         ${packageJson.homepage}
 // @supportURL          ${packageJson.bugs.url}
+// @updateURL           https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/dist/pixiv-previewer-l.user.js
+// @downloadURL         https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/dist/pixiv-previewer-l.user.js
 // @compatible          chrome 107+
 // @match               *://www.pixiv.net/*
 // @grant               GM_getValue

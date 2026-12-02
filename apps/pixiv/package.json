@@ -1,0 +1,27 @@
+{
+  "name": "pixiv-previewer-l",
+  "version": "1.10.2",
+  "type": "module",
+  "description": "Pixiv userscript to preview illustrations, manga, and Ugoira on hover. Supports sorting by bookmarks, original image downloads with progress tracking, hiding bookmarked artworks, and local tag management.",
+  "private": true,
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src scripts tsdown.config.ts",
+    "verify:regression": "node scripts/run-regression.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LolipopJ/PixivPreviewerL.git"
+  },
+  "author": "Ocrosoft, LolipopJ",
+  "license": "GPL-3.0-only",
+  "bugs": {
+    "url": "https://github.com/LolipopJ/PixivPreviewerL/issues"
+  },
+  "homepage": "https://github.com/LolipopJ/PixivPreviewer",
+  "devDependencies": {
+    "@types/jquery": "^4.0.1",
+    "rollup-plugin-svg": "^2.0.0"
+  }
+}

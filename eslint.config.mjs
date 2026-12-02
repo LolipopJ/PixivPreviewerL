@@ -8,7 +8,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  globalIgnores(["dist/", "node_modules/"]),
+  globalIgnores(["**/dist/", "**/node_modules/"]),
   eslint.configs.recommended,
   tseslint.configs.recommended,
   {
@@ -25,8 +25,24 @@ export default defineConfig(
     languageOptions: {
       globals: {
         ...globals.browser,
-        ...globals.jquery,
+        ...globals.node,
       },
+    },
+  },
+  {
+    files: ["apps/pixiv/**"],
+    languageOptions: { globals: globals.jquery },
+  },
+  {
+    files: ["packages/**/*.{ts,mjs}", "apps/**/*.{ts,mjs}"],
+    ignores: ["apps/pixiv/**"],
+    rules: {
+      "no-restricted-globals": ["error", "$", "jQuery"],
+      "no-restricted-imports": ["error", "jquery", "@types/jquery"],
+      "@typescript-eslint/no-restricted-types": [
+        "error",
+        { types: { JQuery: true, JQueryStatic: true } },
+      ],
     },
   },
   eslintPluginPrettierRecommended

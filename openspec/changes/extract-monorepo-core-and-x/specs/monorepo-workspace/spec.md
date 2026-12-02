@@ -1,0 +1,36 @@
+# Spec Delta
+
+## Purpose
+
+定义 pnpm workspace Monorepo 的仓库布局、各平台独立构建与发布流程，以及共享底座与用户脚本应用之间的类型和工具链隔离约定。
+
+## ADDED Requirements
+
+### Requirement: pnpm workspace layout
+仓库 SHALL 使用 pnpm workspace 组织内部通用底座包与多平台用户脚本应用，将通用底座置于 `packages/core`（内部源码包），将各平台脚本置于 `apps/*`（本期包含 `apps/pixiv` 与 `apps/x`），并为后续新增平台保留一致结构。
+
+#### Scenario: Resolve internal core package locally
+- **WHEN** 在仓库根目录执行依赖安装或跨包检查
+- **THEN** 各平台应用 SHALL 直接解析并打包本地 `packages/core` 源码，无需先向外部包仓库发布底座包
+
+#### Scenario: Relocate Pixiv app without behavior regression
+- **WHEN** 完成 Phase 1 仓库改造并检查 Pixiv 应用目录
+- **THEN** 原 Pixiv 源码与产物 SHALL 位于 `apps/pixiv/` 下，且原有功能行为、类型检查与回归脚本保持通过
+
+### Requirement: Independent per-app build, versioning, and release workflow
+每个平台应用 SHALL 维护独立的版本号、`CHANGELOG.md` 与 `apps/<app>/dist/<name>.user.js` 产物，并移除根目录旧的单包构建与 `dist/` 路径；发布脚本与工作流 SHALL 支持按应用名与版本号独立触发发布，使用 `<app>-v<version>` 标签并配置指向对应应用产物的更新地址。
+
+#### Scenario: Release one platform app independently
+- **WHEN** 针对指定应用（如 `x` 或 `pixiv`）触发版本发布流程
+- **THEN** 仅更新该应用的 `package.json`、`CHANGELOG.md` 与 `apps/<app>/dist/` 产物并创建 `<app>-v<version>` 标签，不得修改其他应用的版本或触发其升级提示
+
+#### Scenario: Legacy root build path removed
+- **WHEN** 执行仓库构建或检查产物路径
+- **THEN** 根目录 SHALL 不再产出或保留重复的用户脚本 `dist/` 副本，脚本更新地址 SHALL 直接指向对应应用的发行文件路径
+
+### Requirement: Strict type and lint isolation
+通用底座 `packages/core` 与零依赖平台应用（如 `apps/x`）的 TypeScript 及 ESLint 环境 SHALL 保持完全隔离，不得引入或暴露 jQuery 全局类型；仍保留 jQuery 的应用（如阶段 1 的 `apps/pixiv`）SHALL 仅在其自身包配置中声明相关类型与全局声明。
+
+#### Scenario: Disallow jQuery leakage in core and new apps
+- **WHEN** 在 `packages/core` 或 `apps/x` 中误用 `$` 或 jQuery 类型并执行全仓类型检查与代码检查
+- **THEN** 检查 SHALL 失败并阻止合并，同时保持 `apps/pixiv` 自身包内的检查正常通过

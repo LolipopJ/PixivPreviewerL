@@ -1,107 +1,47 @@
-<h3 align="center">
-  <a name="readme-top"></a>
-  <img src="https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/logo.jpg">
-</h3>
+# 图片预览油猴脚本
 
-<div align="center">
-  <a href="https://greasyfork.org/zh-CN/scripts/533844">
-    <img src="https://img.shields.io/badge/tampermonkey-%2300485B.svg?style=for-the-badge&logo=tampermonkey&logoColor=white" alt="Tampermonkey">
-  </a>
-  <a href="https://github.com/LolipopJ/PixivPreviewerL">
-    <img src="https://img.shields.io/github/stars/LolipopJ/PixivPreviewerL" alt="Github">
-  </a>
-</div>
+[English](README.md)
 
----
+这些油猴脚本适用于 Chrome 107 及以上版本。
 
-[English](https://github.com/LolipopJ/PixivPreviewerL/blob/master/README.md) | 中文
+| 应用              | 功能                                                       | 文档                                                                        |
+| ----------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Pixiv Previewer L | 悬浮预览插画、漫画和动图，支持收藏排序、原图下载与本地标签 | [Pixiv 说明](apps/pixiv/README.zh.md) · [更新日志](apps/pixiv/CHANGELOG.md) |
+| XPreviewer        | 原图画廊、爱心数展示、按需过滤已爱心推文和下载管理         | [X 说明](apps/x/README.zh.md) · [更新日志](apps/x/CHANGELOG.md)             |
 
-# Pixiv Previewer (LolipopJ Edition)
+## 工作区
 
-> 原项目：[Ocrosoft/PixivPreviewer](https://github.com/Ocrosoft/PixivPreviewer)，原插件页面：[Pixiv Previewer](https://greasyfork.org/zh-CN/scripts/30766)
+`apps/pixiv` 和 `apps/x` 分别维护各自的源码、设置、元数据和发布文件。X 使用 `packages/core` 提供的 Shadow DOM 宿主、预览引擎、下载管理、设置、本地化和收藏过滤。
 
-我是 Pixiv 中度仓鼠症，Ocrosoft/PixivPreviewer 带给我很大的效率提升，是我的浏览器的必备插件之一，因而我 Fork 了该项目并进行了现代前端工程化改造，并彻底按照**自己的喜好**对此项目进行开发维护。
+后续阶段将在 Pixiv 接入 Core，添加微博应用，并在预览窗口渲染推文正文标签。
 
-![作品预览](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/preview.png)
-
-😥 由于我的自以为是，相比原项目，此项目里的插件有如下退化：
-
-- **不支持小说相关内容。** 我不使用 Pixiv 浏览小说，所以不会对小说相关内容进行开发与维护。
-- **较少的可配置项。** 我自己用不着的功能配置项也不会进行开发维护，而是直接删除。
-- **更低的浏览器兼容性。** 构建产物目标为 `Chrome >= 107`，不保证较低版本 Chrome 以及其他浏览器的兼容性。
-
-🥰 此仓库重构了原有项目，并专注于解决如下问题：
-
-- **为我认为可以支持排序的页面添加排序功能。** 例如用户收藏作品、关注画师的新作品等页面。
-- 提升插件开发效率和代码安全性。
-
-🤗 另外，相比原插件，我额外添加了如下满足自身需要的功能：
-
-- **在作品预览窗口显示元数据信息。** 目前会在作品预览窗口的顶部展示“收藏数”和“AI 生成”信息。
-  ![包含元信息的作品预览](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/preview-meta.png)
-- **作品预览添加单手模式。** 显示作品预览窗口时，鼠标长按进入单手模式，相当于长按 `Ctrl`/`Command` 键，保持窗口显示。按 `Esc` 或点击预览窗口外部退出。
-- **新增列表管理原图下载。** 点击右下角工具栏的“下载记录”按钮，可以追踪原图下载的进度，对因网络断连或网页关闭导致的下载中断问题，能快速发起重试。下载状态在所有 Pixiv 标签页之间共享，可在任意标签页查看进度、重试中断的下载。
-  ![下载记录](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/download-record.png)
-- **下载不同分级原图到对应子目录。** 当启用 Tampermonkey 的「浏览器 API」下载模式时，自动将分级作品保存到默认下载文件夹的子目录中。对于使用不同文件夹管理分级作品的屯屯鼠来说，能够起到初筛分类的作用。
-- **过滤当前页面已收藏的作品。** 点击右下角工具栏的“过滤收藏”按钮，可以隐藏当前页面里已标注爱心的作品，提升发现更多优质作品的效率。
-- **本地标签管理。** 支持将喜欢的标签放在本地管理，不受普通用户 10 个收藏标签上限的限制；悬浮本地标签即可查看标签详情及相比上次访问新增的作品数。
-  ![本地标签管理](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/local-tags.png)
-- **优化后的缓存能力。** 插件默认按以下策略在本地缓存数据（可在设置面板「高级设置 → 缓存」中调整）：
-
-  | 数据                                   | 存储位置        | 默认有效期   | 默认上限                              |
-  | -------------------------------------- | --------------- | ------------ | ------------------------------------- |
-  | 作品详情（标题、标签、页数等静态字段） | IndexedDB       | 30 天        | 5000 条                               |
-  | 作品详情（收藏数、收藏状态等可变字段） | IndexedDB       | 6 小时       | 同上（预览可额外容忍 24 小时）        |
-  | 作品分页（预览图片链接）               | IndexedDB       | 7 天         | 1500 条                               |
-  | 动图帧                                 | IndexedDB       | 7 天         | 20 个作品 / 64 MiB                    |
-  | 标签详情与中文翻译                     | `GM_setValue`   | 30 天 / 7 天 | 2000 条（超限按容量一半向下取整淘汰） |
-  | 用户作品列表                           | Session Storage | 3 小时       | 随标签页                              |
-  | 预览内部元数据缓存（分页/动图）        | 内存            | 页面生命周期 | 各 100 条                             |
-  | 预览图片解码结果                       | 内存            | 页面生命周期 | 10 张（按预加载数量 5 张的 2 倍计算） |
-
-  发布未满默认 1 小时的作品不会缓存详情，以免固化发布初期的信息。访问作品详情页时会主动让该作品的详情缓存失效。
-
-  可以右键 Tampermonkey 图标选择「清除缓存」清空全部本地缓存，或选择「缓存占用」查看当前条目数。
-
-## 兼容性
-
-`Chrome >= 107`（2022.10.25）；较低版本 Chrome 以及其他浏览器的兼容性未测试。
-
-## 安装
-
-如果您想获取跟我一样的体验，那么请看插件页面 [PixivPreviewerL](https://greasyfork.org/zh-CN/scripts/533844)。或者直接在 Tampermonkey 上导入已经打包好的插件代码：[`dist/pixiv-previewer-l.user.js`](https://github.com/LolipopJ/PixivPreviewerL/blob/master/dist/pixiv-previewer-l.user.js)。
-
-[Pixiv Plus](https://greasyfork.org/en/scripts/34153) 是另一个我在浏览器上的必备插件，在兼容它的同时，对此插件的维护开发也将避免做与它重复的工作。您可以放心地同时启用这两个插件。
-
-## 限制
-
-由于 Pixiv 对**接口访问频率的限制**，作品排序功能建议使用默认的页数 —— 2 页，降低被风控限流的风险。
-
-如果遭遇限流，按经验来说需要等待 120 秒才能解除。
-
-## 开发
-
-安装项目依赖：
-
-```bash
-pnpm install
+```sh
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm lint
+pnpm format:check
+pnpm test
+pnpm --filter pixiv-previewer-l verify:regression
 ```
 
-开发与维护插件，可编辑 `src/` 目录里的源码；修改 Tampermonkey 的元数据，可编辑 `tsdown.config.ts` 中的 `banner` 配置。
+运行 `pnpm build` 构建两个脚本。仅验证构建时，可运行 `pnpm --filter x-previewer run build --out-dir <临时目录>`。验证 Pixiv 时将包名换为 `pixiv-previewer-l`。
 
-查找并修复质量或格式问题：
+## 发布
 
-```bash
-pnpm run lint     # 修复代码质量与格式问题
-pnpm run prettier # 修复代码的格式问题
+从默认分支打开 **Actions → Release → Run workflow**，选择 `pixiv` 或 `x` 并输入下一个版本号。工作流会更新该应用的包版本和更新日志，构建并验证油猴脚本，再用 `pixiv-v1.10.3` 或 `x-v0.1.1` 形式的标签发布。Tampermonkey 更新地址指向各应用在 `apps/<app>/dist/` 中的文件。标签已推送但 GitHub Release 发布失败时，使用相同应用和版本重跑。
+
+```sh
+node scripts/release.mjs --app x --version 0.1.1 --dry-run
 ```
 
-打包为可发布文件 `dist/pixiv-previewer-l.user.js`：
+## Tampermonkey 实机验收
 
-```bash
-pnpm run build
-```
+在 Chrome 的 Tampermonkey 中安装本地构建的脚本，然后在站点上检查以下场景。
 
-### 发布
-
-在 GitHub 打开 **Actions → Release → Run workflow**，选择默认分支并输入下一个版本号（例如 `1.10.3` 或 `v1.10.3`）。工作流会归档 `Unreleased` 下的条目，构建用户脚本，推送 `release x.y.z` 提交和 `x.y.z` 标签，并把 `.user.js` 上传到 GitHub Release。如果标签已推送但发布失败，可以用相同版本号重跑。
+- 在 X 首页时间线及用户 `/media` 页悬停多图推文，核对原图、翻页、Ctrl/Meta 保持窗口，以及长按固定预览且抬手不跳转。
+- 开启爱心数后预览自己点过爱心的推文，核对实心爱心及数量。关闭设置并保存后，确认徽章消失。
+- 在两个 X 标签页打开设置。一页保存配置时，确认另一页同步已保存的项目并保留本地未保存的编辑。
+- 在 X 下载原图，确认持续有进度时超过 30 秒仍可下载，字节数停滞满 30 秒时进入超时状态，并可在另一标签页重试。
+- 在 X `/media` 页点击「过滤已爱心」，滚动加载更多作品后再次点击。确认新加载的已爱心作品在第二次点击时隐藏，之前隐藏的作品继续隐藏。离开照片页后确认按钮消失。
+- 直接打开 `pbs.twimg.com/media/…` 图片，检查预览和设置，确认下载和过滤按钮隐藏。
+- 在 Pixiv 检查插画、漫画、动图预览、收藏排序、原图下载、隐藏已收藏、本地标签和设置面板。

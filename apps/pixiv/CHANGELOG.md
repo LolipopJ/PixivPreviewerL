@@ -8,7 +8,11 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ### Added
 
-- Add a manual GitHub Actions workflow to build and publish tagged userscript releases.
+- Build and publish Pixiv from the manual GitHub Actions workflow using its own version, update URL, and pixiv-prefixed release tag.
+
+### Changed
+
+- Move the Pixiv source, distributable, and regression check to the Pixiv workspace app.
 
 ## [1.10.2] - 2026-11-30
 
