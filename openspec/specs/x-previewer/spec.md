@@ -1,0 +1,54 @@
+# x-previewer Specification
+
+## Purpose
+
+基于 `@previewer/core` 构建的 X（Twitter）平台用户脚本，提供图片悬浮预览、推文元信息内存索引与点赞数显示、`/media` 页单向过滤已爱心作品、原图下载管理及按需配置面板。
+
+## Requirements
+
+### Requirement: Document-start bootstrap and Shadow DOM mounting on X
+`apps/x` 脚本 SHALL 在 `x.com`、`twitter.com`、`mobile.twitter.com` 及 `pbs.twimg.com/media/*` 上以 `@run-at document-start` 启动，在 `document-start` 阶段即安装响应拦截器，待 `document.body` 就绪后挂载 Shadow DOM UI 与右下角控制栏；在 `pbs.twimg.com` 图片直链页上 SHALL 仅保留预览与设置功能并隐藏右下角下载与过滤面板。
+
+#### Scenario: Early interception before timeline data arrives
+- **WHEN** 用户打开或刷新 X 主页或个人主页，`document.body` 尚未构建完成但首批 GraphQL 时间线请求已发出
+- **THEN** 脚本 SHALL 在 `document-start` 已挂载拦截器并能捕获首屏后的推文响应数据
+
+#### Scenario: Direct media page omits dock panels
+- **WHEN** 用户访问 `https://pbs.twimg.com/media/...` 页面
+- **THEN** 预览引擎正常运行，而右下角下载列表按钮与过滤已爱心按钮 SHALL 不予挂载
+
+### Requirement: X photo gallery resolution and original preview
+X 适配器 SHALL 从推文链接 DOM、React Fiber Redux 状态及内存推文索引中解析完整多图画廊顺序与初始页码，将 `pbs.twimg.com/media/*` 图片按原图格式探测回退（原始 hint / `jpg` / `png` + `name=orig`）加载并通过底座预览引擎呈现。
+
+#### Scenario: Resolve multi-photo tweet from media grid tile
+- **WHEN** 用户在 X 用户 `/media` 网格页将鼠标悬停于仅渲染了首图缩略图的多图推文卡片上
+- **THEN** 预览引擎 SHALL 展示完整的多图画廊并支持翻页浏览该推文下的所有图片原图
+
+### Requirement: In-memory GraphQL indexing and top-left like metadata
+X 适配器 SHALL 被动解析拦截到的 GraphQL 响应中的推文节点，在带容量上限的内存 LRU 索引中记录推文的 `favorited`（是否已爱心）、`favoriteCount`（爱心数）、媒体列表及预留的正文标签字段；悬浮预览时通过异步 `loadMeta` 从内存索引（及 React Fiber 兜底）读取并在左上角展示爱心数与自己爱心状态，且受配置面板开关控制。
+
+#### Scenario: Display like count and self-liked status on preview
+- **WHEN** 用户开启「显示爱心数」并悬停在一张自己已点过爱心的推文图片上
+- **THEN** 预览窗口左上角 SHALL 显示已填充爱心状态及推文爱心数量，且不阻塞图像加载
+
+#### Scenario: Disable like metadata via settings
+- **WHEN** 用户在配置面板关闭「显示爱心数」并保存
+- **THEN** 后续悬浮预览左上角 SHALL 不再渲染爱心数徽章
+
+### Requirement: One-way on-demand hide-liked filtering on X media pages
+X 适配器 SHALL 仅在用户主页照片页（`/<handle>/media`）路由显示右下角过滤按钮；每次用户点击该按钮时，从内存推文索引（并以 React Fiber 状态兜底）核对当前页面渲染的媒体卡片是否已被自己爱心，对命中的卡片 DOM 执行一次单向隐藏，不做自动滚动隐藏监听。
+
+#### Scenario: Filter liked tiles on profile media tab
+- **WHEN** 用户进入某位画师的 `/media` 页并点击右下角过滤已爱心按钮
+- **THEN** 当前页面上已标记为自己爱心的媒体网格项 SHALL 被隐藏，未爱心的媒体项保持显示
+
+#### Scenario: Hide filter button outside media tab
+- **WHEN** 用户从 `/<handle>/media` 切换至首页时间线或推文详情页
+- **THEN** 右下角过滤已爱心按钮 SHALL 自动隐藏
+
+### Requirement: X original downloads and schema-driven settings panel
+`apps/x` SHALL 使用匿名请求模式（`anonymous: true`）通过底座下载引擎下载 `pbs.twimg.com` 原图并配置 30 秒进度停滞超时；Tampermonkey「设置」菜单 SHALL 打开统一配置面板，仅展示 X 平台实际接入的设置项（语言、启用预览、悬停延迟、长按时长、显示爱心数等）。
+
+#### Scenario: Open settings panel on X
+- **WHEN** 用户点击 Tampermonkey 菜单中的设置入口
+- **THEN** 右下角打开 Shadow DOM 配置面板，展示 X 平台已接入的配置字段并隐藏高级设置区，保存后立即生效无需刷新页面

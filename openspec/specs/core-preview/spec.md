@@ -1,0 +1,70 @@
+# core-preview Specification
+
+## Purpose
+
+提供零依赖、样式隔离的 Shadow DOM 宿主容器、右下角浮动功能按钮栏，以及通用的悬浮多图预览引擎和可插拔元信息与媒体扩展能力。
+
+## Requirements
+
+### Requirement: Shadow DOM UI host and bottom-right floating dock
+底座 SHALL 在页面挂载单个 `all: initial` 隔离的 Shadow DOM 宿主并通过 `adoptedStyleSheets` 注入支持浅色与深色配色的样式；底座 SHALL 提供固定于右下角的浮动圆形按钮栏供平台按需注册操作按钮，且不影响宿主页面原有交互。
+
+#### Scenario: Isolate styles from host page
+- **WHEN** 宿主页面包含激进的全局 CSS 规则或切换浅色/深色主题
+- **THEN** 预览窗口、右下角按钮栏及管理面板 SHALL 保持一致的视觉样式，且不得污染宿主页面布局
+
+#### Scenario: Mount only opted-in dock buttons
+- **WHEN** 某平台在当前页面仅启用下载按钮或部分页面按钮
+- **THEN** 右下角浮动栏 SHALL 仅渲染已注册且当前允许显示的按钮，并保持统一间距与可达性
+
+### Requirement: Hover, modifier-hold, and long-press one-handed interaction
+当用户鼠标悬停在目标作品元素并经过配置的悬停延迟后，预览窗口 SHALL 打开并随鼠标移动定位；按住 Ctrl 或 Meta 键时窗口 SHALL 保持打开且可交互；在未固定状态下左键长按目标达到设定时长时 SHALL 显示环形进度指示并进入固定单手模式，同时抑制本次抬手触发的链接跳转，按 Escape 或点击窗口外区域可退出。
+
+#### Scenario: Hover trigger and pointer leave dismiss
+- **WHEN** 鼠标移入目标作品停留超过悬停延迟后移出到非预览区域，且未按住 Ctrl/Meta 或进入单手模式
+- **THEN** 预览窗口 SHALL 立即关闭并取消尚未完成的相关状态
+
+#### Scenario: Long-press enters one-handed mode without navigating
+- **WHEN** 用户在预览已显示的缩略图上持续按住左键超过长按阈值
+- **THEN** 窗口 SHALL 进入可交互的单手固定模式，且随后松开鼠标按键时 SHALL NOT 打开目标链接或立即关闭预览
+
+#### Scenario: Hold modifier key keeps preview interactive
+- **WHEN** 预览显示期间用户按住 Ctrl 或 Meta 键
+- **THEN** 预览窗口 SHALL 允许鼠标移入窗口内进行点击翻页或下载操作，松开修饰键且鼠标不在目标上时自动关闭
+
+### Requirement: Four-quadrant auto-fit layout, pagination, blur overlay, and cache
+预览引擎 SHALL 在光标四周四个方向中选择可用面积最大的区域按原图比例自适应缩放定位（不超出视口）；多图作品 SHALL 支持滚轮、方向键、点击图片及按钮循环翻页，并按作品记忆上次预览页码；切换未加载完成的页面超过配置遮罩延迟时 SHALL 显示毛玻璃加载遮罩，并通过 LRU 解码缓存与预加载窗口加速连续浏览。
+
+#### Scenario: Fit image in largest quadrant around cursor
+- **WHEN** 鼠标靠近视口边缘且目标图片尺寸大于邻近空间
+- **THEN** 预览引擎 SHALL 自动切换至空间最大的一侧并按比例缩放图像完整呈现于视口内
+
+#### Scenario: Delayed loading overlay on slow page turn
+- **WHEN** 用户翻页至尚未解码完成的大图且耗时超过遮罩延迟
+- **THEN** 预览区 SHALL 覆盖毛玻璃加载提示直至图片就绪，而已经预加载解码完成的页面翻页时 SHALL 无遮罩闪烁
+
+#### Scenario: Re-layout on viewport resize
+- **WHEN** 预览窗口处于打开状态且浏览器视口尺寸发生变化
+- **THEN** 预览引擎 SHALL 重新计算最佳尺寸与位置以防止内容溢出屏幕
+
+### Requirement: Top-right pagination counter and original download trigger
+预览窗口右上角 SHALL 按需显示当前页码/总页数徽章（单图时自动隐藏）与原图下载按钮；点击下载按钮 SHALL 触发当前页原图下载，实时展示下载进度并在完成或失败后给出状态提示，提示在配置时长后自动恢复；翻页或切换作品时按钮状态 SHALL 重置。
+
+#### Scenario: Download current page with progress feedback
+- **WHEN** 用户在多图预览的第 2 页点击右上角原图下载按钮
+- **THEN** 系统 SHALL 发起第 2 页原图下载并在按钮上显示进度与结果提示，期间禁止重复触发同一按钮
+
+#### Scenario: Single-page artwork hides pagination badge
+- **WHEN** 当前预览的作品仅包含 1 张图片
+- **THEN** 右上角页码指示器 SHALL 保持隐藏，仅展示原图下载按钮
+
+### Requirement: Asynchronous top-left metadata and reserved extension hooks
+预览引擎 SHALL 允许平台提供异步非阻塞元信息加载能力，在图片先就绪的情况下随后向左上角补渲染收藏/点赞数与当前用户已收藏状态及可选自定义徽章，并通过配置控制收藏数显隐；引擎 SHALL 在元信息数据结构与顶栏中预留标签字段与扩展插槽但阶段 1 暂不渲染正文标签，同时提供可选自定义媒体渲染替换钩子以供后续接入动态媒体。
+
+#### Scenario: Non-blocking metadata arrives after image display
+- **WHEN** 图片链接已就绪而元信息接口仍在请求或异步读取中
+- **THEN** 预览窗口 SHALL 先展示图像而不阻塞，待元信息返回且仍处于同一作品时再更新左上角收藏数或自定义徽章
+
+#### Scenario: Metadata hidden by user setting
+- **WHEN** 用户在配置面板关闭显示收藏/点赞数并保存
+- **THEN** 后续预览窗口左上角 SHALL NOT 渲染收藏数徽章，但不影响自定义徽章或图片预览本身
