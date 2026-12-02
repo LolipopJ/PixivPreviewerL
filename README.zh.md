@@ -101,3 +101,7 @@ pnpm run prettier # 修复代码的格式问题
 ```bash
 pnpm run build
 ```
+
+### 发布
+
+在 GitHub 打开 **Actions → Release → Run workflow**，选择默认分支并输入下一个版本号（例如 `1.10.3` 或 `v1.10.3`）。工作流会归档 `Unreleased` 下的条目，构建用户脚本，推送 `release x.y.z` 提交和 `x.y.z` 标签，并把 `.user.js` 上传到 GitHub Release。如果标签已推送但发布失败，可以用相同版本号重跑。

@@ -6,6 +6,10 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ## [Unreleased]
 
+### Added
+
+- Add a manual GitHub Actions workflow to build and publish tagged userscript releases.
+
 ## [1.10.2] - 2026-11-30
 
 ### Added

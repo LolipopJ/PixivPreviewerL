@@ -101,3 +101,7 @@ Build the distributable userscript at `dist/pixiv-previewer-l.user.js`:
 ```bash
 pnpm run build
 ```
+
+### Release
+
+In GitHub, open **Actions → Release → Run workflow**, select the default branch, and enter the next version (for example, `1.10.3` or `v1.10.3`). The workflow moves the `Unreleased` notes, builds the userscript, pushes a `release x.y.z` commit and an `x.y.z` tag, and attaches the `.user.js` file to the GitHub Release. If publication fails after the tag is pushed, rerun the workflow for the same version.
