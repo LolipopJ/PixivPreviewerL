@@ -21,14 +21,26 @@ const messages: Record<string, Messages> = {
     next: "Next image",
     close: "Close",
     save: "Save",
+    saved: "Settings saved.",
     restore: "Restore default",
     restoreAll: "Restore all defaults",
     undo: "Undo edit",
+    unlimited: "Unlimited",
     invalid: "Enter a value within the permitted range.",
+    errRequired: "Enter a value.",
+    errNumber: "Enter a valid, finite number.",
+    errInteger: "Enter a whole number.",
+    errPositive: "Must be greater than 0.",
+    errNonNegative: "Must be 0 or greater.",
+    errMin: "Must be at least %1.",
+    errMax: "Must be at most %1.",
+    errOption: "Choose a valid option.",
     saveFailed: "Settings could not be saved.",
     loading: "Loading…",
     downloaded: "Saved",
     downloading: "Downloading",
+    downloadingHere: "Downloading %1",
+    downloadingElsewhere: "Downloading in another tab %1",
     failed: "Failed",
     interrupted: "Interrupted",
     cancelled: "Cancelled",
@@ -42,6 +54,23 @@ const messages: Record<string, Messages> = {
     retryAll: "Retry all",
     clearRetryable: "Dismiss all",
     noDownloads: "No downloads yet",
+    restoreField: "Restore default for %1",
+    undoField: "Undo changes to %1",
+    confirmDiscard: "You have unsaved changes. Close and discard them?",
+    validationFailed: "Check the value for %1 (%2)",
+    closeDownloads: "Close download history",
+    clearCompletedHelp: "Clear completed download records",
+    retryFailed: "Retry all failed downloads",
+    moreActions: "More actions",
+    clearRetryableHelp: "Dismiss all pending retry records",
+    downloadList: "Image downloads",
+    downloadSummary: "%1 downloading · %2 completed · %3 awaiting retry",
+    downloadProgress: "Download progress for %1",
+    abortDownload: "Stop downloading %1",
+    retryDownload: "Retry downloading %1",
+    removeDownload: "Remove the record for %1",
+    downloadFailed: "Download failed: %1",
+    downloadNetworkError: "Network error",
   },
   "zh-CN": {
     settings: "设置",
@@ -64,14 +93,26 @@ const messages: Record<string, Messages> = {
     next: "下一张",
     close: "关闭",
     save: "保存",
+    saved: "设置已保存。",
     restore: "恢复默认",
     restoreAll: "全部恢复默认",
     undo: "撤销修改",
+    unlimited: "不限",
     invalid: "请输入有效范围内的值。",
+    errRequired: "请输入数值，不能为空。",
+    errNumber: "请输入有效的有限数值。",
+    errInteger: "必须为整数。",
+    errPositive: "必须大于 0。",
+    errNonNegative: "不能小于 0。",
+    errMin: "不能小于 %1。",
+    errMax: "不能大于 %1。",
+    errOption: "请选择有效的选项。",
     saveFailed: "设置保存失败。",
     loading: "正在加载…",
     downloaded: "已保存",
     downloading: "下载中",
+    downloadingHere: "下载中 %1",
+    downloadingElsewhere: "其他标签页下载中 %1",
     failed: "失败",
     interrupted: "中断",
     cancelled: "已取消",
@@ -85,6 +126,23 @@ const messages: Record<string, Messages> = {
     retryAll: "全部重试",
     clearRetryable: "忽略待重试项",
     noDownloads: "暂无下载。",
+    restoreField: "将%1恢复默认",
+    undoField: "撤销对%1的修改",
+    confirmDiscard: "有未保存的修改。关闭并放弃这些修改吗？",
+    validationFailed: "请检查%1的值（%2）",
+    closeDownloads: "关闭下载记录",
+    clearCompletedHelp: "清除已完成的下载记录",
+    retryFailed: "重试所有失败的下载",
+    moreActions: "更多操作",
+    clearRetryableHelp: "忽略所有待重试的记录",
+    downloadList: "图片下载列表",
+    downloadSummary: "%1 项下载中 · %2 项已完成 · %3 项待重试",
+    downloadProgress: "%1 的下载进度",
+    abortDownload: "停止下载 %1",
+    retryDownload: "重试下载 %1",
+    removeDownload: "移除 %1 的记录",
+    downloadFailed: "下载失败：%1",
+    downloadNetworkError: "网络错误",
   },
 };
 
@@ -93,8 +151,26 @@ export function resolveLanguage(
   page: string,
   supported = Object.keys(messages)
 ) {
-  const requested = (choice === "auto" ? page : choice).toLowerCase();
-  const primary = requested.split("-")[0];
+  const requested = (choice === "auto" ? page : choice)
+    .trim()
+    .toLowerCase()
+    .replace(/_/g, "-");
+  if (!requested) return "en";
+
+  const parts = requested.split("-");
+  const primary = parts[0];
+  if (primary === "zh") {
+    const isTraditional =
+      parts.includes("hant") ||
+      (!parts.includes("hans") &&
+        parts.some((part) => part === "tw" || part === "hk" || part === "mo"));
+    const preferred = isTraditional ? "zh-tw" : "zh-cn";
+    const chineseMatch = supported.find(
+      (language) => language.toLowerCase() === preferred
+    );
+    if (chineseMatch) return chineseMatch;
+  }
+
   return (
     supported.find((language) => language.toLowerCase() === requested) ??
     supported.find(
@@ -123,14 +199,23 @@ export function createI18n(
     for (const listener of listeners) listener();
   }
 
+  function translate(key: string) {
+    return (
+      overrides[locale]?.[key] ??
+      messages[locale]?.[key] ??
+      overrides.en?.[key] ??
+      messages.en[key] ??
+      key
+    );
+  }
+
   return {
-    t(key: string) {
-      return (
-        overrides[locale]?.[key] ??
-        messages[locale]?.[key] ??
-        overrides.en?.[key] ??
-        messages.en[key] ??
-        key
+    t: translate,
+    format(key: string, ...values: (string | number)[]) {
+      return translate(key).replace(
+        /%(\d+)/g,
+        (placeholder: string, index: string) =>
+          String(values[Number(index) - 1] ?? placeholder)
       );
     },
     get locale() {

@@ -1,5 +1,5 @@
+import { getSettings } from "../adapters/settings";
 import { createPendingPromiseCache } from "../utils/promise";
-import { getSettings } from "../utils/setting";
 import {
   cacheLocalTagDetails,
   cacheTagTranslation,

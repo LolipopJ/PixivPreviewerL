@@ -1,67 +1,112 @@
-import type {
-  DownloadInput,
-  DownloadManager,
-  DownloadRecord,
-} from "@previewer/core/downloads";
+import type { DownloadInput, DownloadManager } from "@previewer/core/downloads";
 import type { UiHost } from "@previewer/core/host";
 import { labelButton } from "@previewer/core/host";
+import {
+  downloadIcon,
+  loadingIcon,
+  pageIcon,
+  retryIcon,
+} from "@previewer/core/host/icons";
 import type { I18n } from "@previewer/core/i18n";
 import { addShadowStyle } from "@previewer/core/infra/dom";
 import { createLru } from "@previewer/core/infra/lru";
 import type { SettingField } from "@previewer/core/settings";
 
-import { previewStyle } from "./styles";
+import { previewStyle } from "#preview-styles";
 
-export const previewSettings = [
-  {
-    key: "enablePreview",
-    kind: "boolean",
-    defaultValue: true,
-    group: "preview",
-  },
-  {
-    key: "hoverDelay",
-    kind: "number",
-    defaultValue: 250,
-    min: 0,
-    max: 5_000,
-    unit: "ms",
-    group: "preview",
-  },
-  {
-    key: "holdDelay",
-    kind: "number",
-    defaultValue: 450,
-    min: 100,
-    max: 5_000,
-    unit: "ms",
-    group: "preview",
-  },
-  {
-    key: "overlayDelay",
-    kind: "number",
-    defaultValue: 150,
-    min: 0,
-    max: 5_000,
-    unit: "ms",
-    group: "preview",
-  },
-  {
-    key: "downloadNoticeMs",
-    kind: "number",
-    defaultValue: 1_500,
-    min: 0,
-    max: 10_000,
-    unit: "ms",
-    group: "preview",
-  },
-  {
-    key: "showFavoriteCount",
-    kind: "boolean",
-    defaultValue: true,
-    group: "preview",
-  },
-] as const satisfies readonly SettingField[];
+type NumericOverride = {
+  label?: string;
+  description?: string;
+  defaultValue?: number;
+  min?: number;
+  exclusiveMin?: number;
+  max?: number;
+  integer?: boolean;
+  scale?: number;
+  unit?: string;
+};
+
+type BooleanOverride = {
+  label?: string;
+  description?: string;
+  defaultValue?: boolean;
+};
+
+export interface PreviewSettingsOverrides {
+  enablePreview?: BooleanOverride;
+  hoverDelay?: NumericOverride;
+  holdDelay?: NumericOverride;
+  overlayDelay?: NumericOverride;
+  downloadNoticeMs?: NumericOverride;
+  showFavoriteCount?: BooleanOverride;
+}
+
+export function createPreviewSettings(
+  overrides: PreviewSettingsOverrides = {}
+) {
+  return [
+    {
+      key: "enablePreview",
+      kind: "boolean",
+      defaultValue: true,
+      group: "preview",
+      ...overrides.enablePreview,
+    },
+    {
+      key: "hoverDelay",
+      kind: "number",
+      defaultValue: 250,
+      min: 0,
+      max: 5_000,
+      unit: "ms",
+      group: "preview",
+      ...overrides.hoverDelay,
+    },
+    {
+      key: "holdDelay",
+      kind: "number",
+      defaultValue: 450,
+      min: 100,
+      max: 5_000,
+      unit: "ms",
+      group: "preview",
+      ...overrides.holdDelay,
+    },
+    {
+      key: "overlayDelay",
+      kind: "number",
+      defaultValue: 150,
+      min: 0,
+      max: 5_000,
+      unit: "ms",
+      group: "preview",
+      ...overrides.overlayDelay,
+    },
+    {
+      key: "downloadNoticeMs",
+      kind: "number",
+      defaultValue: 1_500,
+      min: 0,
+      max: 10_000,
+      unit: "ms",
+      group: "preview",
+      ...overrides.downloadNoticeMs,
+    },
+    {
+      key: "showFavoriteCount",
+      kind: "boolean",
+      defaultValue: true,
+      group: "preview",
+      ...overrides.showFavoriteCount,
+    },
+  ] as const satisfies readonly SettingField[];
+}
+
+export const previewSettings = createPreviewSettings();
+
+export function getDecodedCacheCapacity(preloadCount: number) {
+  return Math.max(1, Math.floor(preloadCount)) * 2;
+}
 
 interface PreviewSettings {
   enablePreview: boolean;
@@ -85,11 +130,12 @@ export interface PreviewGallery {
   id: string;
   items: PreviewGalleryItem[];
   initialIndex?: number;
+  explicitIndex?: number;
 }
 
 export interface PreviewMeta {
-  favorite?: { count: number; favorited: boolean };
-  badges?: { text: string; tone?: "neutral" | "accent" | "danger" | "info" }[];
+  favorite?: { count: number; favorited: boolean; background?: string };
+  badges?: { text: string; background?: string }[];
   tags?: { name: string; label?: string }[];
 }
 
@@ -106,8 +152,9 @@ export interface PreviewAdapter<Target extends Element = Element> {
     signal: AbortSignal
   ): Promise<PreviewMeta | null>;
   renderCustomMedia?(context: {
-    galleryId: string;
+    gallery: PreviewGallery;
     container: HTMLElement;
+    meta?: PreviewMeta | null;
     signal: AbortSignal;
     onReady: (width: number, height: number) => void;
     onError: () => void;
@@ -119,17 +166,20 @@ interface Options {
   settings(): Readonly<PreviewSettings>;
   subscribeSettings(listener: () => void): void;
   download?: DownloadManager["start"];
+  preloadCount?: () => number;
 }
 
 interface GallerySession {
   gallery: PreviewGallery;
   signal: AbortSignal;
   pending: Map<string, Promise<HTMLImageElement | undefined>>;
-  index: number;
+  requestedIndex: number;
   meta?: PreviewMeta | null;
 }
 
-function calculatePosition(
+const previewGap = 20;
+
+export function calculatePosition(
   x: number,
   y: number,
   width: number,
@@ -137,30 +187,53 @@ function calculatePosition(
   vw: number,
   vh: number
 ) {
-  const margin = 8;
-  const gap = 16;
-  const directions = [
-    [vw - x - gap - margin, vh - y - gap - margin, 1, 1],
-    [x - gap - margin, vh - y - gap - margin, -1, 1],
-    [vw - x - gap - margin, y - gap - margin, 1, -1],
-    [x - gap - margin, y - gap - margin, -1, -1],
+  const usableWidth = Math.max(0, vw);
+  const usableHeight = Math.max(0, vh);
+  type Side = "left" | "right" | "top" | "bottom";
+  const candidates: { side: Side; width: number; height: number }[] = [
+    { side: "left", width: Math.max(0, x - previewGap), height: usableHeight },
+    {
+      side: "right",
+      width: Math.max(0, vw - x - previewGap),
+      height: usableHeight,
+    },
+    { side: "top", width: usableWidth, height: Math.max(0, y - previewGap) },
+    {
+      side: "bottom",
+      width: usableWidth,
+      height: Math.max(0, vh - y - previewGap),
+    },
   ];
-  let bestScale = 0;
-  let result = { left: margin, top: margin, width: 1, height: 1 };
-  for (const [availableW, availableH, directionX, directionY] of directions) {
-    const scale = Math.min(1, availableW / width, availableH / height);
-    if (scale <= bestScale) continue;
-    bestScale = scale;
-    const renderedW = Math.max(1, width * scale);
-    const renderedH = Math.max(1, height * scale);
-    result = {
-      left: directionX > 0 ? x + gap : x - gap - renderedW,
-      top: directionY > 0 ? y + gap : y - gap - renderedH,
-      width: renderedW,
-      height: renderedH,
-    };
+  let best = { side: candidates[0].side, width: 0, height: 0 };
+  for (const candidate of candidates) {
+    const scale = Number(
+      Math.min(candidate.width / width, candidate.height / height).toFixed(3)
+    );
+    const fitWidth = Math.floor(width * scale);
+    const fitHeight = Math.floor(height * scale);
+    if (fitWidth * fitHeight > best.width * best.height) {
+      best = { side: candidate.side, width: fitWidth, height: fitHeight };
+    }
   }
-  return result;
+
+  const horizontal = best.side === "left" || best.side === "right";
+  const left = horizontal
+    ? best.side === "right"
+      ? x + previewGap
+      : x - previewGap - best.width
+    : Math.floor(x - best.width / 2);
+  const top = horizontal
+    ? Math.floor(y - best.height / 2)
+    : best.side === "bottom"
+      ? y + previewGap
+      : y - previewGap - best.height;
+
+  return {
+    left: Math.max(0, Math.min(left, vw - best.width)),
+    top: Math.max(0, Math.min(top, vh - best.height)),
+    width: best.width,
+    height: best.height,
+  };
 }
 
 export function createPreviewEngine<Target extends Element>(
@@ -172,7 +245,11 @@ export function createPreviewEngine<Target extends Element>(
   addShadowStyle(host.root, previewStyle);
   const doc = host.root.ownerDocument;
   const win = doc.defaultView!;
-  const decoded = createLru<HTMLImageElement>(12);
+  const getPreloadCount = () =>
+    Math.max(1, Math.floor(options.preloadCount?.() ?? 2));
+  const decoded = createLru<HTMLImageElement>(
+    getDecodedCacheCapacity(getPreloadCount())
+  );
   const visitedPages = createLru<number>(300);
   const panel = doc.createElement("section");
   panel.className = "hover-preview";
@@ -183,31 +260,48 @@ export function createPreviewEngine<Target extends Element>(
     div.className = className;
     return div;
   }
-  function button(text: string) {
+  function button(icon: string, text: HTMLElement) {
     const control = doc.createElement("button");
     control.type = "button";
-    control.textContent = text;
+    control.className = "preview-badge";
+    control.innerHTML = icon;
+    control.append(text);
     return control;
   }
 
   const stage = layer("preview-stage");
   const custom = layer("preview-custom");
+  custom.hidden = true;
   const loading = layer("preview-loading");
-  loading.setAttribute("role", "status");
+  const spinner = layer("preview-spinner");
+  spinner.setAttribute("role", "status");
+  spinner.innerHTML = loadingIcon;
+  const retry = doc.createElement("button");
+  retry.type = "button";
+  retry.className = "preview-retry";
+  retry.innerHTML = retryIcon;
+  retry.hidden = true;
+  loading.append(spinner, retry);
   loading.hidden = true;
-  const left = layer("preview-top-left");
+  const header = layer("preview-header");
   const meta = layer("preview-meta");
   const tags = layer("preview-tags");
   tags.hidden = true;
-  left.append(meta, tags);
-  const right = layer("preview-top-right");
-  const previous = button("‹");
-  const counter = button("");
-  const next = button("›");
-  const download = button("↓");
-  right.append(previous, counter, next, download);
-  panel.append(stage, custom, loading, left, right);
+  const pageNumber = doc.createElement("span");
+  const counter = button(pageIcon, pageNumber);
+  const downloadText = doc.createElement("span");
+  const download = button(downloadIcon, downloadText);
+  header.append(meta, tags, counter, download);
+  panel.append(stage, custom, loading, header);
   const press = layer("preview-press-ring");
+  press.innerHTML = `<svg viewBox="0 0 32 32" aria-hidden="true">
+    <circle cx="16" cy="16" r="12" fill="none"
+      stroke="rgba(0, 0, 0, 0.35)" stroke-width="4" />
+    <circle cx="16" cy="16" r="12" fill="none"
+      stroke="rgb(0, 150, 250)" stroke-width="4" stroke-linecap="round"
+      pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"
+      transform="rotate(-90 16 16)" />
+  </svg>`;
   press.hidden = true;
   host.root.append(panel, press);
 
@@ -220,64 +314,95 @@ export function createPreviewEngine<Target extends Element>(
   let hoverTimer: number | undefined;
   let overlayTimer: number | undefined;
   let holdTimer: number | undefined;
-  let holdAnimation: number | undefined;
   let noticeTimer: number | undefined;
   let pointerX = 0;
   let pointerY = 0;
   let originX = 0;
   let originY = 0;
-  let width = 360;
-  let height = 240;
+  let width = 0;
+  let height = 0;
   let modifier = false;
   let pinned = false;
   let suppressClick = false;
-  let wheelAt = -Infinity;
-  let image: HTMLImageElement | undefined;
-  let downloadState: string | undefined;
+  let displayed:
+    { element: HTMLImageElement; item: PreviewGalleryItem } | undefined;
+  let imageLoading = false;
+  let downloadState = "download";
 
   function position() {
-    const bounds = calculatePosition(
-      originX,
-      originY,
-      width,
-      height,
-      win.innerWidth,
-      win.innerHeight
-    );
-    for (const [key, value] of Object.entries(bounds))
-      panel.style.setProperty(key, value + "px");
+    const bounds =
+      width && height
+        ? calculatePosition(
+            originX,
+            originY,
+            width,
+            height,
+            doc.documentElement.clientWidth,
+            doc.documentElement.clientHeight
+          )
+        : { left: originX + previewGap, top: originY, width, height };
+    panel.style.setProperty("left", bounds.left + "px");
+    panel.style.setProperty("top", bounds.top + "px");
+    panel.style.setProperty("width", width ? bounds.width + "px" : "");
+    panel.style.setProperty("height", height ? bounds.height + "px" : "");
+  }
+
+  function fit(w: number, h: number) {
+    width = Math.max(1, w);
+    height = Math.max(1, h);
+    position();
+  }
+
+  function movePress() {
+    press.style.left = pointerX - 16 + "px";
+    press.style.top = pointerY - 16 + "px";
   }
 
   function resetHold() {
     win.clearTimeout(holdTimer);
-    if (holdAnimation !== undefined) win.cancelAnimationFrame(holdAnimation);
-    holdTimer = holdAnimation = undefined;
+    holdTimer = undefined;
     press.hidden = true;
   }
 
   function resetNotice() {
     win.clearTimeout(noticeTimer);
-    downloadState = undefined;
-    download.textContent = "↓";
-    download.disabled = !image;
+    downloadState = "download";
+    downloadText.textContent = i18n.t(downloadState);
+    download.dataset.downloading = "false";
+    download.disabled = !displayed;
   }
 
-  function clearPage() {
-    page?.abort();
+  function showLoading(
+    overlay: boolean,
+    state: "loading" | "retry" = "loading"
+  ) {
+    loading.dataset.overlay = String(overlay);
+    spinner.hidden = state === "retry";
+    retry.hidden = state === "loading";
+    loading.hidden = false;
+  }
+
+  function clearCustomMedia() {
     disposeMedia?.();
     disposeMedia = undefined;
     custom.replaceChildren();
     custom.hidden = true;
     stage.hidden = false;
+  }
+
+  function clearPage() {
+    page?.abort();
+    clearCustomMedia();
     win.clearTimeout(overlayTimer);
     loading.hidden = true;
-    image = undefined;
+    imageLoading = false;
     resetNotice();
   }
 
   function dismiss() {
     win.clearTimeout(hoverTimer);
     resetHold();
+    displayed = undefined;
     clearPage();
     hover?.abort();
     target = targetId = null;
@@ -285,6 +410,8 @@ export function createPreviewEngine<Target extends Element>(
     stage.replaceChildren();
     meta.replaceChildren();
     pinned = false;
+    width = height = 0;
+    header.hidden = true;
     panel.hidden = true;
     updateInteractive();
   }
@@ -293,26 +420,35 @@ export function createPreviewEngine<Target extends Element>(
     panel.classList.toggle("interactive", modifier || pinned);
   }
 
+  function updateMediaControls() {
+    const hidden = !custom.hidden;
+    const items = session?.gallery.items.length ?? 0;
+    counter.hidden = hidden || items < 2;
+    download.hidden = hidden || items === 0 || !options.download;
+  }
+
   function updateMeta() {
+    updateMediaControls();
     const data = session?.meta;
     meta.replaceChildren();
-    function add(text: string, tone?: string, label?: string) {
+    function add(text: string, background?: string, label?: string) {
       const badge = doc.createElement("span");
       badge.className = "preview-badge";
       badge.textContent = text;
-      if (tone) badge.dataset.tone = tone;
+      if (background) badge.style.background = background;
       if (label) badge.setAttribute("aria-label", label);
       meta.append(badge);
     }
+    for (const badge of data?.badges ?? [])
+      add(i18n.t(badge.text), badge.background);
     if (data?.favorite && options.settings().showFavoriteCount) {
-      const { count, favorited } = data.favorite;
+      const { count, favorited, background } = data.favorite;
       add(
-        (favorited ? "♥ " : "♡ ") + count.toLocaleString(i18n.locale),
-        favorited ? "danger" : undefined,
+        (favorited ? "❤️ " : "❤ ") + count,
+        background,
         i18n.t("favorite") + " " + count
       );
     }
-    for (const badge of data?.badges ?? []) add(badge.text, badge.tone);
   }
 
   function load(item: PreviewGalleryItem, current: GallerySession) {
@@ -339,7 +475,8 @@ export function createPreviewEngine<Target extends Element>(
 
     const request = fetchImage()
       .then((loaded) => {
-        if (loaded && !current.signal.aborted) decoded.set(key, loaded);
+        if (!loaded?.naturalWidth || !loaded.naturalHeight) return;
+        if (!current.signal.aborted) decoded.set(key, loaded);
         return loaded;
       })
       .catch(() => undefined)
@@ -348,97 +485,163 @@ export function createPreviewEngine<Target extends Element>(
     return request;
   }
 
+  function fallbackToStatic() {
+    clearCustomMedia();
+    if (displayed) {
+      fit(displayed.element.naturalWidth, displayed.element.naturalHeight);
+    } else if (imageLoading) {
+      showLoading(false);
+    } else {
+      dismiss();
+      return;
+    }
+    updateMediaControls();
+  }
+
+  function tryCustomMedia(current: GallerySession, signal: AbortSignal) {
+    if (disposeMedia || !adapter.renderCustomMedia) return;
+    let stopped = false;
+    const cleanup = adapter.renderCustomMedia({
+      gallery: current.gallery,
+      container: custom,
+      meta: current.meta,
+      signal,
+      onReady(w, h) {
+        if (signal.aborted || stopped) return;
+        stage.hidden = true;
+        custom.hidden = false;
+        updateMediaControls();
+        header.hidden = false;
+        win.clearTimeout(overlayTimer);
+        loading.hidden = true;
+        fit(w, h);
+      },
+      onError() {
+        if (signal.aborted || stopped) return;
+        stopped = true;
+        fallbackToStatic();
+      },
+    });
+    if (!cleanup) return;
+    if (stopped) {
+      cleanup();
+      return;
+    }
+    disposeMedia = () => {
+      stopped = true;
+      cleanup();
+    };
+  }
+
   function showPage() {
     if (!session) return;
+    const overlayVisible =
+      !loading.hidden && loading.dataset.overlay === "true";
     clearPage();
     const current = session;
-    const { gallery, index } = current;
-    const item = gallery.items[index];
+    const { gallery, requestedIndex } = current;
+    const item = gallery.items[requestedIndex];
     const signal = (page = new AbortController()).signal;
-    const multiple = gallery.items.length > 1;
-    previous.hidden = next.hidden = counter.hidden = !multiple;
-    counter.textContent = index + 1 + "/" + gallery.items.length;
-    download.hidden = !options.download;
-    download.disabled = true;
+    const hasImage = Boolean(displayed);
+    updateMediaControls();
 
-    function ready(w: number, h: number) {
-      if (signal.aborted) return;
-      win.clearTimeout(overlayTimer);
-      loading.hidden = true;
-      width = Math.max(1, w);
-      height = Math.max(1, h);
-      position();
-      download.disabled = false;
-    }
-
-    function failed() {
-      if (signal.aborted) return;
-      win.clearTimeout(overlayTimer);
-      loading.textContent = i18n.t("failed");
-      loading.hidden = false;
-    }
-
-    loading.textContent = i18n.t("loading");
-    overlayTimer = win.setTimeout(() => {
-      loading.hidden = false;
-    }, options.settings().overlayDelay);
-    const cleanup = adapter.renderCustomMedia?.({
-      galleryId: gallery.id,
-      container: custom,
-      signal,
-      onReady: ready,
-      onError: failed,
-    });
-    if (cleanup) {
-      disposeMedia = cleanup;
-      custom.hidden = false;
-      stage.hidden = true;
+    if (!hasImage) showLoading(false);
+    if (!item) {
+      tryCustomMedia(current, signal);
+      if (!disposeMedia) dismiss();
       return;
     }
 
+    imageLoading = true;
+    pageNumber.textContent = requestedIndex + 1 + "/" + gallery.items.length;
+    if (gallery.items.length > 1) visitedPages.set(gallery.id, requestedIndex);
+    if (hasImage && !decoded.get(item.previewUrl ?? item.originalUrl)) {
+      if (overlayVisible) showLoading(true);
+      else {
+        overlayTimer = win.setTimeout(
+          () => showLoading(true),
+          options.settings().overlayDelay
+        );
+      }
+    }
     void load(item, current).then((loaded) => {
       if (signal.aborted) return;
+      imageLoading = false;
+      win.clearTimeout(overlayTimer);
       if (!loaded) {
-        failed();
+        if (custom.hidden && hasImage) showLoading(true, "retry");
+        else if (!hasImage && !disposeMedia) dismiss();
         return;
       }
-      image = loaded;
+      displayed = { element: loaded, item };
       stage.replaceChildren(loaded);
-      ready(loaded.naturalWidth, loaded.naturalHeight);
-      if (multiple) {
-        const before =
-          (index + gallery.items.length - 1) % gallery.items.length;
-        const after = (index + 1) % gallery.items.length;
-        for (const adjacent of new Set([before, after]))
-          void load(gallery.items[adjacent], current);
-      }
+      header.hidden = false;
+      loading.hidden = true;
+      resetNotice();
+      if (custom.hidden) fit(loaded.naturalWidth, loaded.naturalHeight);
     });
+
+    const end = Math.min(
+      requestedIndex + getPreloadCount(),
+      gallery.items.length
+    );
+    for (let adjacent = requestedIndex + 1; adjacent < end; adjacent++) {
+      void load(gallery.items[adjacent], current);
+    }
+    tryCustomMedia(current, signal);
   }
 
   function turn(direction: number) {
-    if (!session || session.gallery.items.length < 2) return;
+    if (!session || !custom.hidden || session.gallery.items.length < 2) return;
     const length = session.gallery.items.length;
-    session.index = (session.index + direction + length) % length;
-    visitedPages.set(session.gallery.id, session.index);
+    session.requestedIndex =
+      (session.requestedIndex + direction + length) % length;
     showPage();
+  }
+
+  function isPromiseLike<T>(
+    value: T | PromiseLike<T>
+  ): value is PromiseLike<T> {
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      "then" in value &&
+      typeof value.then === "function"
+    );
   }
 
   async function open(candidate: Target, current: AbortController) {
     try {
-      const gallery = await adapter.resolveGallery(candidate, current.signal);
-      if (
-        current.signal.aborted ||
-        !candidate.isConnected ||
-        !gallery?.items.length
-      )
+      const maybeGallery = adapter.resolveGallery(candidate, current.signal);
+      let gallery: PreviewGallery | null;
+      if (isPromiseLike(maybeGallery)) {
+        header.hidden = true;
+        showLoading(false);
+        panel.hidden = false;
+        position();
+        gallery = await maybeGallery;
+      } else {
+        gallery = maybeGallery;
+      }
+      if (current.signal.aborted || !candidate.isConnected) return;
+      if (!gallery || (!gallery.items.length && !adapter.renderCustomMedia)) {
+        dismiss();
         return;
+      }
       const preferred =
-        visitedPages.get(gallery.id) ?? gallery.initialIndex ?? 0;
-      const index = Math.min(gallery.items.length - 1, Math.max(0, preferred));
-      session = { gallery, index, signal: current.signal, pending: new Map() };
+        gallery.explicitIndex ??
+        visitedPages.get(gallery.id) ??
+        gallery.initialIndex ??
+        0;
+      const index =
+        preferred >= 0 && preferred < gallery.items.length ? preferred : 0;
+      session = {
+        gallery,
+        requestedIndex: index,
+        signal: current.signal,
+        pending: new Map(),
+      };
       panel.hidden = false;
-      width = 360;
-      height = 240;
       position();
       showPage();
       void Promise.resolve()
@@ -447,6 +650,9 @@ export function createPreviewEngine<Target extends Element>(
           if (!current.signal.aborted && session?.gallery === gallery) {
             session.meta = data;
             updateMeta();
+            if (page && !page.signal.aborted) {
+              tryCustomMedia(session, page.signal);
+            }
           }
         })
         .catch(() => {});
@@ -473,61 +679,84 @@ export function createPreviewEngine<Target extends Element>(
     if (held === modifier) return;
     modifier = held;
     updateInteractive();
-    if (
-      !modifier &&
-      !pinned &&
-      target &&
-      adapter.findTarget(doc.elementFromPoint(pointerX, pointerY)) !== target
-    )
-      dismiss();
-  }
-
-  function updateButton(record: DownloadRecord) {
-    if (record.status !== "downloading") return;
-    const total = record.total;
-    downloadState = total
-      ? Math.min(100, Math.floor((record.loaded / total) * 100)) + "%"
-      : "…";
-    download.textContent = downloadState;
+    if (held && panel.hidden && target) dismiss();
+    if (!modifier && !pinned && target) {
+      const top = doc.elementFromPoint(pointerX, pointerY);
+      const pointed =
+        top === host.root.host
+          ? (host.root.elementFromPoint?.(pointerX, pointerY) ?? top)
+          : top;
+      if (adapter.findTarget(pointed) !== target) dismiss();
+    }
   }
 
   download.addEventListener("click", async () => {
-    if (!page || !session || !options.download || download.disabled) return;
+    const image = displayed;
+    if (
+      !page ||
+      !image ||
+      !options.download ||
+      download.hidden ||
+      download.disabled
+    )
+      return;
     const signal = page.signal;
-    const item = session.gallery.items[session.index];
-    const url = (item.loadImage && image?.src) || item.originalUrl;
+    const { item, element } = image;
+    const changed = () => signal.aborted || displayed !== image;
+    const url = (item.loadImage && element.src) || item.originalUrl;
     const file: DownloadInput = {
       url,
       filename: item.filename ?? new URL(url).pathname.split("/").pop()!,
       directory: item.directory,
       recordLink: item.recordLink,
     };
+    win.clearTimeout(noticeTimer);
     download.disabled = true;
-    download.textContent = "…";
-    let status: string | undefined;
+    download.dataset.downloading = "true";
+    download.style.setProperty("background-size", "0% 100%");
+    downloadState = "downloading";
+    downloadText.textContent = i18n.t(downloadState);
+
     try {
-      status = await options.download(file, (record) => {
-        if (!signal.aborted) updateButton(record);
+      const status = await options.download(file, (record) => {
+        if (changed() || record.status !== "downloading") return;
+        const percent = record.total
+          ? Math.min(100, Math.round((record.loaded / record.total) * 100))
+          : 0;
+        download.style.setProperty("background-size", percent + "% 100%");
       });
+      if (changed()) return;
+      if (status === "completed") {
+        downloadState = "downloaded";
+        downloadText.textContent = i18n.t(downloadState);
+        download.dataset.downloading = "false";
+        download.disabled = false;
+        noticeTimer = win.setTimeout(
+          resetNotice,
+          options.settings().downloadNoticeMs
+        );
+        return;
+      }
     } catch {
-      status = "failed";
+      // The download history shows the error.
     }
-    if (signal.aborted) return;
-    downloadState =
-      status === "completed" ? "downloaded" : (status ?? "downloading");
-    download.textContent = i18n.t(downloadState);
-    noticeTimer = win.setTimeout(() => {
-      resetNotice();
-      download.disabled = false;
-    }, options.settings().downloadNoticeMs);
+    if (!changed()) resetNotice();
   });
 
-  previous.addEventListener("click", () => turn(-1));
-  next.addEventListener("click", () => turn(1));
+  retry.addEventListener("click", showPage);
   counter.addEventListener("click", () => turn(1));
   stage.addEventListener("click", (event) => {
-    if (event.target === image) turn(1);
+    if (event.target === stage.firstElementChild) turn(1);
   });
+
+  function resolveEventTarget(event: Event): EventTarget | null {
+    if (event.target === host.root.host) {
+      return (
+        (event.composedPath()[0] as EventTarget | undefined) ?? event.target
+      );
+    }
+    return event.target;
+  }
 
   doc.addEventListener(
     "pointermove",
@@ -536,12 +765,15 @@ export function createPreviewEngine<Target extends Element>(
         return;
       pointerX = event.clientX;
       pointerY = event.clientY;
+      if (holdTimer !== undefined) movePress();
       setModifier(event.ctrlKey || event.metaKey);
-      if (pinned || (modifier && session)) return;
+      if (pinned || modifier) return;
       originX = pointerX;
       originY = pointerY;
-      changeTarget(adapter.findTarget(event.target));
-      if (session) position();
+      if (!event.composedPath().includes(panel)) {
+        changeTarget(adapter.findTarget(resolveEventTarget(event)));
+      }
+      if (!panel.hidden) position();
     },
     true
   );
@@ -565,31 +797,19 @@ export function createPreviewEngine<Target extends Element>(
     (event) => {
       if (event.pointerType !== "mouse" || event.button !== 0) return;
       suppressClick = false;
-      if (pinned && !event.composedPath().includes(panel)) {
-        dismiss();
-        return;
-      }
       if (
         pinned ||
         modifier ||
-        !session ||
+        panel.hidden ||
         !target ||
-        adapter.findTarget(event.target) !== target
+        adapter.findTarget(resolveEventTarget(event)) !== target
       )
         return;
 
       const duration = options.settings().holdDelay;
-      const started = win.performance.now();
+      press.style.setProperty("--hold-duration", duration + "ms");
+      movePress();
       press.hidden = false;
-      function draw(now: number) {
-        const angle = Math.min(360, ((now - started) / duration) * 360);
-        press.style.left = pointerX + "px";
-        press.style.top = pointerY + "px";
-        press.style.background =
-          "conic-gradient(var(--ui-accent) " + angle + "deg, var(--ui-edge) 0)";
-        holdAnimation = win.requestAnimationFrame(draw);
-      }
-      holdAnimation = win.requestAnimationFrame(draw);
       holdTimer = win.setTimeout(() => {
         resetHold();
         pinned = suppressClick = true;
@@ -601,50 +821,43 @@ export function createPreviewEngine<Target extends Element>(
 
   doc.addEventListener("pointerup", resetHold, true);
   doc.addEventListener("pointercancel", resetHold, true);
-  doc.addEventListener(
-    "dragstart",
-    (event) => {
-      if (holdTimer !== undefined) event.preventDefault();
-    },
-    true
-  );
+  doc.addEventListener("dragstart", resetHold, true);
   doc.addEventListener(
     "click",
     (event) => {
-      if (!suppressClick || event.detail === 0) return;
-      suppressClick = false;
-      event.preventDefault();
-      event.stopImmediatePropagation();
+      if (!event.isTrusted) return;
+      if (suppressClick) {
+        suppressClick = false;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      } else if (pinned && !event.composedPath().includes(panel)) {
+        dismiss();
+      }
     },
     true
   );
 
   doc.addEventListener("keydown", (event) => {
     if (event.key === "Control" || event.key === "Meta") setModifier(true);
-    if (event.key === "Escape") {
+    if (event.defaultPrevented || panel.hidden) return;
+    if (event.key === "Escape" && pinned) {
+      event.preventDefault();
       dismiss();
       return;
     }
+    if (!pinned && !event.ctrlKey && !event.metaKey) return;
+    const focused = event.composedPath()[0];
     if (
-      !session ||
-      event.altKey ||
-      event.defaultPrevented ||
-      session.gallery.items.length < 2
-    )
-      return;
-    if (
-      event.composedPath()[0] instanceof Element &&
-      (event.composedPath()[0] as Element).closest(
-        ".panel, input, textarea, select, [contenteditable]"
+      focused instanceof Element &&
+      focused.closest(
+        '[role="dialog"], input, textarea, select, [contenteditable]'
       )
     )
       return;
-    if (
-      ["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown"].includes(event.key)
-    ) {
-      event.preventDefault();
-      turn(event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1);
-    }
+    if (event.key === "ArrowUp" || event.key === "ArrowRight") turn(1);
+    else if (event.key === "ArrowDown" || event.key === "ArrowLeft") turn(-1);
+    else return;
+    event.preventDefault();
   });
   doc.addEventListener("keyup", (event) => {
     if (event.key === "Control" || event.key === "Meta")
@@ -653,37 +866,49 @@ export function createPreviewEngine<Target extends Element>(
   doc.addEventListener(
     "wheel",
     (event) => {
-      if (!session || session.gallery.items.length < 2 || !event.deltaY) return;
-      if (
-        !event.composedPath().includes(panel) &&
-        adapter.findTarget(event.target) !== target
-      )
-        return;
+      if (panel.hidden || (!pinned && !event.ctrlKey && !event.metaKey)) return;
       event.preventDefault();
-      if (event.timeStamp - wheelAt < 120) return;
-      wheelAt = event.timeStamp;
-      turn(Math.sign(event.deltaY));
+      if (event.deltaY) turn(Math.sign(event.deltaY));
     },
     { capture: true, passive: false }
   );
   win.addEventListener("resize", () => {
-    if (session) position();
+    if (!panel.hidden) position();
   });
-  win.addEventListener("blur", () => setModifier(false));
+  win.addEventListener("blur", () => {
+    resetHold();
+    setModifier(false);
+  });
 
   function translate() {
-    labelButton(previous, i18n.t("previous"));
-    labelButton(next, i18n.t("next"));
     labelButton(counter, i18n.t("next"));
     labelButton(download, i18n.t("download"));
-    if (downloadState && !downloadState.endsWith("%") && downloadState !== "…")
-      download.textContent = i18n.t(downloadState);
+    spinner.setAttribute("aria-label", i18n.t("loading"));
+    labelButton(retry, i18n.t("retry"));
+    downloadText.textContent = i18n.t(downloadState);
     updateMeta();
   }
   i18n.subscribe(translate);
+  let lastHoverDelay = options.settings().hoverDelay;
   options.subscribeSettings(() => {
-    if (!options.settings().enablePreview) dismiss();
+    const currentSettings = options.settings();
+    decoded.setMaxSize(getDecodedCacheCapacity(getPreloadCount()));
+    if (!currentSettings.enablePreview) {
+      dismiss();
+    } else if (currentSettings.hoverDelay !== lastHoverDelay && !session) {
+      win.clearTimeout(hoverTimer);
+      hover?.abort();
+      target = targetId = null;
+    }
+    lastHoverDelay = currentSettings.hoverDelay;
     updateMeta();
   });
   translate();
+
+  return {
+    dismiss,
+    stopCustomMedia() {
+      if (disposeMedia) fallbackToStatic();
+    },
+  };
 }

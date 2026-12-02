@@ -1,17 +1,19 @@
+import { trashIcon } from "@previewer/core/host/icons";
+import debounce from "@previewer/core/infra/debounce";
+import { interceptNetwork } from "@previewer/core/infra/network-interceptor";
+
+import { getSettings, subscribeSettings } from "../adapters/settings";
 import { LOCAL_TAGS_STYLE_ID } from "../constants";
 import Texts, { formatText } from "../i18n";
 import settingsIcon from "../icons/settings.svg";
-import trashIcon from "../icons/trash.svg";
 import {
   getTagCurrentTotal,
   getTagDetails,
   getTagTranslation,
   recordTagTotal,
 } from "../services/tags";
-import debounce from "../utils/debounce";
 import { injectStyle } from "../utils/dom";
 import { iLog } from "../utils/logger";
-import { getSettings, subscribeSettings } from "../utils/setting";
 import { getLocalTagColor } from "../utils/tag-colors";
 import {
   addLocalTag,
@@ -102,82 +104,17 @@ export const interceptTagSearchRequests = () => {
   isSearchIntercepted = true;
 
   try {
-    const pageFetch = unsafeWindow.fetch.bind(unsafeWindow);
-    unsafeWindow.fetch = function (input, init) {
-      const url =
-        typeof input === "string"
-          ? input
-          : "url" in input
-            ? input.url
-            : input.href;
-      const response = pageFetch(input, init);
-
-      const tag = getTagFromSearchUrl(url);
-      if (tag && getSettings().enableLocalTags) {
-        response
-          .then((result) => {
-            if (!result.ok || !getSettings().enableLocalTags) return undefined;
-            return result.clone().json();
-          })
-          .then((data) => {
-            if (data) recordTagSearchTotal(tag, data);
-          })
-          .catch(() => {});
+    interceptNetwork(
+      unsafeWindow,
+      (url) =>
+        getSettings().enableLocalTags && getTagFromSearchUrl(url) !== null,
+      (data, url) => {
+        const tag = getTagFromSearchUrl(url);
+        if (tag) recordTagSearchTotal(tag, data);
       }
-
-      return response;
-    };
+    );
   } catch (error) {
-    iLog.w("Failed to intercept fetch requests for local tags:", error);
-  }
-
-  try {
-    const XHR = unsafeWindow.XMLHttpRequest;
-    const requestUrls = new WeakMap<XMLHttpRequest, string>();
-    const originalOpen = XHR.prototype.open as (
-      this: XMLHttpRequest,
-      method: string,
-      url: string | URL,
-      async?: boolean,
-      username?: string | null,
-      password?: string | null
-    ) => void;
-    const originalSend = XHR.prototype.send;
-    XHR.prototype.open = function (
-      method: string,
-      url: string | URL,
-      async?: boolean,
-      username?: string | null,
-      password?: string | null
-    ) {
-      requestUrls.set(this, String(url));
-      if (async === undefined) return originalOpen.call(this, method, url);
-      return originalOpen.call(this, method, url, async, username, password);
-    };
-    XHR.prototype.send = function (
-      body?: Document | XMLHttpRequestBodyInit | null
-    ) {
-      const tag = getTagFromSearchUrl(requestUrls.get(this) ?? "");
-      if (tag && getSettings().enableLocalTags) {
-        this.addEventListener("load", () => {
-          if (!getSettings().enableLocalTags) return;
-          if (this.status < 200 || this.status >= 300) return;
-          try {
-            recordTagSearchTotal(
-              tag,
-              this.responseType === "json"
-                ? this.response
-                : JSON.parse(this.responseText)
-            );
-          } catch {
-            // 忽略非 JSON 响应
-          }
-        });
-      }
-      return originalSend.call(this, body);
-    };
-  } catch (error) {
-    iLog.w("Failed to intercept XHR requests for local tags:", error);
+    iLog.w("Failed to intercept requests for local tags:", error);
   }
 };
 

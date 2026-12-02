@@ -53,6 +53,11 @@ export default {
   sort_sorting: "Ergebnisse werden sortiert…",
   preview_original: "Original",
   preview_ugoira: "Ugoira",
+  preview_previous: "Vorheriges Bild",
+  preview_next: "Nächstes Bild",
+  preview_loading: "Wird geladen…",
+  preview_failed: "Fehlgeschlagen",
+  preview_favorite: "Lesezeichen",
   artwork_aiGenerated: "KI-generiert",
   artwork_aiAssisted: "KI-gestützt",
 
@@ -77,6 +82,11 @@ export default {
   download_downloadingHere: "Wird geladen %1",
   download_downloadingElsewhere: "Lädt in anderem Tab %1",
   download_completed: "Heruntergeladen",
+  download_retryable: "Ausstehend",
+  download_cancel: "Abbrechen",
+  download_retryBtn: "Wiederholen",
+  download_removeBtn: "Entfernen",
+  download_retryAll: "Alle wiederholen",
   download_interrupted:
     "Download unterbrochen. Auf Wiederholen klicken, um erneut zu laden.",
   download_failed: "Download fehlgeschlagen: %1",
@@ -163,6 +173,9 @@ export default {
   settings_field_enableAnimePreview_label: "Ugoira-Vorschau",
   settings_field_enableAnimePreview_desc:
     "Erfordert, dass die Werkvorschau aktiviert ist.",
+  settings_field_showFavoriteCount_label: "Lesezeichenzahl anzeigen",
+  settings_field_showFavoriteCount_desc:
+    "Zeigt Lesezeichenanzahl und Status oben links in der Vorschau an.",
   settings_field_previewDelay_label: "Hover-Verzögerung",
   settings_field_previewDelay_desc:
     "Wartezeit nach dem Überfahren eines Bildes bis zur Anzeige der Vorschau.",
@@ -295,14 +308,10 @@ export default {
   settings_field_downloadProgressPersistMs_label:
     "Speicherintervall für Download-Fortschritt",
   settings_field_downloadProgressPersistMs_desc:
-    "Mindestintervall zwischen Fortschrittsspeicherungen (höchstens das Heartbeat-Intervall).",
-  settings_field_downloadHeartbeatMs_label: "Download-Heartbeat-Intervall",
-  settings_field_downloadHeartbeatMs_desc:
-    "Intervall für Aktivitätssignale und Unterbrechungsprüfungen (kürzer als das Timeout).",
-  settings_field_downloadOwnerTimeoutMs_label:
-    "Timeout für unterbrochene Downloads",
-  settings_field_downloadOwnerTimeoutMs_desc:
-    "Markiert einen Download als unterbrochen, wenn er so lange nicht aktualisiert wurde (größer als Heartbeat).",
+    "Mindestintervall zwischen Fortschrittsspeicherungen (höchstens das Stillstands-Timeout).",
+  settings_field_downloadStallTimeoutMs_label: "Download-Stillstands-Timeout",
+  settings_field_downloadStallTimeoutMs_desc:
+    "Bricht einen Download als wiederholbar ab, wenn der Fortschritt so lange stillsteht.",
 
   settings_field_requestRetryIntervalMs_label: "Anfrage-Wiederholungsintervall",
   settings_field_requestRetryIntervalMs_desc:
@@ -331,12 +340,6 @@ export default {
   settings_field_domProbeMaxAttempts_label: "Maximale DOM-Prüfungen",
   settings_field_domProbeMaxAttempts_desc:
     "Maximale Anzahl an Prüfungen inklusive der ersten.",
-  settings_field_toolbarProbeIntervalMs_label: "Toolbar-Prüfintervall",
-  settings_field_toolbarProbeIntervalMs_desc:
-    "Zeitabstand zwischen Prüfungen auf die Pixiv-Symbolleiste.",
-  settings_field_toolbarProbeMaxAttempts_label: "Maximale Toolbar-Prüfungen",
-  settings_field_toolbarProbeMaxAttempts_desc:
-    "Maximale Anzahl an Prüfungen auf die Pixiv-Symbolleiste.",
   settings_field_localTagRenderDebounceMs_label:
     "Verzögerung der Tag-UI-Aktualisierung",
   settings_field_localTagRenderDebounceMs_desc:
@@ -356,9 +359,8 @@ export default {
   settings_err_positive: "Muss größer als 0 sein.",
   settings_err_nonNegative: "Muss mindestens 0 sein.",
   settings_err_min: "Muss mindestens %1 betragen.",
+  settings_err_max: "Darf höchstens %1 betragen.",
   settings_err_option: "Gültige Option wählen.",
-  settings_err_progressExceedsHeartbeat:
-    "Darf höchstens dem Download-Heartbeat-Intervall entsprechen.",
-  settings_err_timeoutNotGreaterThanHeartbeat:
-    "Muss länger als das Download-Heartbeat-Intervall sein.",
+  settings_err_progressExceedsStallTimeout:
+    "Darf höchstens dem Stillstands-Timeout entsprechen.",
 } satisfies Messages;

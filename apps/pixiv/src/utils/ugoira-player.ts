@@ -12,6 +12,7 @@ export interface ZipImagePlayerOptions {
   canvas: HTMLCanvasElement;
   metadata: UgoiraMetadata;
   autoStart?: boolean;
+  onError?: (error: unknown) => void;
   debug?: boolean;
   source?: string;
   chunkSize?: number;
@@ -106,6 +107,7 @@ class ZipImagePlayer {
     this._context = context;
     this._files = {};
     this._frameCount = this.op.metadata.frames.length;
+    if (!this._frameCount) this._error("No frames in Ugoira metadata");
     this._debugLog("Frame count: " + this._frameCount);
     this._frame = 0;
     this._loadFrame = 0;
@@ -127,15 +129,25 @@ class ZipImagePlayer {
     }
   }
 
-  private _mkerr(msg: string): () => void {
-    return () => {
-      this._error(msg);
-    };
-  }
-
   private _error(msg: string): never {
     this._failed = true;
     throw Error("ZipImagePlayer error: " + msg);
+  }
+
+  private _reportError(error: unknown): void {
+    if (this._dead) return;
+    this._failed = true;
+    this.stop();
+    this.op.onError?.(error);
+  }
+
+  private _handleLoad(callback: () => void): void {
+    if (this._dead) return;
+    try {
+      callback();
+    } catch (error) {
+      this._reportError(error);
+    }
   }
 
   private _debugLog(msg: string): void {
@@ -153,44 +165,46 @@ class ZipImagePlayer {
     const xhr = new XMLHttpRequest();
     xhr.addEventListener(
       "load",
-      () => {
-        if (this._dead) {
-          return;
-        }
-        this._debugLog(
-          "Load: " + offset + " " + length + " status=" + xhr.status
-        );
-        if (xhr.status == 200) {
-          this._debugLog("Range disabled or unsupported, complete load");
-          offset = 0;
-          length = (xhr.response as ArrayBuffer).byteLength;
-          this._len = length;
-          this._buf = xhr.response as ArrayBuffer;
-        } else {
-          if (xhr.status != 206) {
-            this._error("Unexpected HTTP status " + xhr.status);
-          }
-          if ((xhr.response as ArrayBuffer).byteLength != length) {
-            this._error(
-              "Unexpected length " +
-                (xhr.response as ArrayBuffer).byteLength +
-                " (expected " +
-                length +
-                ")"
+      () =>
+        this._handleLoad(() => {
+          this._debugLog(
+            "Load: " + offset + " " + length + " status=" + xhr.status
+          );
+          if (xhr.status == 200) {
+            this._debugLog("Range disabled or unsupported, complete load");
+            offset = 0;
+            length = (xhr.response as ArrayBuffer).byteLength;
+            this._len = length;
+            this._buf = xhr.response as ArrayBuffer;
+          } else {
+            if (xhr.status != 206) {
+              this._error("Unexpected HTTP status " + xhr.status);
+            }
+            if ((xhr.response as ArrayBuffer).byteLength != length) {
+              this._error(
+                "Unexpected length " +
+                  (xhr.response as ArrayBuffer).byteLength +
+                  " (expected " +
+                  length +
+                  ")"
+              );
+            }
+            new Uint8Array(this._buf!).set(
+              new Uint8Array(xhr.response as ArrayBuffer),
+              offset!
             );
           }
-          new Uint8Array(this._buf!).set(
-            new Uint8Array(xhr.response as ArrayBuffer),
-            offset!
-          );
-        }
-        if (callback) {
-          callback(offset!, length!);
-        }
-      },
+          if (callback) {
+            callback(offset!, length!);
+          }
+        }),
       false
     );
-    xhr.addEventListener("error", this._mkerr("Fetch failed"), false);
+    xhr.addEventListener(
+      "error",
+      () => this._reportError(new Error("Ugoira ZIP fetch failed")),
+      false
+    );
     xhr.open("GET", this.op.source!);
     xhr.responseType = "arraybuffer";
     if (offset != null && length != null) {
@@ -217,38 +231,39 @@ class ZipImagePlayer {
       url: this.op.source,
       type: "HEAD",
     })
-      .done((_data: unknown, _status: string, xhr: JQuery.jqXHR) => {
-        if (this._dead) {
-          return;
-        }
-        this._pHead = 0;
-        this._pNextHead = 0;
-        this._pFetch = 0;
-        const len = parseInt(String(xhr.getResponseHeader("Content-Length")));
-        if (!len) {
-          this._debugLog("HEAD request failed: invalid file length.");
-          this._debugLog("Falling back to full file mode.");
-          this._load(null, null, (_off, fullLen) => {
-            this._pTail = 0;
-            this._pHead = fullLen;
+      .done((_data: unknown, _status: string, xhr: JQuery.jqXHR) =>
+        this._handleLoad(() => {
+          this._pHead = 0;
+          this._pNextHead = 0;
+          this._pFetch = 0;
+          const len = parseInt(String(xhr.getResponseHeader("Content-Length")));
+          if (!len) {
+            this._debugLog("HEAD request failed: invalid file length.");
+            this._debugLog("Falling back to full file mode.");
+            this._load(null, null, (_off, fullLen) => {
+              this._pTail = 0;
+              this._pHead = fullLen;
+              this._findCentralDirectory();
+            });
+            return;
+          }
+          this._debugLog("Len: " + len);
+          this._len = len;
+          this._buf = new ArrayBuffer(len);
+          let off = len - this._trailerBytes;
+          if (off < 0) {
+            off = 0;
+          }
+          this._pTail = len;
+          this._load(off, len - off, (loadedOff) => {
+            this._pTail = loadedOff;
             this._findCentralDirectory();
           });
-          return;
-        }
-        this._debugLog("Len: " + len);
-        this._len = len;
-        this._buf = new ArrayBuffer(len);
-        let off = len - this._trailerBytes;
-        if (off < 0) {
-          off = 0;
-        }
-        this._pTail = len;
-        this._load(off, len - off, (loadedOff) => {
-          this._pTail = loadedOff;
-          this._findCentralDirectory();
-        });
-      })
-      .fail(this._mkerr("Length fetch failed"));
+        })
+      )
+      .fail(() =>
+        this._reportError(new Error("Ugoira ZIP length fetch failed"))
+      );
   }
 
   private _findCentralDirectory(): void {
@@ -422,27 +437,28 @@ class ZipImagePlayer {
   private _loadImage(frame: number, url: string, isBlob: boolean): void {
     const image = new Image();
     const meta = this.op.metadata.frames[frame];
-    image.addEventListener("load", () => {
-      this._debugLog("Loaded " + meta.file + " to frame " + frame);
-      if (isBlob) {
-        URL.revokeObjectURL(url);
-      }
-      if (this._dead) {
-        return;
-      }
-      this._frameImages[frame] = image;
-      this._emit("frameLoaded", frame);
-      if (this._loadingState == 0) {
-        this._displayFrame();
-      }
-      if (frame >= this._frameCount - 1) {
-        this._setLoadingState(2);
-        this._buf = null;
-      } else {
-        this._loadNextFrame();
-      }
-    });
     image.src = url;
+    void image
+      .decode()
+      .then(() => {
+        if (this._dead) return;
+        this._debugLog("Loaded " + meta.file + " to frame " + frame);
+        this._frameImages[frame] = image;
+        this._emit("frameLoaded", frame);
+        if (this._loadingState == 0) {
+          this._displayFrame();
+        }
+        if (frame >= this._frameCount - 1) {
+          this._setLoadingState(2);
+          this._buf = null;
+        } else {
+          this._loadNextFrame();
+        }
+      })
+      .catch((error) => this._reportError(error))
+      .finally(() => {
+        if (isBlob) URL.revokeObjectURL(url);
+      });
   }
 
   private _setLoadingState(state: number): void {
@@ -549,6 +565,7 @@ class ZipImagePlayer {
   }
 
   stop(): void {
+    if (this._dead) return;
     this._debugLog("Stopped!");
     this._dead = true;
     if (this._timer) {

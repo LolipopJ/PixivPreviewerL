@@ -42,49 +42,8 @@ export const sanitizeIllustFilename = (filename: string) => {
   return filename.replace(/^(\d+)-[0-9a-zA-Z]+(_.*)$/, "$1$2");
 };
 
-export const createLRUCache = <V>(maxSize: number) => {
-  let limit = Math.max(0, Math.floor(maxSize));
-  const map = new Map<string, V>();
-
-  const evictOverflow = () => {
-    while (map.size > limit) {
-      const oldestKey = map.keys().next().value;
-      if (oldestKey === undefined) break;
-      map.delete(oldestKey);
-    }
-  };
-
-  return {
-    get(key: string): V | undefined {
-      if (!map.has(key)) return undefined;
-      const val = map.get(key)!;
-      map.delete(key);
-      map.set(key, val);
-      return val;
-    },
-    set(key: string, val: V): void {
-      if (limit <= 0) return;
-      if (map.has(key)) {
-        map.delete(key);
-      }
-      map.set(key, val);
-      evictOverflow();
-    },
-    setMaxSize(nextMaxSize: number): void {
-      limit = Math.max(0, Math.floor(nextMaxSize));
-      evictOverflow();
-    },
-    size(): number {
-      return map.size;
-    },
-    maxSize(): number {
-      return limit;
-    },
-  };
-};
-
 /**
- * 为 `GM_getValue` 一类全量反序列化的读取提供内存缓存。
+ * 为 `GM_getValues` 一类全量反序列化的读取提供内存缓存。
  * 调用 `invalidate()` 后下次读取会重新从存储加载。
  */
 export const createReadThroughCache = <V>(read: () => V) => {

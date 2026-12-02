@@ -21,13 +21,11 @@
 // @grant        unsafeWindow
 // @grant        window.onurlchange
 // @grant        GM_registerMenuCommand
-// @grant        GM_getValue
-// @grant        GM_setValue
 // @grant        GM_getValues
 // @grant        GM_setValues
 // @grant        GM_addValueChangeListener
 // @grant        GM_listValues
-// @grant        GM_deleteValue
+// @grant        GM_deleteValues
 // @grant        GM_xmlhttpRequest
 // @grant        GM_download
 // @connect      pbs.twimg.com
@@ -59,6 +57,10 @@ function requestBlob(url, policy, onProgress) {
 }
 
 // ../../packages/core/src/downloads/manager.ts
+function readNumber(value, fallback) {
+	const resolved = typeof value === "function" ? value() : value;
+	return typeof resolved === "number" && Number.isFinite(resolved) ? resolved : fallback;
+}
 function isRetryable(record) {
 	return record.status !== "downloading" && record.status !== "completed";
 }
@@ -83,12 +85,15 @@ function saveWithTampermonkey(blob, name, signal) {
 		signal.addEventListener("abort", abort, { once: true });
 	});
 }
-async function saveOriginal(blob, record, signal) {
-	if (record.directory && typeof GM_download === "function") try {
-		await saveWithTampermonkey(blob, record.directory + "/" + record.filename, signal);
-		return;
-	} catch {
-		if (signal.aborted) return;
+async function saveOriginal(blob, record, signal, onDirectoryFallback) {
+	if (record.directory) {
+		if (typeof GM_download === "function" && globalThis.GM_info?.downloadMode !== "native" && globalThis.GM_info?.downloadMode !== "disabled") try {
+			await saveWithTampermonkey(blob, record.directory + "/" + record.filename, signal);
+			return;
+		} catch {
+			if (signal.aborted) return;
+		}
+		onDirectoryFallback?.(record.directory);
 	}
 	const url = URL.createObjectURL(blob);
 	const link = document.createElement("a");
@@ -106,27 +111,38 @@ async function saveOriginal(blob, record, signal) {
 function createDownloadManager(options) {
 	const prefix = options.namespace + ".download.";
 	const changed = options.namespace + ".downloads.changed";
-	const timeout = options.stallTimeoutMs ?? 3e4;
-	const historyLimit = options.historyLimit ?? 200;
+	const getStallTimeoutMs = () => Math.max(1, readNumber(options.stallTimeoutMs, 3e4));
+	const getProgressPersistMs = () => Math.max(0, readNumber(options.progressPersistMs, 250));
+	const getCompletedLimit = () => Math.max(0, Math.floor(readNumber(options.completedLimit, 200)));
+	const getRetryableLimit = () => Math.max(0, Math.floor(readNumber(options.retryableLimit, 200)));
 	const active = /* @__PURE__ */ new Map();
 	const listeners = /* @__PURE__ */ new Set();
 	let expiry;
+	let updateId = 0;
 	const recordKey = (id) => prefix + id;
-	const read = (id) => GM_getValue(recordKey(id));
-	const withStatus = (record) => record.status === "downloading" && Date.now() >= record.expiresAt ? {
+	const read = (id) => {
+		const key = recordKey(id);
+		return GM_getValues([key])[key];
+	};
+	const withStatus = (record, locked = false) => record.status === "downloading" && (record.expiresAt === null ? !locked : Date.now() >= record.expiresAt) ? {
 		...record,
 		status: "interrupted"
 	} : record;
-	function records() {
+	async function records() {
 		const keys = GM_listValues().filter((key) => key.startsWith(prefix));
 		if (!keys.length) return [];
-		return Object.values(GM_getValues(keys)).filter((record) => record !== void 0).map(withStatus).sort((a, b) => b.createdAt - a.createdAt);
+		const snapshot = Object.values(GM_getValues(keys)).filter((record) => record !== void 0);
+		const held = snapshot.some((record) => record.status === "downloading" && record.expiresAt === null) ? new Set((await navigator.locks.query()).held?.map(({ name }) => name)) : void 0;
+		return snapshot.map((record) => withStatus(record, held?.has(recordKey(record.id)))).sort((a, b) => b.createdAt - a.createdAt);
 	}
-	function update() {
+	async function update() {
+		const id = ++updateId;
 		clearTimeout(expiry);
 		if (!listeners.size) return;
-		const snapshot = records();
-		const next = snapshot.reduce((min, record) => record.status === "downloading" ? Math.min(min, record.expiresAt) : min, 1e400);
+		const snapshot = await records();
+		if (id !== updateId || !listeners.size) return;
+		const nextLockCheck = Date.now() + 1e3;
+		const next = snapshot.reduce((min, record) => record.status === "downloading" ? Math.min(min, record.expiresAt ?? nextLockCheck) : min, 1e400);
 		if (Number.isFinite(next)) expiry = setTimeout(update, Math.max(1, next - Date.now()));
 		for (const listener of listeners) listener(snapshot);
 	}
@@ -157,7 +173,8 @@ function createDownloadManager(options) {
 						const result = {
 							...record,
 							status,
-							error
+							error,
+							completedAt: status === "completed" ? Date.now() : record.completedAt
 						};
 						write(result);
 						progress?.(result);
@@ -176,7 +193,7 @@ function createDownloadManager(options) {
 			}
 			function resetTimer() {
 				clearTimeout(timer);
-				timer = setTimeout(() => stop("failed", "timeout"), timeout);
+				timer = setTimeout(() => stop("failed", "timeout"), getStallTimeoutMs());
 			}
 			active.set(record.id, stop);
 			try {
@@ -188,9 +205,9 @@ function createDownloadManager(options) {
 					const now = Date.now();
 					record.loaded = loaded;
 					record.total = total;
-					record.expiresAt = now + timeout + 5e3;
+					record.expiresAt = now + getStallTimeoutMs() + 5e3;
 					resetTimer();
-					if (now - persisted >= 250) {
+					if (now - persisted >= getProgressPersistMs()) {
 						persisted = now;
 						write(record);
 					}
@@ -198,13 +215,17 @@ function createDownloadManager(options) {
 				});
 				request.promise.then(async (blob) => {
 					if (!owns()) return;
-					if (!(blob instanceof Blob) || !blob.type.startsWith("image/")) {
+					if (!(blob instanceof Blob) || blob.type && !blob.type.startsWith("image/") && blob.type !== "application/octet-stream") {
 						finish("failed", "request");
 						return;
 					}
 					clearTimeout(timer);
-					await saveOriginal(blob, record, saveSignal.signal);
 					record.loaded = record.total = blob.size;
+					if (record.directory) {
+						record.expiresAt = null;
+						write(record);
+					}
+					await saveOriginal(blob, record, saveSignal.signal, options.onDirectoryFallback);
 					finish("completed");
 				}).catch(() => finish("failed", "request"));
 			} catch {
@@ -217,12 +238,17 @@ function createDownloadManager(options) {
 			if (!lock) return false;
 			const stored = read(record.id);
 			if (!stored || stored.attempt !== record.attempt || withStatus(stored).status !== record.status) return false;
-			GM_deleteValue(recordKey(record.id));
+			GM_deleteValues([recordKey(record.id)]);
 			return true;
 		})))).includes(true)) {
-			GM_setValue(changed, crypto.randomUUID());
+			GM_setValues({ [changed]: crypto.randomUUID() });
 			update();
 		}
+	}
+	async function trimHistory() {
+		const snapshot = await records();
+		const excess = [...snapshot.filter((record) => record.status === "completed").slice(getCompletedLimit()), ...snapshot.filter(isRetryable).slice(getRetryableLimit())];
+		if (excess.length) await forget(excess);
 	}
 	async function start(id, input, progress) {
 		const result = await navigator.locks.request(recordKey(id), { ifAvailable: true }, (lock) => {
@@ -232,22 +258,22 @@ function createDownloadManager(options) {
 			if (previous?.status === "downloading" || !input && (!previous || !isRetryable(previous))) return;
 			const photo = input ?? previous;
 			const now = Date.now();
-			return transfer({
+			const pending = transfer({
 				...photo,
 				id,
 				status: "downloading",
 				attempt: crypto.randomUUID(),
 				createdAt: now,
-				expiresAt: now + timeout + 5e3,
+				completedAt: void 0,
+				expiresAt: now + getStallTimeoutMs() + 5e3,
 				loaded: 0,
 				total: null,
 				error: void 0
 			}, progress);
+			trimHistory();
+			return pending;
 		});
-		if (result) {
-			const matches = result === "completed" ? (record) => record.status === "completed" : isRetryable;
-			await forget(records().filter(matches).slice(historyLimit));
-		}
+		if (result) await trimHistory();
 		return result;
 	}
 	window.addEventListener("pagehide", (event) => {
@@ -266,8 +292,8 @@ function createDownloadManager(options) {
 		retry: (id) => start(id),
 		isLocal: (id) => active.has(id),
 		cancel: (id) => active.get(id)?.("cancelled"),
-		remove(group, id) {
-			return forget(records().filter((record) => (!id || record.id === id) && (group === "completed" ? record.status === "completed" : isRetryable(record))));
+		async remove(group, id) {
+			return forget((await records()).filter((record) => (!id || record.id === id) && (group === "completed" ? record.status === "completed" : isRetryable(record))));
 		},
 		resolveRecordLink: options.resolveRecordLink,
 		subscribe(listener) {
@@ -301,99 +327,66 @@ const hostStyle = `
     inset: 0 !important;
     z-index: 2147483647 !important;
     pointer-events: none !important;
-    color-scheme: light dark !important;
-    color: var(--ui-text) !important;
-    font: 14px/1.4 system-ui, sans-serif !important;
-    --ui-surface: #fff !important;
-    --ui-text: #1b232c !important;
-    --ui-muted: #4f5b69 !important;
-    --ui-edge: #cbd5df !important;
-    --ui-accent: #005e9b !important;
-    --ui-danger: #b81436 !important;
-    --ui-shadow: 0 12px 40px #0c182c30 !important;
+    color-scheme: inherit !important;
+    font: inherit !important;
   }
-  @media (prefers-color-scheme: dark) {
-    :host {
-      --ui-surface: #19212b !important;
-      --ui-text: #f0f4f9 !important;
-      --ui-muted: #b8c4d0 !important;
-      --ui-edge: #485666 !important;
-      --ui-accent: #8aceff !important;
-      --ui-danger: #ff7797 !important;
-      --ui-shadow: 0 12px 40px #0008 !important;
-    }
-  }
-  *, *::before, *::after { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  button, input, select { font: inherit; }
-  button {
-    color: inherit;
-    background: var(--ui-surface);
-    border: 1px solid var(--ui-edge);
-    border-radius: 7px;
-    padding: .35rem .65rem;
-    cursor: pointer;
-  }
-  button:disabled { opacity: .55; cursor: default; }
-  :focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
   .dock {
-    position: absolute;
-    right: 16px;
-    bottom: 16px;
+    position: fixed;
+    right: var(--dock-right, 28px);
+    bottom: var(--dock-bottom, 96px);
+    z-index: 10000;
     display: flex;
-    align-items: center;
-    gap: 8px;
+    flex-direction: var(--dock-direction, column);
   }
   .dock-button {
-    position: relative;
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
-    box-shadow: var(--ui-shadow);
-    pointer-events: auto;
-    font-size: 20px;
-  }
-  .panel {
-    position: absolute;
-    right: 16px;
-    bottom: 70px;
-    width: min(380px, calc(100% - 32px));
-    max-height: calc(100% - 86px);
-    overflow: auto;
-    padding: 16px;
-    border: 1px solid var(--ui-edge);
-    border-radius: 12px;
-    background: var(--ui-surface);
-    box-shadow: var(--ui-shadow);
+    position: relative; box-sizing: border-box; display: flex;
+    align-items: center; justify-content: center; width: 48px; height: 48px;
+    margin-top: 5px; padding: 0; border: 0; border-radius: 50%;
+    background: rgba(0, 0, 0, .55); color: #fff; cursor: pointer;
     pointer-events: auto;
   }
-  .panel h2 { font-size: 1.15rem; margin: 0; }
-  .panel header, .panel footer { display: flex; justify-content: space-between; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .dock-button:hover { background: rgba(0, 0, 0, .75); }
+  .dock-button:focus-visible { outline: 3px solid #0096fa; outline-offset: 3px; }
+  .dock-button svg { display: block; width: 24px; height: 24px; }
+  .dock-button[aria-busy="true"] svg { animation: pp-toolbar-pulse 1s ease-in-out infinite; }
+  @keyframes pp-toolbar-pulse { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) {
+    .dock-button[aria-busy="true"] svg { animation: none; }
+  }
 `;
 function labelButton(button, label) {
 	button.title = label;
 	button.setAttribute("aria-label", label);
 }
 const hosts = /* @__PURE__ */ new WeakMap();
-function createUiHost(doc = document) {
+const svgIconPattern = /^\s*(?:<\?xml[\s\S]*?\?>\s*)?<svg[\s>]/i;
+function createUiHost(doc = document, options = {}) {
 	const existing = hosts.get(doc);
 	if (existing?.root.host.isConnected) return existing;
 	const element = doc.createElement("div");
 	const root = element.attachShadow({ mode: "open" });
 	const dock = doc.createElement("div");
 	dock.className = "dock";
+	if (options.dockDirection) {
+		element.dataset.dockDirection = options.dockDirection;
+		dock.style.setProperty("--dock-direction", options.dockDirection === "vertical" ? "column" : "row");
+	}
+	if (options.dockOffset?.right !== void 0) element.style.setProperty("--dock-right", options.dockOffset.right + "px");
+	if (options.dockOffset?.bottom !== void 0) element.style.setProperty("--dock-bottom", options.dockOffset.bottom + "px");
 	addShadowStyle(root, hostStyle);
 	root.append(dock);
 	doc.body.append(element);
 	const host = {
 		root,
-		addDockButton(label, glyph) {
+		addDockButton(label, icon) {
 			const button = doc.createElement("button");
 			button.type = "button";
 			button.className = "dock-button";
-			button.textContent = glyph;
+			if (typeof icon === "object" || typeof icon === "string" && svgIconPattern.test(icon)) {
+				button.innerHTML = typeof icon === "string" ? icon : icon.html;
+				button.querySelector("svg")?.setAttribute("aria-hidden", "true");
+			} else button.textContent = icon;
 			labelButton(button, label);
 			dock.append(button);
 			return button;
@@ -403,172 +396,461 @@ function createUiHost(doc = document) {
 	return host;
 }
 
+// ../../packages/core/src/host/icons.ts
+const downloadIcon = `<svg aria-hidden="true" focusable="false" t="1742281193586"
+     class="icon"
+     viewBox="0 0 1024 1024"
+     version="1.1"
+     xmlns="http://www.w3.org/2000/svg"
+     p-id="24408"
+     width="10"
+     height="10">
+    <path d="M1024 896v128H0v-320h128v192h768v-192h128v192zM576 554.688L810.688 320 896 405.312l-384 384-384-384L213.312 320 448 554.688V0h128v554.688z"
+          fill="#ffffff"
+          p-id="24409" />
+</svg>`;
+const hideFavoritesIcon = `<svg aria-hidden="true" focusable="false"
+  xmlns="http://www.w3.org/2000/svg"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path
+    d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"
+  />
+  <path d="M3 3 21 21" />
+</svg>`;
+const loadingIcon = `<svg aria-hidden="true" focusable="false" t="1742282291278"
+     class="icon"
+     viewBox="0 0 1024 1024"
+     version="1.1"
+     xmlns="http://www.w3.org/2000/svg"
+     p-id="38665"
+     width="48"
+     height="48">
+    <path d="M988 548c-19.9 0-36-16.1-36-36 0-59.4-11.6-117-34.6-171.3a440.45 440.45 0 0 0-94.3-139.9 437.71 437.71 0 0 0-139.9-94.3C629 83.6 571.4 72 512 72c-19.9 0-36-16.1-36-36s16.1-36 36-36c69.1 0 136.2 13.5 199.3 40.3C772.3 66 827 103 874 150c47 47 83.9 101.8 109.7 162.7 26.7 63.1 40.2 130.2 40.2 199.3 0.1 19.9-16 36-35.9 36z"
+          p-id="38666"
+          fill="#1296db" />
+</svg>`;
+const pageIcon = `<svg aria-hidden="true" focusable="false" viewBox="0 0 10 10"
+     width="10"
+     height="10">
+    <path d="M 8 3 C 8.55228 3 9 3.44772 9 4 L 9 9 C 9 9.55228 8.55228 10 8 10 L 3 10 C 2.44772 10 2 9.55228 2 9 L 6 9 C 7.10457 9 8 8.10457 8 7 L 8 3 Z M 1 1 L 6 1 C 6.55228 1 7 1.44772 7 2 L 7 7 C 7 7.55228 6.55228 8 6 8 L 1 8 C 0.447715 8 0 7.55228 0 7 L 0 2 C 0 1.44772 0.447715 1 1 1 Z"
+          fill="#ffffff" />
+</svg>`;
+const restoreDefaultIcon = `<svg
+  xmlns="http://www.w3.org/2000/svg"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  aria-hidden="true"
+  focusable="false"
+>
+  <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+  <path d="M3 3v5h5" />
+  <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+</svg>`;
+const retryIcon = `<svg
+  xmlns="http://www.w3.org/2000/svg"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  aria-hidden="true"
+  focusable="false"
+>
+  <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+  <path d="M3 3v5h5" />
+</svg>`;
+const stopIcon = `<svg
+  xmlns="http://www.w3.org/2000/svg"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  aria-hidden="true"
+  focusable="false"
+>
+  <rect x="5" y="5" width="14" height="14" rx="2" />
+</svg>`;
+const trashIcon = `<svg
+  xmlns="http://www.w3.org/2000/svg"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  aria-hidden="true"
+  focusable="false"
+>
+  <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" />
+</svg>`;
+const undoIcon = `<svg
+  xmlns="http://www.w3.org/2000/svg"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  aria-hidden="true"
+  focusable="false"
+>
+  <path d="M9 14 4 9l5-5" />
+  <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
+</svg>`;
+
 // ../../packages/core/src/downloads/panel.ts
 const css$1 = `
-  .download-badge {
-    min-width: 16px;
-    padding: 0 3px;
-    position: absolute;
-    top: -4px;
-    right: -5px;
-    border-radius: 10px;
-    background: var(--ui-accent);
-    color: var(--ui-surface);
-    font-size: 11px;
+  #pp-downloads-button svg { width: 20px; height: 20px; }
+  #pp-downloads-button[data-active="true"] svg { animation: pp-download-bounce 1s ease-in-out infinite; }
+  #pp-downloads-button .pp-download-count {
+    position: absolute; top: 0; right: 0; box-sizing: border-box;
+    display: flex; align-items: center; justify-content: center;
+    min-width: 18px; height: 18px; padding: 0 4px;
+    border: 2px solid #fff; border-radius: 9px;
+    background: #0096fa; color: #fff; font: 700 11px/14px sans-serif;
   }
-  .download-error-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    position: absolute;
-    top: 1px;
-    left: 1px;
-    background: var(--ui-danger);
+  #pp-downloads-button .pp-download-count[hidden] { display: none; }
+  #pp-downloads-button[data-attention="true"]::after {
+    content: ""; position: absolute; bottom: 3px; right: 3px;
+    width: 10px; height: 10px; border-radius: 50%; background: #e53935;
+    border: 2px solid #fff;
   }
-  .download-summary { color: var(--ui-muted); }
-  .download-records { list-style: none; padding: 0; margin: 12px 0; }
-  .download-records li { padding: 8px 0; border-block-start: 1px solid var(--ui-edge); display: grid; gap: 4px; overflow-wrap: anywhere; }
-  .download-records a { color: var(--ui-accent); }
-  .download-records progress { width: 100%; accent-color: var(--ui-accent); }
-  .download-actions { display: flex; gap: 4px; }
+  #pp-downloads-panel {
+    --pp-download-bg: #fff; --pp-download-fg: #222; --pp-download-muted: #666;
+    --pp-download-border: #ddd; --pp-download-action: #006eb8;
+    --pp-download-danger: #d32f2f; --pp-download-danger-hover: rgba(211, 47, 47, .12);
+    position: fixed; z-index: 100000; display: flex; flex-direction: column;
+    pointer-events: auto;
+    width: min(380px, calc(100vw - 24px)); max-height: min(480px, calc(100vh - 24px));
+    box-sizing: border-box; border: 1px solid var(--pp-download-border);
+    border-radius: 12px; background: var(--pp-download-bg); color: var(--pp-download-fg);
+    box-shadow: 0 8px 32px #0003; font: 14px/1.5 sans-serif;
+  }
+  #pp-downloads-panel[hidden], #pp-downloads-panel [hidden] { display: none; }
+  #pp-downloads-panel header { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; }
+  #pp-downloads-panel h2 { margin: 0; font-size: 16px; color: inherit; }
+  #pp-downloads-panel button { border: 0; background: transparent; color: var(--pp-download-action); cursor: pointer; padding: 8px; font: inherit; }
+  #pp-downloads-panel button:disabled { color: var(--pp-download-muted); opacity: .6; cursor: default; }
+  #pp-downloads-panel button:focus-visible, #pp-downloads-panel a:focus-visible, #pp-downloads-panel summary:focus-visible { outline: 2px solid var(--pp-download-action); outline-offset: 2px; }
+  #pp-downloads-panel .pp-download-summary { margin: 0; padding: 0 16px 4px; color: var(--pp-download-muted); }
+  #pp-downloads-panel .pp-download-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 0 8px 8px; }
+  #pp-downloads-panel .pp-download-actions button { font-size: 12px; }
+  #pp-downloads-panel .pp-download-menu { position: relative; margin-left: auto; }
+  #pp-downloads-panel .pp-download-menu summary {
+    display: flex; align-items: center; justify-content: center; list-style: none;
+    width: 32px; height: 32px; border-radius: 50%; color: var(--pp-download-action);
+    cursor: pointer; font-size: 24px; line-height: 1;
+  }
+  #pp-downloads-panel .pp-download-menu summary::-webkit-details-marker { display: none; }
+  #pp-downloads-panel .pp-download-menu summary:hover,
+  #pp-downloads-panel .pp-download-menu[open] summary,
+  #pp-downloads-panel .pp-download-menu-content button:not(:disabled):hover { background: rgba(0, 150, 250, .12); }
+  #pp-downloads-panel .pp-download-menu-content {
+    position: absolute; z-index: 1; top: calc(100% + 4px); right: 0;
+    min-width: max-content; padding: 4px; border: 1px solid var(--pp-download-border);
+    border-radius: 8px; background: var(--pp-download-bg); box-shadow: 0 4px 16px #0003;
+  }
+  #pp-downloads-panel .pp-download-menu-content button { display: block; width: 100%; border-radius: 4px; text-align: left; }
+  #pp-downloads-panel ul { list-style: none; margin: 0; padding: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  #pp-downloads-panel li { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--pp-download-border); }
+  #pp-downloads-panel .pp-download-info { flex: 1; min-width: 0; }
+  #pp-downloads-panel a { display: block; color: var(--pp-download-fg); overflow-wrap: anywhere; text-decoration: none; }
+  #pp-downloads-panel a:hover { text-decoration: underline; }
+  #pp-downloads-panel small { display: block; color: var(--pp-download-muted); overflow-wrap: anywhere; }
+  #pp-downloads-panel progress { display: block; width: 100%; height: 6px; margin-top: 8px; accent-color: #0096fa; }
+  #pp-downloads-panel .pp-download-icon {
+    display: inline-flex; align-items: center; justify-content: center;
+    flex-shrink: 0; width: 32px; height: 32px; padding: 6px; border-radius: 50%;
+  }
+  #pp-downloads-panel .pp-download-icon:not([hidden]) + .pp-download-icon:not([hidden]) { margin-left: -8px; }
+  #pp-downloads-panel .pp-download-icon:hover { background: rgba(0, 150, 250, .12); }
+  #pp-downloads-panel .pp-download-icon svg { display: block; width: 18px; height: 18px; }
+  #pp-downloads-panel .pp-download-icon[hidden] { display: none; }
+  #pp-downloads-panel .pp-download-abort, #pp-downloads-panel .pp-download-remove { color: var(--pp-download-danger); }
+  #pp-downloads-panel .pp-download-abort:hover, #pp-downloads-panel .pp-download-remove:hover { background: var(--pp-download-danger-hover); }
+  @keyframes pp-download-bounce { 0%, 100% { transform: translateY(-3px); } 50% { transform: translateY(3px); } }
+  @media (prefers-reduced-motion: reduce) {
+    #pp-downloads-button[data-active="true"] svg { animation: none; }
+  }
+  @media (prefers-color-scheme: dark) {
+    #pp-downloads-panel { --pp-download-bg: #222; --pp-download-fg: #eee;
+      --pp-download-muted: #bbb; --pp-download-border: #444; --pp-download-action: #72c5ff;
+      --pp-download-danger: #ff6b6b; --pp-download-danger-hover: rgba(255, 107, 107, .16); }
+  }
 `;
-function mountDownloadPanel(host, manager, i18n) {
+function formatBytes(bytes) {
+	return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`;
+}
+function failedDownload(record) {
+	return record.status === "failed" || record.status === "cancelled";
+}
+function mountDownloadPanel(host, manager, i18n, options = {}) {
 	addShadowStyle(host.root, css$1);
 	const doc = host.root.ownerDocument;
-	const toggle = host.addDockButton(i18n.t("downloads"), "↓");
+	const win = doc.defaultView;
+	const toggle = host.addDockButton(i18n.t("downloads"), downloadIcon);
+	toggle.id = "pp-downloads-button";
+	toggle.setAttribute("aria-haspopup", "dialog");
+	toggle.setAttribute("aria-expanded", "false");
 	const count = doc.createElement("span");
-	count.className = "download-badge";
+	count.className = "pp-download-count";
 	count.setAttribute("aria-hidden", "true");
-	const dot = doc.createElement("span");
-	dot.className = "download-error-dot";
-	dot.setAttribute("aria-hidden", "true");
-	toggle.append(count, dot);
-	const panel = doc.createElement("section");
-	panel.className = "panel download-panel";
-	panel.id = "previewer-downloads";
+	toggle.append(count);
+	const panel = doc.createElement("div");
+	panel.id = "pp-downloads-panel";
 	panel.setAttribute("role", "dialog");
-	panel.setAttribute("aria-labelledby", "previewer-downloads-title");
-	toggle.setAttribute("aria-controls", panel.id);
 	panel.hidden = true;
-	panel.tabIndex = -1;
 	const title = doc.createElement("h2");
-	title.id = "previewer-downloads-title";
+	title.id = "pp-downloads-heading";
+	panel.setAttribute("aria-labelledby", title.id);
+	toggle.setAttribute("aria-controls", panel.id);
 	const header = doc.createElement("header");
 	const summary = doc.createElement("p");
-	summary.className = "download-summary";
+	summary.className = "pp-download-summary";
+	const actions = doc.createElement("div");
+	actions.className = "pp-download-actions";
+	const menu = doc.createElement("details");
+	menu.className = "pp-download-menu";
+	const more = doc.createElement("summary");
+	more.textContent = "⋯";
+	const menuContents = doc.createElement("div");
+	menuContents.className = "pp-download-menu-content";
 	const list = doc.createElement("ul");
-	list.className = "download-records";
-	const footer = doc.createElement("footer");
 	let records = [];
-	function button(label, run, actionId = label) {
+	let formatterLocale;
+	let dateFormatter;
+	const rows = /* @__PURE__ */ new Map();
+	function formatTime(timestamp) {
+		const date = new Date(timestamp);
+		if (Number.isNaN(date.getTime())) return date.toString();
+		if (formatterLocale !== i18n.locale || !dateFormatter) {
+			formatterLocale = i18n.locale;
+			dateFormatter = new Intl.DateTimeFormat(formatterLocale, {
+				year: "numeric",
+				month: "2-digit",
+				day: "2-digit",
+				hour: "2-digit",
+				minute: "2-digit"
+			});
+		}
+		return dateFormatter.format(date);
+	}
+	function button(run) {
 		const action = doc.createElement("button");
 		action.type = "button";
-		action.textContent = i18n.t(label);
-		action.dataset.action = actionId;
 		action.addEventListener("click", run);
 		return action;
 	}
-	function draw() {
-		const running = records.filter((record) => record.status === "downloading");
-		const retryable = records.filter(isRetryable);
-		const completed = records.length - running.length - retryable.length;
-		count.textContent = String(running.length);
-		count.hidden = running.length === 0;
-		dot.hidden = retryable.length === 0;
-		labelButton(toggle, i18n.t("downloads") + (running.length ? " (" + running.length + ")" : ""));
-		if (panel.hidden) return;
-		const focused = host.root.activeElement?.dataset.action;
-		title.textContent = i18n.t("downloads");
-		summary.textContent = records.length ? [
-			running.length + " " + i18n.t("downloading"),
-			completed + " " + i18n.t("completed"),
-			retryable.length + " " + i18n.t("retryable")
-		].join(" · ") : i18n.t("noDownloads");
-		header.replaceChildren(title, button("close", () => show(false)));
-		list.replaceChildren(...records.map((record) => {
-			const row = doc.createElement("li");
-			const href = manager.resolveRecordLink?.(record);
-			if (href) {
-				const link = doc.createElement("a");
-				link.href = href;
-				link.target = "_blank";
-				link.rel = "noopener noreferrer";
-				link.textContent = record.filename;
-				row.append(link);
-			} else row.append(record.filename);
-			const status = doc.createElement("span");
-			status.textContent = i18n.t(record.error === "timeout" ? "timeout" : record.status);
-			row.append(status);
-			const actions = doc.createElement("div");
-			actions.className = "download-actions";
-			if (record.status === "downloading") {
-				const bar = doc.createElement("progress");
-				bar.setAttribute("aria-label", i18n.t("downloading"));
+	function iconButton(icon, className, run) {
+		const action = button(run);
+		action.className = "pp-download-icon " + className;
+		action.innerHTML = icon;
+		return action;
+	}
+	function createRow(id) {
+		const item = doc.createElement("li");
+		const info = doc.createElement("div");
+		info.className = "pp-download-info";
+		const link = doc.createElement("a");
+		link.target = "_blank";
+		link.rel = "noopener noreferrer";
+		const status = doc.createElement("small");
+		const progress = doc.createElement("progress");
+		progress.max = 100;
+		info.append(link, status, progress);
+		const abort = iconButton(stopIcon, "pp-download-abort", () => manager.cancel(id));
+		const retry = iconButton(retryIcon, "pp-download-retry", () => {
+			manager.retry(id);
+		});
+		const remove = iconButton(trashIcon, "pp-download-remove", () => {
+			manager.remove("retryable", id);
+		});
+		item.append(info, abort, retry, remove);
+		return {
+			item,
+			link,
+			status,
+			progress,
+			abort,
+			retry,
+			remove
+		};
+	}
+	function drawRow(row, record) {
+		const running = record.status === "downloading";
+		const local = running && manager.isLocal(record.id);
+		const retryable = isRetryable(record);
+		row.link.href = manager.resolveRecordLink?.(record) ?? record.url;
+		row.link.textContent = record.filename;
+		row.abort.hidden = !local;
+		row.retry.hidden = row.remove.hidden = !retryable;
+		labelButton(row.abort, i18n.format("abortDownload", record.filename));
+		labelButton(row.retry, i18n.format("retryDownload", record.filename));
+		labelButton(row.remove, i18n.format("removeDownload", record.filename));
+		row.progress.hidden = !running;
+		switch (record.status) {
+			case "downloading": {
+				row.progress.setAttribute("aria-label", i18n.format("downloadProgress", record.filename));
+				let progressText = formatBytes(record.loaded);
 				if (record.total) {
-					bar.max = record.total;
-					bar.value = record.loaded;
-					status.textContent += " " + Math.min(100, Math.floor(record.loaded / record.total * 100)) + "%";
-				}
-				row.append(bar);
-				if (manager.isLocal(record.id)) actions.append(button("cancel", () => manager.cancel(record.id), "cancel" + record.id));
-			} else {
-				if (isRetryable(record)) actions.append(button("retry", () => {
-					manager.retry(record.id);
-				}, "retry" + record.id));
-				actions.append(button("remove", () => {
-					manager.remove(record.status === "completed" ? "completed" : "retryable", record.id);
-				}, "remove" + record.id));
+					const percent = Math.min(100, Math.floor(record.loaded / record.total * 100));
+					row.progress.value = percent;
+					progressText = `${percent}% · ${progressText} / ${formatBytes(record.total)}`;
+				} else row.progress.removeAttribute("value");
+				row.status.textContent = i18n.format(local ? "downloadingHere" : "downloadingElsewhere", progressText);
+				break;
 			}
-			if (actions.childElementCount) row.append(actions);
-			return row;
-		}));
-		const clear = button("clearCompleted", () => {
-			manager.remove("completed");
-		});
-		clear.disabled = completed === 0;
-		const retryAll = button("retryAll", () => {
-			(async () => {
-				for (const record of retryable) await manager.retry(record.id);
-			})();
-		});
-		const dismiss = button("clearRetryable", () => {
-			manager.remove("retryable");
-		});
-		retryAll.disabled = dismiss.disabled = retryable.length === 0;
-		footer.replaceChildren(clear, retryAll, dismiss);
-		if (focused) Array.from(panel.querySelectorAll("button")).find((action) => action.dataset.action === focused)?.focus();
-	}
-	function show(open, restore = true) {
-		panel.hidden = !open;
-		toggle.setAttribute("aria-expanded", String(open));
-		if (open) {
-			draw();
-			panel.focus();
-		} else if (restore) toggle.focus();
-	}
-	panel.append(header, summary, list, footer);
-	host.root.append(panel);
-	toggle.setAttribute("aria-expanded", "false");
-	toggle.addEventListener("click", () => show(panel.hidden === true));
-	doc.addEventListener("pointerdown", (event) => {
-		if (!panel.hidden && !event.composedPath().includes(panel) && !event.composedPath().includes(toggle)) show(false, false);
-	});
-	panel.addEventListener("keydown", (event) => {
-		if (event.key === "Escape") {
-			event.stopPropagation();
-			show(false);
+			case "completed": {
+				const parts = [i18n.t("completed"), formatBytes(record.loaded)];
+				if (record.completedAt !== void 0) parts.push(formatTime(record.completedAt));
+				row.status.textContent = parts.join(" · ");
+				break;
+			}
+			case "interrupted":
+				row.status.textContent = i18n.t("interrupted");
+				break;
+			case "failed":
+			case "cancelled": row.status.textContent = i18n.format("downloadFailed", i18n.t(record.status === "cancelled" ? "cancelled" : record.error === "timeout" ? "timeout" : "downloadNetworkError"));
 		}
+	}
+	const closeButton = button(() => close(true));
+	const clear = button(() => {
+		manager.remove("completed");
 	});
+	const retry = button(() => {
+		for (const record of records) if (failedDownload(record)) manager.retry(record.id);
+	});
+	const dismiss = button(() => {
+		manager.remove("retryable");
+		menu.open = false;
+	});
+	function positionPanel() {
+		if (panel.hidden) return;
+		const anchor = toggle.getBoundingClientRect();
+		const { width, height } = panel.getBoundingClientRect();
+		const left = Math.max(12, Math.min(anchor.left - width - 12, win.innerWidth - width - 12));
+		const top = Math.max(12, Math.min(anchor.bottom - height, win.innerHeight - height - 12));
+		panel.style.left = left + "px";
+		panel.style.top = top + "px";
+	}
+	function draw() {
+		const active = records.filter(({ status }) => status === "downloading").length;
+		const attention = records.filter(isRetryable).length;
+		const completed = records.length - active - attention;
+		count.textContent = String(active);
+		count.hidden = active === 0;
+		toggle.dataset.active = String(active > 0);
+		toggle.dataset.attention = String(attention > 0);
+		toggle.setAttribute("aria-busy", String(active > 0));
+		if (panel.hidden) return;
+		clear.disabled = completed === 0;
+		retry.disabled = !records.some(failedDownload);
+		dismiss.disabled = attention === 0;
+		summary.textContent = records.length ? i18n.format("downloadSummary", active, completed, attention) : i18n.t("noDownloads");
+		const focused = host.root.activeElement;
+		const focusedRow = focused?.closest("li");
+		const focusedIndex = focusedRow ? Array.from(list.children).indexOf(focusedRow) : -1;
+		const ids = new Set(records.map(({ id }) => id));
+		for (const [id, row] of rows) {
+			if (ids.has(id)) continue;
+			row.item.remove();
+			rows.delete(id);
+		}
+		let existing = list.firstElementChild;
+		for (const record of records) {
+			let row = rows.get(record.id);
+			if (!row) {
+				row = createRow(record.id);
+				rows.set(record.id, row);
+			}
+			drawRow(row, record);
+			if (existing === row.item) existing = existing.nextElementSibling;
+			else list.insertBefore(row.item, existing);
+		}
+		if (focusedIndex >= 0 && focused && !focusedRow?.isConnected) {
+			const next = list.children[Math.min(focusedIndex, list.children.length - 1)];
+			(next?.querySelector(".pp-download-remove:not([hidden])") ?? next?.querySelector("a") ?? closeButton).focus({ preventScroll: true });
+		}
+	}
+	function translate() {
+		labelButton(toggle, i18n.t("downloads"));
+		title.textContent = i18n.t("downloads");
+		closeButton.textContent = i18n.t("close");
+		labelButton(closeButton, i18n.t("closeDownloads"));
+		clear.textContent = i18n.t("clearCompleted");
+		clear.title = i18n.t("clearCompletedHelp");
+		retry.textContent = retry.title = i18n.t("retryFailed");
+		more.title = i18n.t("moreActions");
+		more.setAttribute("aria-label", more.title);
+		dismiss.textContent = i18n.t("clearRetryable");
+		dismiss.title = i18n.t("clearRetryableHelp");
+		list.setAttribute("aria-label", i18n.t("downloadList"));
+		draw();
+	}
+	function close(restoreFocus = false) {
+		menu.open = false;
+		panel.hidden = true;
+		toggle.setAttribute("aria-expanded", "false");
+		if (restoreFocus) toggle.focus();
+	}
+	header.append(title, closeButton);
+	menuContents.append(dismiss);
+	menu.append(more, menuContents);
+	actions.append(clear, retry, menu);
+	panel.append(header, summary, actions, list);
+	host.root.append(panel);
+	toggle.addEventListener("click", () => {
+		if (!panel.hidden) {
+			close();
+			return;
+		}
+		options.onOpen?.();
+		panel.hidden = false;
+		toggle.setAttribute("aria-expanded", "true");
+		draw();
+		positionPanel();
+		closeButton.focus();
+	});
+	doc.addEventListener("click", (event) => {
+		if (!event.isTrusted || panel.hidden) return;
+		const path = event.composedPath();
+		if (!path.includes(menu)) menu.open = false;
+		if (!path.includes(panel) && !path.includes(toggle)) close();
+	});
+	doc.addEventListener("keydown", (event) => {
+		if (event.key !== "Escape" || panel.hidden) return;
+		event.preventDefault();
+		if (menu.open) {
+			menu.open = false;
+			more.focus();
+		} else close(true);
+	});
+	new ResizeObserver(positionPanel).observe(panel, { box: "border-box" });
+	win.addEventListener("resize", positionPanel);
 	manager.subscribe((snapshot) => {
 		records = snapshot;
 		draw();
 	});
-	i18n.subscribe(draw);
+	i18n.subscribe(translate);
+	translate();
 }
 
 // ../../packages/core/src/fav-filter/index.ts
 function createFavoriteFilter(host, i18n, adapter, page = window) {
-	const button = host.addDockButton(i18n.t("hideFavorited"), "♡");
+	const button = host.addDockButton(i18n.t("hideFavorited"), hideFavoritesIcon);
 	let previous;
 	const refresh = () => {
 		const url = page.location.href;
@@ -616,14 +898,26 @@ const messages = {
 		next: "Next image",
 		close: "Close",
 		save: "Save",
+		saved: "Settings saved.",
 		restore: "Restore default",
 		restoreAll: "Restore all defaults",
 		undo: "Undo edit",
+		unlimited: "Unlimited",
 		invalid: "Enter a value within the permitted range.",
+		errRequired: "Enter a value.",
+		errNumber: "Enter a valid, finite number.",
+		errInteger: "Enter a whole number.",
+		errPositive: "Must be greater than 0.",
+		errNonNegative: "Must be 0 or greater.",
+		errMin: "Must be at least %1.",
+		errMax: "Must be at most %1.",
+		errOption: "Choose a valid option.",
 		saveFailed: "Settings could not be saved.",
 		loading: "Loading…",
 		downloaded: "Saved",
 		downloading: "Downloading",
+		downloadingHere: "Downloading %1",
+		downloadingElsewhere: "Downloading in another tab %1",
 		failed: "Failed",
 		interrupted: "Interrupted",
 		cancelled: "Cancelled",
@@ -636,7 +930,24 @@ const messages = {
 		clearCompleted: "Clear completed",
 		retryAll: "Retry all",
 		clearRetryable: "Dismiss all",
-		noDownloads: "No downloads yet"
+		noDownloads: "No downloads yet",
+		restoreField: "Restore default for %1",
+		undoField: "Undo changes to %1",
+		confirmDiscard: "You have unsaved changes. Close and discard them?",
+		validationFailed: "Check the value for %1 (%2)",
+		closeDownloads: "Close download history",
+		clearCompletedHelp: "Clear completed download records",
+		retryFailed: "Retry all failed downloads",
+		moreActions: "More actions",
+		clearRetryableHelp: "Dismiss all pending retry records",
+		downloadList: "Image downloads",
+		downloadSummary: "%1 downloading · %2 completed · %3 awaiting retry",
+		downloadProgress: "Download progress for %1",
+		abortDownload: "Stop downloading %1",
+		retryDownload: "Retry downloading %1",
+		removeDownload: "Remove the record for %1",
+		downloadFailed: "Download failed: %1",
+		downloadNetworkError: "Network error"
 	},
 	"zh-CN": {
 		settings: "设置",
@@ -659,14 +970,26 @@ const messages = {
 		next: "下一张",
 		close: "关闭",
 		save: "保存",
+		saved: "设置已保存。",
 		restore: "恢复默认",
 		restoreAll: "全部恢复默认",
 		undo: "撤销修改",
+		unlimited: "不限",
 		invalid: "请输入有效范围内的值。",
+		errRequired: "请输入数值，不能为空。",
+		errNumber: "请输入有效的有限数值。",
+		errInteger: "必须为整数。",
+		errPositive: "必须大于 0。",
+		errNonNegative: "不能小于 0。",
+		errMin: "不能小于 %1。",
+		errMax: "不能大于 %1。",
+		errOption: "请选择有效的选项。",
 		saveFailed: "设置保存失败。",
 		loading: "正在加载…",
 		downloaded: "已保存",
 		downloading: "下载中",
+		downloadingHere: "下载中 %1",
+		downloadingElsewhere: "其他标签页下载中 %1",
 		failed: "失败",
 		interrupted: "中断",
 		cancelled: "已取消",
@@ -679,12 +1002,36 @@ const messages = {
 		clearCompleted: "清除已完成",
 		retryAll: "全部重试",
 		clearRetryable: "忽略待重试项",
-		noDownloads: "暂无下载。"
+		noDownloads: "暂无下载。",
+		restoreField: "将%1恢复默认",
+		undoField: "撤销对%1的修改",
+		confirmDiscard: "有未保存的修改。关闭并放弃这些修改吗？",
+		validationFailed: "请检查%1的值（%2）",
+		closeDownloads: "关闭下载记录",
+		clearCompletedHelp: "清除已完成的下载记录",
+		retryFailed: "重试所有失败的下载",
+		moreActions: "更多操作",
+		clearRetryableHelp: "忽略所有待重试的记录",
+		downloadList: "图片下载列表",
+		downloadSummary: "%1 项下载中 · %2 项已完成 · %3 项待重试",
+		downloadProgress: "%1 的下载进度",
+		abortDownload: "停止下载 %1",
+		retryDownload: "重试下载 %1",
+		removeDownload: "移除 %1 的记录",
+		downloadFailed: "下载失败：%1",
+		downloadNetworkError: "网络错误"
 	}
 };
 function resolveLanguage(choice, page, supported = Object.keys(messages)) {
-	const requested = (choice === "auto" ? page : choice).toLowerCase();
-	const primary = requested.split("-")[0];
+	const requested = (choice === "auto" ? page : choice).trim().toLowerCase().replace(/_/g, "-");
+	if (!requested) return "en";
+	const parts = requested.split("-");
+	const primary = parts[0];
+	if (primary === "zh") {
+		const preferred = parts.includes("hant") || !parts.includes("hans") && parts.some((part) => part === "tw" || part === "hk" || part === "mo") ? "zh-tw" : "zh-cn";
+		const chineseMatch = supported.find((language) => language.toLowerCase() === preferred);
+		if (chineseMatch) return chineseMatch;
+	}
 	return supported.find((language) => language.toLowerCase() === requested) ?? supported.find((language) => language.toLowerCase().split("-")[0] === primary) ?? "en";
 }
 function createI18n(initial, overrides = {}, getPageLanguage = () => document.documentElement.lang) {
@@ -698,9 +1045,13 @@ function createI18n(initial, overrides = {}, getPageLanguage = () => document.do
 		locale = next;
 		for (const listener of listeners) listener();
 	}
+	function translate(key) {
+		return overrides[locale]?.[key] ?? messages[locale]?.[key] ?? overrides.en?.[key] ?? messages.en[key] ?? key;
+	}
 	return {
-		t(key) {
-			return overrides[locale]?.[key] ?? messages[locale]?.[key] ?? overrides.en?.[key] ?? messages.en[key] ?? key;
+		t: translate,
+		format(key, ...values) {
+			return translate(key).replace(/%(\d+)/g, (placeholder, index) => String(values[Number(index) - 1] ?? placeholder));
 		},
 		get locale() {
 			return locale;
@@ -721,7 +1072,15 @@ function createI18n(initial, overrides = {}, getPageLanguage = () => document.do
 
 // ../../packages/core/src/infra/lru.ts
 function createLru(capacity) {
+	let limit = Math.max(0, Math.floor(capacity));
 	const entries = /* @__PURE__ */ new Map();
+	function evictOverflow() {
+		while (entries.size > limit) {
+			const oldest = entries.keys().next();
+			if (oldest.done) break;
+			entries.delete(oldest.value);
+		}
+	}
 	return {
 		get(key) {
 			const value = entries.get(key);
@@ -732,12 +1091,20 @@ function createLru(capacity) {
 			return value;
 		},
 		set(key, value) {
+			if (limit <= 0) return;
 			entries.delete(key);
 			entries.set(key, value);
-			if (entries.size > capacity) {
-				const oldest = entries.keys().next();
-				if (!oldest.done) entries.delete(oldest.value);
-			}
+			evictOverflow();
+		},
+		setMaxSize(nextMaxSize) {
+			limit = Math.max(0, Math.floor(nextMaxSize));
+			evictOverflow();
+		},
+		size() {
+			return entries.size;
+		},
+		maxSize() {
+			return limit;
 		}
 	};
 }
@@ -745,166 +1112,235 @@ function createLru(capacity) {
 // ../../packages/core/src/preview/styles.ts
 const previewStyle = `
   .hover-preview {
-    position: absolute;
-    overflow: hidden;
-    isolation: isolate;
+    position: fixed;
+    z-index: 999999;
+    box-sizing: content-box;
+    border: 2px solid rgb(0, 150, 250);
     border-radius: 8px;
-    box-shadow: var(--ui-shadow);
-    background: var(--ui-surface);
+    background: rgba(31, 31, 31, 0.8);
+    backdrop-filter: blur(4px);
+    text-align: center;
     pointer-events: none;
   }
   .hover-preview.interactive { pointer-events: auto; }
   .preview-stage, .preview-custom { width: 100%; height: 100%; }
-  .preview-stage > img { display: block; width: 100%; height: 100%; object-fit: contain; }
-  .preview-loading {
+  .preview-stage > img, .preview-custom > canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 8px;
+  }
+  .preview-spinner > svg {
+    display: block;
+    box-sizing: border-box;
+    padding: 12px;
+    animation: pp-spin 1s linear infinite;
+  }
+  .preview-loading[data-overlay="true"] {
     position: absolute;
     inset: 0;
-    display: grid;
-    place-items: center;
-    backdrop-filter: blur(10px);
-    background: #161d2860;
-    color: white;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    background: rgba(31, 31, 31, 0.32);
+    backdrop-filter: blur(4px);
     pointer-events: none;
   }
-  .preview-top-left, .preview-top-right, .preview-meta {
-    position: absolute;
-    top: 6px;
-    display: flex;
-    gap: 4px;
-    align-items: center;
-  }
-  .preview-top-left { left: 6px; max-width: 46%; }
-  .preview-meta { position: static; flex-wrap: wrap; }
-  .preview-top-right { right: 6px; max-width: 54%; }
-  .preview-badge, .preview-top-right button {
+  .preview-retry {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    padding: 6px;
     border: 0;
-    border-radius: 6px;
-    padding: 2px 5px;
-    background: #111a27dd;
-    color: #fff;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.6);
+    color: rgb(245, 245, 245);
+    cursor: pointer;
+  }
+  .preview-retry > svg { width: 100%; height: 100%; }
+  .preview-retry:focus-visible { outline: 2px solid rgb(0, 150, 250); }
+  .hover-preview.interactive .preview-retry { pointer-events: auto; }
+  .preview-header {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    padding: 5px;
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    z-index: 2;
+  }
+  .preview-meta {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    margin-right: auto;
+  }
+  .preview-badge {
+    box-sizing: border-box;
+    height: 20px;
+    border-radius: 12px;
+    color: rgb(245, 245, 245);
+    background: rgba(0, 0, 0, 0.32);
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1;
+    font-weight: bold;
+    padding: 3px 6px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
     white-space: nowrap;
   }
-  .preview-badge[data-tone="accent"] { color: #a1d7ff; }
-  .preview-badge[data-tone="danger"] { color: #ffa2be; }
-  .preview-badge[data-tone="info"] { color: #abe8ce; }
+  button.preview-badge { border: 0; cursor: pointer; }
+  .preview-badge[data-downloading="true"] {
+    pointer-events: none;
+    background-image: linear-gradient(to right, rgba(0, 150, 250, 0.28), rgba(0, 150, 250, 0.28));
+    background-repeat: no-repeat;
+  }
   .preview-press-ring {
-    position: absolute;
-    width: 30px;
-    height: 30px;
-    border-radius: 50%;
-    transform: translate(-50%, -50%);
-    -webkit-mask-image: radial-gradient(transparent 55%, #000 58%);
-    mask-image: radial-gradient(transparent 55%, #000 58%);
+    position: fixed;
+    width: 32px;
+    height: 32px;
+    z-index: 1000000;
+    pointer-events: none;
+  }
+  .preview-press-ring:not([hidden]) circle:last-child {
+    animation: pp-one-handed-progress var(--hold-duration) linear forwards;
+  }
+  @keyframes pp-spin {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+  }
+  @keyframes pp-one-handed-progress {
+    to { stroke-dashoffset: 0; }
   }
 `;
 
 // ../../packages/core/src/preview/index.ts
-const previewSettings = [
-	{
-		key: "enablePreview",
-		kind: "boolean",
-		defaultValue: true,
-		group: "preview"
-	},
-	{
-		key: "hoverDelay",
-		kind: "number",
-		defaultValue: 250,
-		min: 0,
-		max: 5e3,
-		unit: "ms",
-		group: "preview"
-	},
-	{
-		key: "holdDelay",
-		kind: "number",
-		defaultValue: 450,
-		min: 100,
-		max: 5e3,
-		unit: "ms",
-		group: "preview"
-	},
-	{
-		key: "overlayDelay",
-		kind: "number",
-		defaultValue: 150,
-		min: 0,
-		max: 5e3,
-		unit: "ms",
-		group: "preview"
-	},
-	{
-		key: "downloadNoticeMs",
-		kind: "number",
-		defaultValue: 1500,
-		min: 0,
-		max: 1e4,
-		unit: "ms",
-		group: "preview"
-	},
-	{
-		key: "showFavoriteCount",
-		kind: "boolean",
-		defaultValue: true,
-		group: "preview"
-	}
-];
-function calculatePosition(x, y, width, height, vw, vh) {
-	const margin = 8;
-	const gap = 16;
-	const directions = [
-		[
-			vw - x - gap - margin,
-			vh - y - gap - margin,
-			1,
-			1
-		],
-		[
-			x - gap - margin,
-			vh - y - gap - margin,
-			-1,
-			1
-		],
-		[
-			vw - x - gap - margin,
-			y - gap - margin,
-			1,
-			-1
-		],
-		[
-			x - gap - margin,
-			y - gap - margin,
-			-1,
-			-1
-		]
+function createPreviewSettings(overrides = {}) {
+	return [
+		{
+			key: "enablePreview",
+			kind: "boolean",
+			defaultValue: true,
+			group: "preview",
+			...overrides.enablePreview
+		},
+		{
+			key: "hoverDelay",
+			kind: "number",
+			defaultValue: 250,
+			min: 0,
+			max: 5e3,
+			unit: "ms",
+			group: "preview",
+			...overrides.hoverDelay
+		},
+		{
+			key: "holdDelay",
+			kind: "number",
+			defaultValue: 450,
+			min: 100,
+			max: 5e3,
+			unit: "ms",
+			group: "preview",
+			...overrides.holdDelay
+		},
+		{
+			key: "overlayDelay",
+			kind: "number",
+			defaultValue: 150,
+			min: 0,
+			max: 5e3,
+			unit: "ms",
+			group: "preview",
+			...overrides.overlayDelay
+		},
+		{
+			key: "downloadNoticeMs",
+			kind: "number",
+			defaultValue: 1500,
+			min: 0,
+			max: 1e4,
+			unit: "ms",
+			group: "preview",
+			...overrides.downloadNoticeMs
+		},
+		{
+			key: "showFavoriteCount",
+			kind: "boolean",
+			defaultValue: true,
+			group: "preview",
+			...overrides.showFavoriteCount
+		}
 	];
-	let bestScale = 0;
-	let result = {
-		left: margin,
-		top: margin,
-		width: 1,
-		height: 1
+}
+const previewSettings = createPreviewSettings();
+function getDecodedCacheCapacity(preloadCount) {
+	return Math.max(1, Math.floor(preloadCount)) * 2;
+}
+const previewGap = 20;
+function calculatePosition(x, y, width, height, vw, vh) {
+	const usableWidth = Math.max(0, vw);
+	const usableHeight = Math.max(0, vh);
+	const candidates = [
+		{
+			side: "left",
+			width: Math.max(0, x - previewGap),
+			height: usableHeight
+		},
+		{
+			side: "right",
+			width: Math.max(0, vw - x - previewGap),
+			height: usableHeight
+		},
+		{
+			side: "top",
+			width: usableWidth,
+			height: Math.max(0, y - previewGap)
+		},
+		{
+			side: "bottom",
+			width: usableWidth,
+			height: Math.max(0, vh - y - previewGap)
+		}
+	];
+	let best = {
+		side: candidates[0].side,
+		width: 0,
+		height: 0
 	};
-	for (const [availableW, availableH, directionX, directionY] of directions) {
-		const scale = Math.min(1, availableW / width, availableH / height);
-		if (scale <= bestScale) continue;
-		bestScale = scale;
-		const renderedW = Math.max(1, width * scale);
-		const renderedH = Math.max(1, height * scale);
-		result = {
-			left: directionX > 0 ? x + gap : x - gap - renderedW,
-			top: directionY > 0 ? y + gap : y - gap - renderedH,
-			width: renderedW,
-			height: renderedH
+	for (const candidate of candidates) {
+		const scale = Number(Math.min(candidate.width / width, candidate.height / height).toFixed(3));
+		const fitWidth = Math.floor(width * scale);
+		const fitHeight = Math.floor(height * scale);
+		if (fitWidth * fitHeight > best.width * best.height) best = {
+			side: candidate.side,
+			width: fitWidth,
+			height: fitHeight
 		};
 	}
-	return result;
+	const horizontal = best.side === "left" || best.side === "right";
+	const left = horizontal ? best.side === "right" ? x + previewGap : x - previewGap - best.width : Math.floor(x - best.width / 2);
+	const top = horizontal ? Math.floor(y - best.height / 2) : best.side === "bottom" ? y + previewGap : y - previewGap - best.height;
+	return {
+		left: Math.max(0, Math.min(left, vw - best.width)),
+		top: Math.max(0, Math.min(top, vh - best.height)),
+		width: best.width,
+		height: best.height
+	};
 }
 function createPreviewEngine(host, adapter, i18n, options) {
 	addShadowStyle(host.root, previewStyle);
 	const doc = host.root.ownerDocument;
 	const win = doc.defaultView;
-	const decoded = createLru(12);
+	const getPreloadCount = () => Math.max(1, Math.floor(options.preloadCount?.() ?? 2));
+	const decoded = createLru(getDecodedCacheCapacity(getPreloadCount()));
 	const visitedPages = createLru(300);
 	const panel = doc.createElement("section");
 	panel.className = "hover-preview";
@@ -914,30 +1350,47 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		div.className = className;
 		return div;
 	}
-	function button(text) {
+	function button(icon, text) {
 		const control = doc.createElement("button");
 		control.type = "button";
-		control.textContent = text;
+		control.className = "preview-badge";
+		control.innerHTML = icon;
+		control.append(text);
 		return control;
 	}
 	const stage = layer("preview-stage");
 	const custom = layer("preview-custom");
+	custom.hidden = true;
 	const loading = layer("preview-loading");
-	loading.setAttribute("role", "status");
+	const spinner = layer("preview-spinner");
+	spinner.setAttribute("role", "status");
+	spinner.innerHTML = loadingIcon;
+	const retry = doc.createElement("button");
+	retry.type = "button";
+	retry.className = "preview-retry";
+	retry.innerHTML = retryIcon;
+	retry.hidden = true;
+	loading.append(spinner, retry);
 	loading.hidden = true;
-	const left = layer("preview-top-left");
+	const header = layer("preview-header");
 	const meta = layer("preview-meta");
 	const tags = layer("preview-tags");
 	tags.hidden = true;
-	left.append(meta, tags);
-	const right = layer("preview-top-right");
-	const previous = button("‹");
-	const counter = button("");
-	const next = button("›");
-	const download = button("↓");
-	right.append(previous, counter, next, download);
-	panel.append(stage, custom, loading, left, right);
+	const pageNumber = doc.createElement("span");
+	const counter = button(pageIcon, pageNumber);
+	const downloadText = doc.createElement("span");
+	const download = button(downloadIcon, downloadText);
+	header.append(meta, tags, counter, download);
+	panel.append(stage, custom, loading, header);
 	const press = layer("preview-press-ring");
+	press.innerHTML = `<svg viewBox="0 0 32 32" aria-hidden="true">
+    <circle cx="16" cy="16" r="12" fill="none"
+      stroke="rgba(0, 0, 0, 0.35)" stroke-width="4" />
+    <circle cx="16" cy="16" r="12" fill="none"
+      stroke="rgb(0, 150, 250)" stroke-width="4" stroke-linecap="round"
+      pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"
+      transform="rotate(-90 16 16)" />
+  </svg>`;
 	press.hidden = true;
 	host.root.append(panel, press);
 	let target = null;
@@ -949,51 +1402,77 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	let hoverTimer;
 	let overlayTimer;
 	let holdTimer;
-	let holdAnimation;
 	let noticeTimer;
 	let pointerX = 0;
 	let pointerY = 0;
 	let originX = 0;
 	let originY = 0;
-	let width = 360;
-	let height = 240;
+	let width = 0;
+	let height = 0;
 	let modifier = false;
 	let pinned = false;
 	let suppressClick = false;
-	let wheelAt = -1e400;
-	let image;
-	let downloadState;
+	let displayed;
+	let imageLoading = false;
+	let downloadState = "download";
 	function position() {
-		const bounds = calculatePosition(originX, originY, width, height, win.innerWidth, win.innerHeight);
-		for (const [key, value] of Object.entries(bounds)) panel.style.setProperty(key, value + "px");
+		const bounds = width && height ? calculatePosition(originX, originY, width, height, doc.documentElement.clientWidth, doc.documentElement.clientHeight) : {
+			left: originX + previewGap,
+			top: originY,
+			width,
+			height
+		};
+		panel.style.setProperty("left", bounds.left + "px");
+		panel.style.setProperty("top", bounds.top + "px");
+		panel.style.setProperty("width", width ? bounds.width + "px" : "");
+		panel.style.setProperty("height", height ? bounds.height + "px" : "");
+	}
+	function fit(w, h) {
+		width = Math.max(1, w);
+		height = Math.max(1, h);
+		position();
+	}
+	function movePress() {
+		press.style.left = pointerX - 16 + "px";
+		press.style.top = pointerY - 16 + "px";
 	}
 	function resetHold() {
 		win.clearTimeout(holdTimer);
-		if (holdAnimation !== void 0) win.cancelAnimationFrame(holdAnimation);
-		holdTimer = holdAnimation = void 0;
+		holdTimer = void 0;
 		press.hidden = true;
 	}
 	function resetNotice() {
 		win.clearTimeout(noticeTimer);
-		downloadState = void 0;
-		download.textContent = "↓";
-		download.disabled = !image;
+		downloadState = "download";
+		downloadText.textContent = i18n.t(downloadState);
+		download.dataset.downloading = "false";
+		download.disabled = !displayed;
 	}
-	function clearPage() {
-		page?.abort();
+	function showLoading(overlay, state = "loading") {
+		loading.dataset.overlay = String(overlay);
+		spinner.hidden = state === "retry";
+		retry.hidden = state === "loading";
+		loading.hidden = false;
+	}
+	function clearCustomMedia() {
 		disposeMedia?.();
 		disposeMedia = void 0;
 		custom.replaceChildren();
 		custom.hidden = true;
 		stage.hidden = false;
+	}
+	function clearPage() {
+		page?.abort();
+		clearCustomMedia();
 		win.clearTimeout(overlayTimer);
 		loading.hidden = true;
-		image = void 0;
+		imageLoading = false;
 		resetNotice();
 	}
 	function dismiss() {
 		win.clearTimeout(hoverTimer);
 		resetHold();
+		displayed = void 0;
 		clearPage();
 		hover?.abort();
 		target = targetId = null;
@@ -1001,28 +1480,37 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		stage.replaceChildren();
 		meta.replaceChildren();
 		pinned = false;
+		width = height = 0;
+		header.hidden = true;
 		panel.hidden = true;
 		updateInteractive();
 	}
 	function updateInteractive() {
 		panel.classList.toggle("interactive", modifier || pinned);
 	}
+	function updateMediaControls() {
+		const hidden = !custom.hidden;
+		const items = session?.gallery.items.length ?? 0;
+		counter.hidden = hidden || items < 2;
+		download.hidden = hidden || items === 0 || !options.download;
+	}
 	function updateMeta() {
+		updateMediaControls();
 		const data = session?.meta;
 		meta.replaceChildren();
-		function add(text, tone, label) {
+		function add(text, background, label) {
 			const badge = doc.createElement("span");
 			badge.className = "preview-badge";
 			badge.textContent = text;
-			if (tone) badge.dataset.tone = tone;
+			if (background) badge.style.background = background;
 			if (label) badge.setAttribute("aria-label", label);
 			meta.append(badge);
 		}
+		for (const badge of data?.badges ?? []) add(i18n.t(badge.text), badge.background);
 		if (data?.favorite && options.settings().showFavoriteCount) {
-			const { count, favorited } = data.favorite;
-			add((favorited ? "♥ " : "♡ ") + count.toLocaleString(i18n.locale), favorited ? "danger" : void 0, i18n.t("favorite") + " " + count);
+			const { count, favorited, background } = data.favorite;
+			add((favorited ? "❤️ " : "❤ ") + count, background, i18n.t("favorite") + " " + count);
 		}
-		for (const badge of data?.badges ?? []) add(badge.text, badge.tone);
 	}
 	function load(item, current) {
 		const key = item.previewUrl ?? item.originalUrl;
@@ -1045,99 +1533,144 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			}
 		};
 		const request = fetchImage().then((loaded) => {
-			if (loaded && !current.signal.aborted) decoded.set(key, loaded);
+			if (!loaded?.naturalWidth || !loaded.naturalHeight) return;
+			if (!current.signal.aborted) decoded.set(key, loaded);
 			return loaded;
 		}).catch(() => void 0).finally(() => current.pending.delete(key));
 		current.pending.set(key, request);
 		return request;
 	}
+	function fallbackToStatic() {
+		clearCustomMedia();
+		if (displayed) fit(displayed.element.naturalWidth, displayed.element.naturalHeight);
+		else if (imageLoading) showLoading(false);
+		else {
+			dismiss();
+			return;
+		}
+		updateMediaControls();
+	}
+	function tryCustomMedia(current, signal) {
+		if (disposeMedia || !adapter.renderCustomMedia) return;
+		let stopped = false;
+		const cleanup = adapter.renderCustomMedia({
+			gallery: current.gallery,
+			container: custom,
+			meta: current.meta,
+			signal,
+			onReady(w, h) {
+				if (signal.aborted || stopped) return;
+				stage.hidden = true;
+				custom.hidden = false;
+				updateMediaControls();
+				header.hidden = false;
+				win.clearTimeout(overlayTimer);
+				loading.hidden = true;
+				fit(w, h);
+			},
+			onError() {
+				if (signal.aborted || stopped) return;
+				stopped = true;
+				fallbackToStatic();
+			}
+		});
+		if (!cleanup) return;
+		if (stopped) {
+			cleanup();
+			return;
+		}
+		disposeMedia = () => {
+			stopped = true;
+			cleanup();
+		};
+	}
 	function showPage() {
 		if (!session) return;
+		const overlayVisible = !loading.hidden && loading.dataset.overlay === "true";
 		clearPage();
 		const current = session;
-		const { gallery, index } = current;
-		const item = gallery.items[index];
+		const { gallery, requestedIndex } = current;
+		const item = gallery.items[requestedIndex];
 		const signal = (page = new AbortController()).signal;
-		const multiple = gallery.items.length > 1;
-		previous.hidden = next.hidden = counter.hidden = !multiple;
-		counter.textContent = index + 1 + "/" + gallery.items.length;
-		download.hidden = !options.download;
-		download.disabled = true;
-		function ready(w, h) {
-			if (signal.aborted) return;
-			win.clearTimeout(overlayTimer);
-			loading.hidden = true;
-			width = Math.max(1, w);
-			height = Math.max(1, h);
-			position();
-			download.disabled = false;
-		}
-		function failed() {
-			if (signal.aborted) return;
-			win.clearTimeout(overlayTimer);
-			loading.textContent = i18n.t("failed");
-			loading.hidden = false;
-		}
-		loading.textContent = i18n.t("loading");
-		overlayTimer = win.setTimeout(() => {
-			loading.hidden = false;
-		}, options.settings().overlayDelay);
-		const cleanup = adapter.renderCustomMedia?.({
-			galleryId: gallery.id,
-			container: custom,
-			signal,
-			onReady: ready,
-			onError: failed
-		});
-		if (cleanup) {
-			disposeMedia = cleanup;
-			custom.hidden = false;
-			stage.hidden = true;
+		const hasImage = Boolean(displayed);
+		updateMediaControls();
+		if (!hasImage) showLoading(false);
+		if (!item) {
+			tryCustomMedia(current, signal);
+			if (!disposeMedia) dismiss();
 			return;
+		}
+		imageLoading = true;
+		pageNumber.textContent = requestedIndex + 1 + "/" + gallery.items.length;
+		if (gallery.items.length > 1) visitedPages.set(gallery.id, requestedIndex);
+		if (hasImage && !decoded.get(item.previewUrl ?? item.originalUrl)) {
+			if (overlayVisible) showLoading(true);
+			else overlayTimer = win.setTimeout(() => showLoading(true), options.settings().overlayDelay);
 		}
 		load(item, current).then((loaded) => {
 			if (signal.aborted) return;
+			imageLoading = false;
+			win.clearTimeout(overlayTimer);
 			if (!loaded) {
-				failed();
+				if (custom.hidden && hasImage) showLoading(true, "retry");
+				else if (!hasImage && !disposeMedia) dismiss();
 				return;
 			}
-			image = loaded;
+			displayed = {
+				element: loaded,
+				item
+			};
 			stage.replaceChildren(loaded);
-			ready(loaded.naturalWidth, loaded.naturalHeight);
-			if (multiple) {
-				const before = (index + gallery.items.length - 1) % gallery.items.length;
-				const after = (index + 1) % gallery.items.length;
-				for (const adjacent of /* @__PURE__ */ new Set([before, after])) load(gallery.items[adjacent], current);
-			}
+			header.hidden = false;
+			loading.hidden = true;
+			resetNotice();
+			if (custom.hidden) fit(loaded.naturalWidth, loaded.naturalHeight);
 		});
+		const end = Math.min(requestedIndex + getPreloadCount(), gallery.items.length);
+		for (let adjacent = requestedIndex + 1; adjacent < end; adjacent++) load(gallery.items[adjacent], current);
+		tryCustomMedia(current, signal);
 	}
 	function turn(direction) {
-		if (!session || session.gallery.items.length < 2) return;
+		if (!session || !custom.hidden || session.gallery.items.length < 2) return;
 		const length = session.gallery.items.length;
-		session.index = (session.index + direction + length) % length;
-		visitedPages.set(session.gallery.id, session.index);
+		session.requestedIndex = (session.requestedIndex + direction + length) % length;
 		showPage();
+	}
+	function isPromiseLike(value) {
+		return typeof value === "object" && value !== null && "then" in value && typeof value.then === "function";
 	}
 	async function open(candidate, current) {
 		try {
-			const gallery = await adapter.resolveGallery(candidate, current.signal);
-			if (current.signal.aborted || !candidate.isConnected || !gallery?.items.length) return;
-			const preferred = visitedPages.get(gallery.id) ?? gallery.initialIndex ?? 0;
+			const maybeGallery = adapter.resolveGallery(candidate, current.signal);
+			let gallery;
+			if (isPromiseLike(maybeGallery)) {
+				header.hidden = true;
+				showLoading(false);
+				panel.hidden = false;
+				position();
+				gallery = await maybeGallery;
+			} else gallery = maybeGallery;
+			if (current.signal.aborted || !candidate.isConnected) return;
+			if (!gallery || !gallery.items.length && !adapter.renderCustomMedia) {
+				dismiss();
+				return;
+			}
+			const preferred = gallery.explicitIndex ?? visitedPages.get(gallery.id) ?? gallery.initialIndex ?? 0;
+			const index = preferred >= 0 && preferred < gallery.items.length ? preferred : 0;
 			session = {
 				gallery,
-				index: Math.min(gallery.items.length - 1, Math.max(0, preferred)),
+				requestedIndex: index,
 				signal: current.signal,
 				pending: /* @__PURE__ */ new Map()
 			};
 			panel.hidden = false;
-			width = 360;
-			height = 240;
 			position();
 			showPage();
 			Promise.resolve().then(() => adapter.loadMeta?.(candidate, gallery.id, current.signal)).then((data) => {
 				if (!current.signal.aborted && session?.gallery === gallery) {
 					session.meta = data;
 					updateMeta();
+					if (page && !page.signal.aborted) tryCustomMedia(session, page.signal);
 				}
 			}).catch(() => {});
 		} catch {
@@ -1161,59 +1694,70 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		if (held === modifier) return;
 		modifier = held;
 		updateInteractive();
-		if (!modifier && !pinned && target && adapter.findTarget(doc.elementFromPoint(pointerX, pointerY)) !== target) dismiss();
-	}
-	function updateButton(record) {
-		if (record.status !== "downloading") return;
-		const total = record.total;
-		downloadState = total ? Math.min(100, Math.floor(record.loaded / total * 100)) + "%" : "…";
-		download.textContent = downloadState;
+		if (held && panel.hidden && target) dismiss();
+		if (!modifier && !pinned && target) {
+			const top = doc.elementFromPoint(pointerX, pointerY);
+			const pointed = top === host.root.host ? host.root.elementFromPoint?.(pointerX, pointerY) ?? top : top;
+			if (adapter.findTarget(pointed) !== target) dismiss();
+		}
 	}
 	download.addEventListener("click", async () => {
-		if (!page || !session || !options.download || download.disabled) return;
+		const image = displayed;
+		if (!page || !image || !options.download || download.hidden || download.disabled) return;
 		const signal = page.signal;
-		const item = session.gallery.items[session.index];
-		const url = item.loadImage && image?.src || item.originalUrl;
+		const { item, element } = image;
+		const changed = () => signal.aborted || displayed !== image;
+		const url = item.loadImage && element.src || item.originalUrl;
 		const file = {
 			url,
 			filename: item.filename ?? new URL(url).pathname.split("/").pop(),
 			directory: item.directory,
 			recordLink: item.recordLink
 		};
+		win.clearTimeout(noticeTimer);
 		download.disabled = true;
-		download.textContent = "…";
-		let status;
+		download.dataset.downloading = "true";
+		download.style.setProperty("background-size", "0% 100%");
+		downloadState = "downloading";
+		downloadText.textContent = i18n.t(downloadState);
 		try {
-			status = await options.download(file, (record) => {
-				if (!signal.aborted) updateButton(record);
+			const status = await options.download(file, (record) => {
+				if (changed() || record.status !== "downloading") return;
+				const percent = record.total ? Math.min(100, Math.round(record.loaded / record.total * 100)) : 0;
+				download.style.setProperty("background-size", percent + "% 100%");
 			});
-		} catch {
-			status = "failed";
-		}
-		if (signal.aborted) return;
-		downloadState = status === "completed" ? "downloaded" : status ?? "downloading";
-		download.textContent = i18n.t(downloadState);
-		noticeTimer = win.setTimeout(() => {
-			resetNotice();
-			download.disabled = false;
-		}, options.settings().downloadNoticeMs);
+			if (changed()) return;
+			if (status === "completed") {
+				downloadState = "downloaded";
+				downloadText.textContent = i18n.t(downloadState);
+				download.dataset.downloading = "false";
+				download.disabled = false;
+				noticeTimer = win.setTimeout(resetNotice, options.settings().downloadNoticeMs);
+				return;
+			}
+		} catch {}
+		if (!changed()) resetNotice();
 	});
-	previous.addEventListener("click", () => turn(-1));
-	next.addEventListener("click", () => turn(1));
+	retry.addEventListener("click", showPage);
 	counter.addEventListener("click", () => turn(1));
 	stage.addEventListener("click", (event) => {
-		if (event.target === image) turn(1);
+		if (event.target === stage.firstElementChild) turn(1);
 	});
+	function resolveEventTarget(event) {
+		if (event.target === host.root.host) return event.composedPath()[0] ?? event.target;
+		return event.target;
+	}
 	doc.addEventListener("pointermove", (event) => {
 		if (event.pointerType !== "mouse" || !options.settings().enablePreview) return;
 		pointerX = event.clientX;
 		pointerY = event.clientY;
+		if (holdTimer !== void 0) movePress();
 		setModifier(event.ctrlKey || event.metaKey);
-		if (pinned || modifier && session) return;
+		if (pinned || modifier) return;
 		originX = pointerX;
 		originY = pointerY;
-		changeTarget(adapter.findTarget(event.target));
-		if (session) position();
+		if (!event.composedPath().includes(panel)) changeTarget(adapter.findTarget(resolveEventTarget(event)));
+		if (!panel.hidden) position();
 	}, true);
 	doc.addEventListener("pointerout", (event) => {
 		if (event.pointerType === "mouse" && !event.relatedTarget && !modifier && !pinned) dismiss();
@@ -1221,22 +1765,11 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	doc.addEventListener("pointerdown", (event) => {
 		if (event.pointerType !== "mouse" || event.button !== 0) return;
 		suppressClick = false;
-		if (pinned && !event.composedPath().includes(panel)) {
-			dismiss();
-			return;
-		}
-		if (pinned || modifier || !session || !target || adapter.findTarget(event.target) !== target) return;
+		if (pinned || modifier || panel.hidden || !target || adapter.findTarget(resolveEventTarget(event)) !== target) return;
 		const duration = options.settings().holdDelay;
-		const started = win.performance.now();
+		press.style.setProperty("--hold-duration", duration + "ms");
+		movePress();
 		press.hidden = false;
-		function draw(now) {
-			const angle = Math.min(360, (now - started) / duration * 360);
-			press.style.left = pointerX + "px";
-			press.style.top = pointerY + "px";
-			press.style.background = "conic-gradient(var(--ui-accent) " + angle + "deg, var(--ui-edge) 0)";
-			holdAnimation = win.requestAnimationFrame(draw);
-		}
-		holdAnimation = win.requestAnimationFrame(draw);
 		holdTimer = win.setTimeout(() => {
 			resetHold();
 			pinned = suppressClick = true;
@@ -1245,65 +1778,78 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	}, true);
 	doc.addEventListener("pointerup", resetHold, true);
 	doc.addEventListener("pointercancel", resetHold, true);
-	doc.addEventListener("dragstart", (event) => {
-		if (holdTimer !== void 0) event.preventDefault();
-	}, true);
+	doc.addEventListener("dragstart", resetHold, true);
 	doc.addEventListener("click", (event) => {
-		if (!suppressClick || event.detail === 0) return;
-		suppressClick = false;
-		event.preventDefault();
-		event.stopImmediatePropagation();
+		if (!event.isTrusted) return;
+		if (suppressClick) {
+			suppressClick = false;
+			event.preventDefault();
+			event.stopImmediatePropagation();
+		} else if (pinned && !event.composedPath().includes(panel)) dismiss();
 	}, true);
 	doc.addEventListener("keydown", (event) => {
 		if (event.key === "Control" || event.key === "Meta") setModifier(true);
-		if (event.key === "Escape") {
+		if (event.defaultPrevented || panel.hidden) return;
+		if (event.key === "Escape" && pinned) {
+			event.preventDefault();
 			dismiss();
 			return;
 		}
-		if (!session || event.altKey || event.defaultPrevented || session.gallery.items.length < 2) return;
-		if (event.composedPath()[0] instanceof Element && event.composedPath()[0].closest(".panel, input, textarea, select, [contenteditable]")) return;
-		if ([
-			"ArrowLeft",
-			"ArrowUp",
-			"ArrowRight",
-			"ArrowDown"
-		].includes(event.key)) {
-			event.preventDefault();
-			turn(event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1);
-		}
+		if (!pinned && !event.ctrlKey && !event.metaKey) return;
+		const focused = event.composedPath()[0];
+		if (focused instanceof Element && focused.closest("[role=\"dialog\"], input, textarea, select, [contenteditable]")) return;
+		if (event.key === "ArrowUp" || event.key === "ArrowRight") turn(1);
+		else if (event.key === "ArrowDown" || event.key === "ArrowLeft") turn(-1);
+		else return;
+		event.preventDefault();
 	});
 	doc.addEventListener("keyup", (event) => {
 		if (event.key === "Control" || event.key === "Meta") setModifier(event.ctrlKey || event.metaKey);
 	});
 	doc.addEventListener("wheel", (event) => {
-		if (!session || session.gallery.items.length < 2 || !event.deltaY) return;
-		if (!event.composedPath().includes(panel) && adapter.findTarget(event.target) !== target) return;
+		if (panel.hidden || !pinned && !event.ctrlKey && !event.metaKey) return;
 		event.preventDefault();
-		if (event.timeStamp - wheelAt < 120) return;
-		wheelAt = event.timeStamp;
-		turn(Math.sign(event.deltaY));
+		if (event.deltaY) turn(Math.sign(event.deltaY));
 	}, {
 		capture: true,
 		passive: false
 	});
 	win.addEventListener("resize", () => {
-		if (session) position();
+		if (!panel.hidden) position();
 	});
-	win.addEventListener("blur", () => setModifier(false));
+	win.addEventListener("blur", () => {
+		resetHold();
+		setModifier(false);
+	});
 	function translate() {
-		labelButton(previous, i18n.t("previous"));
-		labelButton(next, i18n.t("next"));
 		labelButton(counter, i18n.t("next"));
 		labelButton(download, i18n.t("download"));
-		if (downloadState && !downloadState.endsWith("%") && downloadState !== "…") download.textContent = i18n.t(downloadState);
+		spinner.setAttribute("aria-label", i18n.t("loading"));
+		labelButton(retry, i18n.t("retry"));
+		downloadText.textContent = i18n.t(downloadState);
 		updateMeta();
 	}
 	i18n.subscribe(translate);
+	let lastHoverDelay = options.settings().hoverDelay;
 	options.subscribeSettings(() => {
-		if (!options.settings().enablePreview) dismiss();
+		const currentSettings = options.settings();
+		decoded.setMaxSize(getDecodedCacheCapacity(getPreloadCount()));
+		if (!currentSettings.enablePreview) dismiss();
+		else if (currentSettings.hoverDelay !== lastHoverDelay && !session) {
+			win.clearTimeout(hoverTimer);
+			hover?.abort();
+			target = targetId = null;
+		}
+		lastHoverDelay = currentSettings.hoverDelay;
 		updateMeta();
 	});
 	translate();
+	return {
+		dismiss,
+		stopCustomMedia() {
+			if (disposeMedia) fallbackToStatic();
+		}
+	};
 }
 
 // ../../packages/core/src/infra/logger.ts
@@ -1313,253 +1859,122 @@ function createLogger(name) {
 	};
 }
 
-// ../../packages/core/src/settings/panel.ts
-const css = `
-  .settings-panel fieldset { padding: 0; border: 0; margin: 0; min-width: 0; }
-  .settings-panel section { display: grid; gap: 6px; margin-block: 12px; }
-  .settings-panel h3 { margin: 0; font-size: 1rem; }
-  .settings-panel details { margin-block: 12px; }
-  .settings-panel summary { cursor: pointer; }
-  .setting-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; }
-  .setting-actions { grid-column: 1 / -1; display: flex; gap: 4px; flex-wrap: wrap; }
-  .setting-actions button { font-size: .8rem; }
-  .setting-field input[type="number"] { width: 6.5em; }
-  .setting-field input[aria-invalid="true"] { outline: 1px solid var(--ui-danger); }
-  .setting-error { grid-column: 1 / -1; color: var(--ui-danger); }
-`;
-function mountSettingsPanel(host, store, i18n) {
-	addShadowStyle(host.root, css);
-	const doc = host.root.ownerDocument;
-	const form = doc.createElement("form");
-	form.className = "panel settings-panel";
-	form.hidden = true;
-	form.noValidate = true;
-	form.tabIndex = -1;
-	form.setAttribute("role", "dialog");
-	const title = doc.createElement("h2");
-	title.id = "previewer-settings-title";
-	form.setAttribute("aria-labelledby", title.id);
-	const header = doc.createElement("header");
-	const fields = doc.createElement("fieldset");
-	const footer = doc.createElement("footer");
-	const message = doc.createElement("p");
-	message.className = "setting-error";
-	message.setAttribute("role", "alert");
-	const translations = [];
-	const controls = /* @__PURE__ */ new Map();
-	let session;
-	let opener = null;
-	function translate(node, key) {
-		translations.push(() => {
-			node.textContent = i18n.t(key);
-		});
-	}
-	function button(key, action) {
-		const node = doc.createElement("button");
-		node.type = action ? "button" : "submit";
-		translate(node, key);
-		if (action) node.addEventListener("click", action);
-		return node;
-	}
-	function close() {
-		form.hidden = true;
-		session = void 0;
-		opener?.focus();
-		opener = null;
-	}
-	translate(title, "settings");
-	header.append(title, button("close", close));
-	const advanced = store.fields.some((field) => field.section === "advanced") ? doc.createElement("details") : void 0;
-	if (advanced) {
-		const summary = doc.createElement("summary");
-		translate(summary, "advanced");
-		advanced.append(summary);
-	}
-	const sections = /* @__PURE__ */ new Map();
-	const updateFields = [];
-	for (const field of store.fields) {
-		const parent = field.section === "advanced" ? advanced : fields;
-		const group = field.group ?? "general";
-		const sectionKey = (field.section ?? "common") + ":" + group;
-		let section = sections.get(sectionKey);
-		if (!section) {
-			section = doc.createElement("section");
-			const heading = doc.createElement("h3");
-			translate(heading, group);
-			section.append(heading);
-			parent.append(section);
-			sections.set(sectionKey, section);
-		}
-		const row = doc.createElement("div");
-		row.className = "setting-field";
-		const label = doc.createElement("label");
-		translate(label, field.label ?? field.key);
-		const input = doc.createElement(field.kind === "select" ? "select" : "input");
-		input.id = "previewer-setting-" + field.key;
-		label.htmlFor = input.id;
-		if (field.kind === "select" && input instanceof HTMLSelectElement) for (const choice of field.options) {
-			const option = doc.createElement("option");
-			option.value = choice.value;
-			translate(option, choice.label);
-			input.append(option);
-		}
-		else if (input instanceof HTMLInputElement) {
-			input.type = field.kind === "boolean" ? "checkbox" : "number";
-			if (field.kind === "number") {
-				input.step = "any";
-				if (field.min !== void 0) input.min = String(field.min);
-				if (field.max !== void 0) input.max = String(field.max);
-			}
-		}
-		const control = doc.createElement("div");
-		control.append(input);
-		if (field.kind === "number" && field.unit) control.append(" " + field.unit);
-		const error = doc.createElement("span");
-		error.id = input.id + "-error";
-		error.className = "setting-error";
-		error.hidden = true;
-		input.setAttribute("aria-describedby", error.id);
-		const actions = doc.createElement("div");
-		actions.className = "setting-actions";
-		function clearError() {
-			error.hidden = true;
-			input.removeAttribute("aria-invalid");
-		}
-		function syncInput() {
-			if (!session) return;
-			const value = session.get(field.key);
-			if (input instanceof HTMLInputElement && input.type === "checkbox") input.checked = value === true;
-			else input.value = String(value ?? "");
-			undo.disabled = !session.dirty(field.key);
-		}
-		const restore = button("restore", () => {
-			session?.restore(field.key);
-			clearError();
-			syncInput();
-		});
-		const undo = button("undo", () => {
-			session?.undo(field.key);
-			clearError();
-			syncInput();
-		});
-		actions.append(restore, undo);
-		input.addEventListener("input", () => {
-			const value = input instanceof HTMLInputElement && input.type === "checkbox" ? input.checked : input.value;
-			session?.set(field.key, value);
-			undo.disabled = !session?.dirty(field.key);
-			clearError();
-		});
-		row.append(label, control, error, actions);
-		section.append(row);
-		controls.set(field.key, {
-			input,
-			error
-		});
-		updateFields.push(syncInput);
-	}
-	if (advanced) fields.append(advanced);
-	const clearErrors = () => {
-		message.textContent = "";
-		for (const { input, error } of controls.values()) {
-			input.removeAttribute("aria-invalid");
-			error.hidden = true;
-		}
-	};
-	const reset = button("restoreAll", () => {
-		session?.restoreAll();
-		clearErrors();
-		updateFields.forEach((update) => update());
-	});
-	const save = button("save");
-	footer.append(reset, save);
-	form.append(header, fields, message, footer);
-	host.root.append(form);
-	form.addEventListener("keydown", (event) => {
-		if (event.key !== "Escape") return;
-		event.stopPropagation();
-		close();
-	});
-	const log = createLogger("Previewer settings");
-	form.addEventListener("submit", async (event) => {
-		event.preventDefault();
-		const draft = session;
-		if (!draft || save.disabled) return;
-		clearErrors();
-		fields.disabled = true;
-		reset.disabled = save.disabled = true;
-		try {
-			const result = await draft.save();
-			if (session !== draft) return;
-			if (result.ok) {
-				close();
-				return;
-			}
-			let firstError;
-			for (const [key, label] of Object.entries(result.errors)) {
-				const control = controls.get(key);
-				if (!control) continue;
-				control.error.textContent = i18n.t(label);
-				control.error.hidden = false;
-				control.input.setAttribute("aria-invalid", "true");
-				firstError ??= control.input;
-			}
-			const errorSection = firstError?.closest("details");
-			if (errorSection) errorSection.open = true;
-			fields.disabled = false;
-			firstError?.focus();
-		} catch (error) {
-			if (session === draft) message.textContent = i18n.t("saveFailed");
-			log("warn", i18n.t("saveFailed"), error);
-		} finally {
-			fields.disabled = reset.disabled = save.disabled = false;
-		}
-	});
-	function translateAll() {
-		translations.forEach((update) => update());
-	}
-	translateAll();
-	i18n.subscribe(translateAll);
-	store.subscribe(() => updateFields.forEach((update) => update()));
-	return () => {
-		if (!session) {
-			const focused = doc.activeElement;
-			opener = focused instanceof HTMLElement && focused !== host.root.host ? focused : null;
-			session = store.draft();
-			if (advanced) advanced.open = false;
-			clearErrors();
-			updateFields.forEach((update) => update());
-			form.hidden = false;
-		}
-		form.focus();
-	};
-}
-
 // ../../packages/core/src/settings/store.ts
-function parsed(field, value) {
-	if (field.kind === "boolean") return typeof value === "boolean" ? value : void 0;
-	if (field.kind === "select") return field.options.find((option) => option.value === value)?.value;
-	const number = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
-	if (typeof number === "number" && Number.isFinite(number) && (field.min === void 0 || number >= field.min) && (field.max === void 0 || number <= field.max)) return number;
+function parseField(field, value, isUnlimited) {
+	if (field.kind === "boolean") return typeof value === "boolean" ? {
+		ok: true,
+		value
+	} : {
+		ok: false,
+		error: "errOption"
+	};
+	if (field.kind === "text") return typeof value === "string" ? {
+		ok: true,
+		value
+	} : {
+		ok: false,
+		error: "errRequired"
+	};
+	if (field.kind === "select") {
+		const match = field.options.find((option) => option.value === value);
+		return match ? {
+			ok: true,
+			value: match.value
+		} : {
+			ok: false,
+			error: "errOption"
+		};
+	}
+	if (value === null) return field.allowNullUnlimited ? {
+		ok: true,
+		value: null
+	} : {
+		ok: false,
+		error: "errRequired"
+	};
+	let numberValue;
+	if (typeof value === "string") {
+		const trimmed = value.trim();
+		if (!trimmed || field.allowNullUnlimited && isUnlimited?.(trimmed)) return field.allowNullUnlimited ? {
+			ok: true,
+			value: null
+		} : {
+			ok: false,
+			error: "errRequired"
+		};
+		const raw = Number(trimmed);
+		if (!Number.isFinite(raw)) return {
+			ok: false,
+			error: "errNumber"
+		};
+		const scale = field.scale ?? 1;
+		numberValue = Number((raw * scale).toPrecision(12));
+	} else if (typeof value === "number") {
+		if (!Number.isFinite(value)) return {
+			ok: false,
+			error: "errNumber"
+		};
+		numberValue = value;
+	} else return {
+		ok: false,
+		error: "errNumber"
+	};
+	if (field.integer && !Number.isInteger(numberValue)) return {
+		ok: false,
+		error: "errInteger"
+	};
+	if (field.exclusiveMin !== void 0 && numberValue <= field.exclusiveMin) return {
+		ok: false,
+		error: field.exclusiveMin === 0 ? "errPositive" : "errMin"
+	};
+	if (field.min !== void 0 && numberValue < field.min) return {
+		ok: false,
+		error: field.min === 0 ? "errNonNegative" : "errMin"
+	};
+	if (field.max !== void 0 && numberValue > field.max) return {
+		ok: false,
+		error: "errMax"
+	};
+	return {
+		ok: true,
+		value: numberValue
+	};
 }
-function composeSettingsSchema(fields, crossValidate) {
+function formatSettingInput(field, value) {
+	if (field.kind === "boolean") return Boolean(value);
+	if (field.kind === "number") {
+		if (value === null) return "";
+		if (typeof value === "number") {
+			const scale = field.scale ?? 1;
+			return String(Number((value / scale).toPrecision(12)));
+		}
+		return String(value ?? "");
+	}
+	return String(value ?? "");
+}
+function composeSettingsSchema(fields, crossValidate, isUnlimited) {
 	const entries = fields.map((field) => [field.key, field.defaultValue]);
 	const keys = new Set(entries.map(([key]) => key));
 	if (keys.size !== fields.length || keys.has("version")) throw new Error("Settings require unique field keys separate from version metadata.");
 	return {
 		fields,
 		defaults: Object.freeze(Object.fromEntries(entries)),
+		isUnlimited,
 		read(values) {
-			return Object.freeze(Object.fromEntries(fields.map((field) => [field.key, parsed(field, values[field.key]) ?? field.defaultValue])));
+			return Object.freeze(Object.fromEntries(fields.map((field) => {
+				const parsedValue = parseField(field, values[field.key], isUnlimited);
+				return [field.key, parsedValue.ok ? parsedValue.value : field.defaultValue];
+			})));
 		},
 		validate(input) {
-			const numbersAndChoices = {};
+			const parsedValues = {};
 			let errors = {};
 			for (const field of fields) {
-				const value = parsed(field, input[field.key]);
-				if (value === void 0) errors[field.key] = "invalid";
-				else numbersAndChoices[field.key] = value;
+				const parsedValue = parseField(field, input[field.key], isUnlimited);
+				if (!parsedValue.ok) errors[field.key] = parsedValue.error;
+				else parsedValues[field.key] = parsedValue.value;
 			}
-			const values = numbersAndChoices;
+			const values = parsedValues;
 			if (!Object.keys(errors).length && crossValidate) errors = crossValidate(values);
 			return Object.keys(errors).length ? {
 				ok: false,
@@ -1583,14 +1998,16 @@ function createSettingsStore(namespace, schema) {
 	const fieldsByKey = new Map(schema.fields.map((field) => [field.key, field]));
 	const at = (values, key) => values[key];
 	let current = read();
-	function refresh() {
+	let lastChangeId;
+	function refresh(source) {
 		const next = read();
 		if (schema.fields.every(({ key }) => Object.is(at(current, key), at(next, key)))) return;
+		const prev = current;
 		current = next;
-		for (const listener of listeners) listener();
+		for (const listener of listeners) listener(next, prev, source);
 	}
-	GM_addValueChangeListener(changed, (_key, _old, _new, remote) => {
-		if (remote) refresh();
+	GM_addValueChangeListener(changed, (_key, _old, newValue, remote) => {
+		if (remote && newValue !== lastChangeId) refresh("remote");
 	});
 	function draft() {
 		const edits = /* @__PURE__ */ new Map();
@@ -1601,10 +2018,23 @@ function createSettingsStore(namespace, schema) {
 			set(key, value) {
 				const field = fieldsByKey.get(key);
 				if (!field) return;
-				if (Object.is(parsed(field, value), at(current, key))) edits.delete(key);
+				const parsedValue = parseField(field, value, schema.isUnlimited);
+				if (parsedValue.ok && Object.is(parsedValue.value, at(current, key))) edits.delete(key);
 				else edits.set(key, value);
 			},
-			dirty: (key) => edits.has(key),
+			dirty(key) {
+				if (!edits.has(key)) return false;
+				const field = fieldsByKey.get(key);
+				if (!field) return false;
+				const parsedValue = parseField(field, edits.get(key), schema.isUnlimited);
+				return !parsedValue.ok || !Object.is(parsedValue.value, at(current, key));
+			},
+			isDefault(key) {
+				const field = fieldsByKey.get(key);
+				if (!field) return false;
+				const parsedValue = parseField(field, edits.has(key) ? edits.get(key) : at(current, key), schema.isUnlimited);
+				return parsedValue.ok && Object.is(parsedValue.value, at(schema.defaults, key));
+			},
 			restore(key) {
 				if (Object.hasOwn(schema.defaults, key)) edits.set(key, at(schema.defaults, key));
 			},
@@ -1621,11 +2051,15 @@ function createSettingsStore(namespace, schema) {
 					});
 					if (!result.ok) return result;
 					if (patch.size) {
-						GM_setValues(Object.fromEntries(Array.from(patch.keys(), (key) => [prefix + key, at(result.values, key)])));
-						GM_setValue(changed, crypto.randomUUID());
+						const stored = Object.fromEntries(Array.from(patch.keys(), (key) => [prefix + key, at(result.values, key)]));
+						lastChangeId = crypto.randomUUID();
+						GM_setValues({
+							...stored,
+							[changed]: lastChangeId
+						});
 					}
 					for (const [key, value] of patch) if (Object.is(edits.get(key), value)) edits.delete(key);
-					refresh();
+					refresh("local");
 					return { ok: true };
 				});
 			}
@@ -1643,6 +2077,652 @@ function createSettingsStore(namespace, schema) {
 				listeners.delete(listener);
 			};
 		}
+	};
+}
+
+// ../../packages/core/src/settings/panel.ts
+const css = `
+  #pp-settings-panel {
+    --pp-settings-bg: #fff;
+    --pp-settings-fg: #222;
+    --pp-settings-muted: #666;
+    --pp-settings-border: #ddd;
+    --pp-settings-surface: #f7f9fb;
+    --pp-settings-action: #006eb8;
+    --pp-settings-action-fg: #fff;
+    --pp-settings-accent-bg: rgba(0, 110, 184, .08);
+    --pp-settings-accent-border: rgba(0, 110, 184, .38);
+    --pp-settings-danger: #c62828;
+    --pp-settings-danger-bg: rgba(198, 40, 40, .08);
+    --pp-settings-success: #1b5e20;
+    --pp-settings-success-bg: rgba(27, 94, 32, .08);
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 100001;
+    pointer-events: auto;
+    display: flex;
+    flex-direction: column;
+    width: min(460px, calc(100vw - 24px));
+    max-height: min(680px, calc(100vh - 24px));
+    box-sizing: border-box;
+    border: 1px solid var(--pp-settings-border);
+    border-radius: 12px;
+    background: var(--pp-settings-bg);
+    color: var(--pp-settings-fg);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, .24);
+    font: 13px/1.45 sans-serif;
+  }
+  #pp-settings-panel *, #pp-settings-panel *::before, #pp-settings-panel *::after {
+    box-sizing: border-box;
+  }
+  #pp-settings-panel [hidden] {
+    display: none;
+  }
+  #pp-settings-panel header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--pp-settings-border);
+    flex-shrink: 0;
+  }
+  #pp-settings-panel h2 {
+    margin: 0;
+    font-size: 16px;
+    color: inherit;
+  }
+  #pp-settings-panel .pp-settings-body {
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  #pp-settings-panel .pp-settings-group {
+    border: 1px solid var(--pp-settings-border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    background: var(--pp-settings-surface);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  #pp-settings-panel .pp-settings-group h3 {
+    margin: 0;
+    font-size: 14px;
+    color: inherit;
+  }
+  #pp-settings-panel .pp-settings-advanced-toggle {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    font-weight: 600;
+    background: var(--pp-settings-surface);
+  }
+  #pp-settings-panel .pp-settings-advanced-toggle[data-modified="true"] {
+    color: var(--pp-settings-action);
+    border-color: var(--pp-settings-accent-border);
+    background: var(--pp-settings-accent-bg);
+  }
+  #pp-settings-panel .pp-settings-advanced-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  #pp-settings-panel .pp-settings-advanced-body[hidden] {
+    display: none;
+  }
+  #pp-settings-panel .pp-settings-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px;
+    border-radius: 6px;
+    border-top: 1px solid var(--pp-settings-border);
+  }
+  #pp-settings-panel .pp-settings-field:first-of-type {
+    border-top: 0;
+  }
+  #pp-settings-panel .pp-settings-field[data-modified="true"] {
+    background: var(--pp-settings-accent-bg);
+    box-shadow: inset 3px 0 0 var(--pp-settings-action);
+  }
+  #pp-settings-panel .pp-settings-field[data-modified="true"] .pp-settings-label {
+    color: var(--pp-settings-action);
+  }
+  #pp-settings-panel .pp-settings-field[data-modified="true"] input[type="text"]:not([aria-invalid="true"]),
+  #pp-settings-panel .pp-settings-field[data-modified="true"] select:not([aria-invalid="true"]) {
+    border-color: var(--pp-settings-action);
+  }
+  #pp-settings-panel .pp-settings-field[data-modified="true"] input[type="checkbox"] {
+    accent-color: var(--pp-settings-action);
+  }
+  #pp-settings-panel .pp-settings-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  #pp-settings-panel .pp-settings-label {
+    font-weight: 600;
+    flex: 1;
+    min-width: 0;
+    cursor: pointer;
+  }
+  #pp-settings-panel .pp-settings-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  #pp-settings-panel .pp-settings-field[data-control="text"] .pp-settings-row {
+    flex-wrap: wrap;
+  }
+  #pp-settings-panel .pp-settings-field[data-control="text"] .pp-settings-control {
+    width: 100%;
+  }
+  #pp-settings-panel input[type="text"],
+  #pp-settings-panel select {
+    padding: 4px 8px;
+    border: 1px solid var(--pp-settings-border);
+    border-radius: 6px;
+    background: var(--pp-settings-bg);
+    color: var(--pp-settings-fg);
+    font: inherit;
+  }
+  #pp-settings-panel .pp-settings-field[data-control="number"] input[type="text"] {
+    width: 96px;
+    text-align: right;
+  }
+  #pp-settings-panel .pp-settings-field[data-control="text"] input[type="text"] {
+    flex: 1;
+    min-width: 0;
+  }
+  #pp-settings-panel input[aria-invalid="true"],
+  #pp-settings-panel select[aria-invalid="true"] {
+    border-color: var(--pp-settings-danger);
+  }
+  #pp-settings-panel .pp-settings-unit {
+    color: var(--pp-settings-muted);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  #pp-settings-panel .pp-settings-desc {
+    color: var(--pp-settings-muted);
+    font-size: 12px;
+  }
+  #pp-settings-panel .pp-settings-error {
+    color: var(--pp-settings-danger);
+    font-size: 12px;
+  }
+  #pp-settings-panel button {
+    border: 1px solid var(--pp-settings-border);
+    border-radius: 6px;
+    padding: 4px 8px;
+    background: var(--pp-settings-bg);
+    color: var(--pp-settings-fg);
+    cursor: pointer;
+    font: inherit;
+    white-space: nowrap;
+  }
+  #pp-settings-panel button:hover {
+    border-color: var(--pp-settings-action);
+  }
+  #pp-settings-panel button.pp-settings-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    padding: 4px;
+    color: var(--pp-settings-muted);
+  }
+  #pp-settings-panel button.pp-settings-icon-btn[hidden] {
+    display: none;
+  }
+  #pp-settings-panel button.pp-settings-icon-btn svg {
+    display: block;
+    width: 14px;
+    height: 14px;
+  }
+  #pp-settings-panel button.pp-settings-revert-one {
+    color: var(--pp-settings-action);
+    border-color: var(--pp-settings-accent-border);
+  }
+  #pp-settings-panel button.pp-settings-primary {
+    border-color: var(--pp-settings-action);
+    background: var(--pp-settings-action);
+    color: var(--pp-settings-action-fg);
+    font-weight: 600;
+    padding: 6px 14px;
+  }
+  #pp-settings-panel button:focus-visible,
+  #pp-settings-panel input:focus-visible,
+  #pp-settings-panel select:focus-visible {
+    outline: 2px solid var(--pp-settings-action);
+    outline-offset: 2px;
+  }
+  #pp-settings-panel footer {
+    border-top: 1px solid var(--pp-settings-border);
+    padding: 10px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  #pp-settings-panel .pp-settings-status {
+    padding: 6px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+  }
+  #pp-settings-panel .pp-settings-status[data-state="success"] {
+    color: var(--pp-settings-success);
+    background: var(--pp-settings-success-bg);
+  }
+  #pp-settings-panel .pp-settings-status[data-state="error"] {
+    color: var(--pp-settings-danger);
+    background: var(--pp-settings-danger-bg);
+  }
+  #pp-settings-panel .pp-settings-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  #pp-settings-panel .pp-settings-actions .pp-settings-restore-all {
+    margin-right: auto;
+  }
+  @media (prefers-color-scheme: dark) {
+    #pp-settings-panel {
+      --pp-settings-bg: #222;
+      --pp-settings-fg: #eee;
+      --pp-settings-muted: #bbb;
+      --pp-settings-border: #444;
+      --pp-settings-surface: #2a2a2a;
+      --pp-settings-action: #4ea8de;
+      --pp-settings-action-fg: #111;
+      --pp-settings-accent-bg: rgba(78, 168, 222, .14);
+      --pp-settings-accent-border: rgba(78, 168, 222, .5);
+      --pp-settings-danger: #ff7b7b;
+      --pp-settings-danger-bg: rgba(255, 123, 123, .14);
+      --pp-settings-success: #7ee787;
+      --pp-settings-success-bg: rgba(126, 231, 135, .14);
+    }
+  }
+`;
+function mountSettingsPanel(host, store, i18n) {
+	addShadowStyle(host.root, css);
+	const doc = host.root.ownerDocument;
+	const form = doc.createElement("form");
+	form.id = "pp-settings-panel";
+	form.hidden = true;
+	form.noValidate = true;
+	form.tabIndex = -1;
+	form.setAttribute("role", "dialog");
+	form.setAttribute("aria-modal", "false");
+	const title = doc.createElement("h2");
+	title.id = "pp-settings-heading";
+	form.setAttribute("aria-labelledby", title.id);
+	const header = doc.createElement("header");
+	const fields = doc.createElement("div");
+	fields.className = "pp-settings-body";
+	fields.setAttribute("role", "group");
+	const footer = doc.createElement("footer");
+	const footerActions = doc.createElement("div");
+	footerActions.className = "pp-settings-actions";
+	const message = doc.createElement("div");
+	message.className = "pp-settings-status";
+	message.setAttribute("role", "status");
+	message.setAttribute("aria-live", "polite");
+	message.hidden = true;
+	const translations = [];
+	const controls = /* @__PURE__ */ new Map();
+	const rowUpdaters = [];
+	let session;
+	let opener = null;
+	let statusText;
+	function translate(node, key) {
+		translations.push(() => {
+			node.textContent = i18n.t(key);
+		});
+	}
+	function button(key, action) {
+		const node = doc.createElement("button");
+		node.type = action ? "button" : "submit";
+		translate(node, key);
+		if (action) node.addEventListener("click", action);
+		return node;
+	}
+	function clearStatus() {
+		statusText = void 0;
+		message.hidden = true;
+		message.removeAttribute("data-state");
+		message.textContent = "";
+	}
+	function showStatus(state, text) {
+		statusText = text;
+		message.dataset.state = state;
+		message.textContent = text();
+		message.hidden = false;
+	}
+	function formatFieldError(field, code) {
+		if (field.kind === "number" && (code === "errMin" || code === "errMax")) {
+			const bound = code === "errMin" ? field.min ?? field.exclusiveMin : field.max;
+			if (bound !== void 0) {
+				const displayBound = field.scale ? Number((bound / field.scale).toPrecision(12)) : bound;
+				const formatted = field.unit ? `${displayBound} ${i18n.t(field.unit)}` : displayBound;
+				return i18n.format(code, formatted);
+			}
+		}
+		return i18n.t(code);
+	}
+	function close() {
+		if (session && store.fields.some(({ key }) => session.dirty(key)) && !doc.defaultView.confirm(i18n.t("confirmDiscard"))) return;
+		form.hidden = true;
+		session = void 0;
+		clearStatus();
+		if (opener?.isConnected && opener !== doc.body) opener.focus({ preventScroll: true });
+		opener = null;
+	}
+	translate(title, "settings");
+	const closeButton = button("close", close);
+	header.append(title, closeButton);
+	const advancedBody = doc.createElement("div");
+	advancedBody.id = "pp-settings-advanced-body";
+	advancedBody.className = "pp-settings-advanced-body";
+	const advancedToggle = doc.createElement("button");
+	advancedToggle.type = "button";
+	advancedToggle.addEventListener("click", () => expandAdvanced(advancedBody.hidden === true));
+	advancedToggle.className = "pp-settings-advanced-toggle";
+	advancedToggle.setAttribute("aria-controls", advancedBody.id);
+	const advancedLabel = doc.createElement("span");
+	translate(advancedLabel, "advanced");
+	const advancedArrow = doc.createElement("span");
+	advancedArrow.setAttribute("aria-hidden", "true");
+	advancedToggle.replaceChildren(advancedLabel, advancedArrow);
+	function expandAdvanced(expanded) {
+		advancedBody.hidden = !expanded;
+		advancedToggle.setAttribute("aria-expanded", String(expanded));
+		advancedArrow.textContent = expanded ? "▾" : "▸";
+	}
+	function syncAdvancedState() {
+		if (!session) return;
+		if (store.fields.some((field) => field.section === "advanced" && session.dirty(field.key))) advancedToggle.dataset.modified = "true";
+		else advancedToggle.removeAttribute("data-modified");
+	}
+	const sections = /* @__PURE__ */ new Map();
+	const updateFields = [];
+	for (const field of store.fields) {
+		const parent = field.section === "advanced" ? advancedBody : fields;
+		const group = field.group ?? "general";
+		const sectionKey = (field.section ?? "common") + ":" + group;
+		let section = sections.get(sectionKey);
+		if (!section) {
+			section = doc.createElement("section");
+			section.className = "pp-settings-group";
+			section.dataset.settingGroup = group;
+			const heading = doc.createElement("h3");
+			translate(heading, group);
+			section.append(heading);
+			parent.append(section);
+			sections.set(sectionKey, section);
+		}
+		const row = doc.createElement("div");
+		row.className = "pp-settings-field";
+		row.dataset.control = field.kind;
+		row.dataset.settingKey = field.key;
+		const mainRow = doc.createElement("div");
+		mainRow.className = "pp-settings-row";
+		const label = doc.createElement("label");
+		label.className = "pp-settings-label";
+		const labelKey = field.label ?? field.key;
+		translate(label, labelKey);
+		const input = doc.createElement(field.kind === "select" ? "select" : "input");
+		input.id = "pp-setting-" + field.key;
+		label.htmlFor = input.id;
+		if (field.kind === "select" && input instanceof HTMLSelectElement) for (const choice of field.options) {
+			const option = doc.createElement("option");
+			option.value = choice.value;
+			translate(option, choice.label);
+			input.append(option);
+		}
+		else if (input instanceof HTMLInputElement && field.kind !== "select") {
+			if (field.kind === "boolean") input.type = "checkbox";
+			else if (field.kind === "text") {
+				input.type = "text";
+				if (field.placeholder) {
+					const placeholderKey = field.placeholder;
+					translations.push(() => {
+						input.placeholder = i18n.t(placeholderKey);
+					});
+				}
+			} else {
+				input.type = "text";
+				input.inputMode = field.integer ? "numeric" : "decimal";
+				if (field.placeholder) {
+					const placeholderKey = field.placeholder;
+					translations.push(() => {
+						input.placeholder = i18n.t(placeholderKey);
+					});
+				}
+			}
+		}
+		const control = doc.createElement("div");
+		control.className = "pp-settings-control";
+		control.append(input);
+		if (field.kind === "number" && field.unit) {
+			const unitEl = doc.createElement("span");
+			unitEl.className = "pp-settings-unit";
+			translate(unitEl, field.unit);
+			control.append(unitEl);
+		}
+		let descEl;
+		if (field.description) {
+			descEl = doc.createElement("div");
+			descEl.id = input.id + "-desc";
+			descEl.className = "pp-settings-desc";
+			translate(descEl, field.description);
+		}
+		const error = doc.createElement("div");
+		error.id = input.id + "-error";
+		error.className = "pp-settings-error";
+		error.hidden = true;
+		const baseDescribedBy = descEl?.id;
+		if (baseDescribedBy) input.setAttribute("aria-describedby", baseDescribedBy);
+		const entry = {
+			field,
+			input,
+			error,
+			errorCode: void 0,
+			syncInput,
+			refreshError() {
+				if (!entry.errorCode) return;
+				error.textContent = formatFieldError(field, entry.errorCode);
+			}
+		};
+		function clearError() {
+			entry.errorCode = void 0;
+			error.hidden = true;
+			error.textContent = "";
+			input.removeAttribute("aria-invalid");
+			if (baseDescribedBy) input.setAttribute("aria-describedby", baseDescribedBy);
+			else input.removeAttribute("aria-describedby");
+		}
+		function syncRowState() {
+			if (!session) return;
+			const dirty = session.dirty(field.key);
+			const isDefault = session.isDefault(field.key);
+			if (dirty) row.dataset.modified = "true";
+			else row.removeAttribute("data-modified");
+			restore.hidden = isDefault;
+			undo.hidden = !dirty;
+			undo.disabled = !dirty;
+			syncAdvancedState();
+		}
+		function syncInput() {
+			if (!session) return;
+			const value = session.get(field.key);
+			if (input instanceof HTMLInputElement && input.type === "checkbox") input.checked = value === true;
+			else input.value = String(formatSettingInput(field, value));
+			syncRowState();
+		}
+		function iconButton(key, label, icon, action) {
+			const node = doc.createElement("button");
+			node.type = "button";
+			node.className = "pp-settings-icon-btn";
+			node.innerHTML = icon;
+			translations.push(() => {
+				node.title = i18n.t(key);
+				node.setAttribute("aria-label", i18n.format(label, i18n.t(labelKey)));
+			});
+			node.addEventListener("click", action);
+			return node;
+		}
+		const restore = iconButton("restore", "restoreField", restoreDefaultIcon, () => {
+			const wasFocused = host.root.activeElement === restore;
+			session?.restore(field.key);
+			clearError();
+			clearStatus();
+			syncInput();
+			if (wasFocused && restore.hidden) input.focus();
+		});
+		const undo = iconButton("undo", "undoField", undoIcon, () => {
+			const wasFocused = host.root.activeElement === undo;
+			session?.undo(field.key);
+			clearError();
+			clearStatus();
+			syncInput();
+			if (wasFocused && undo.hidden) input.focus();
+		});
+		undo.classList.add("pp-settings-revert-one");
+		control.prepend(restore, undo);
+		const onChange = () => {
+			let value;
+			if (input instanceof HTMLInputElement && input.type === "checkbox") value = input.checked;
+			else if (field.kind === "number" && field.allowNullUnlimited) value = input.value.trim().toLowerCase() === i18n.t("unlimited").toLowerCase() ? null : input.value;
+			else value = input.value;
+			session?.set(field.key, value);
+			clearError();
+			clearStatus();
+			syncRowState();
+		};
+		input.addEventListener("input", onChange);
+		if (field.kind === "select" || field.kind === "boolean") input.addEventListener("change", onChange);
+		mainRow.append(label, control);
+		row.append(mainRow);
+		if (descEl) row.append(descEl);
+		row.append(error);
+		section.append(row);
+		controls.set(field.key, entry);
+		updateFields.push(syncInput);
+		rowUpdaters.push(() => {
+			if (!(host.root.activeElement === input) || !session?.dirty(field.key)) syncInput();
+			else syncRowState();
+		});
+	}
+	if (advancedBody.childElementCount) fields.append(advancedToggle, advancedBody);
+	const clearErrors = () => {
+		clearStatus();
+		for (const entry of controls.values()) {
+			entry.errorCode = void 0;
+			entry.input.removeAttribute("aria-invalid");
+			entry.error.hidden = true;
+			entry.error.textContent = "";
+			if (entry.field.description) entry.input.setAttribute("aria-describedby", entry.input.id + "-desc");
+			else entry.input.removeAttribute("aria-describedby");
+		}
+	};
+	const reset = button("restoreAll", () => {
+		session?.restoreAll();
+		clearErrors();
+		updateFields.forEach((update) => update());
+	});
+	reset.className = "pp-settings-restore-all";
+	const save = button("save");
+	save.className = "pp-settings-primary";
+	footerActions.append(reset, save);
+	footer.append(message, footerActions);
+	form.append(header, fields, footer);
+	host.root.append(form);
+	form.addEventListener("keydown", (event) => {
+		if (event.key !== "Escape") return;
+		event.preventDefault();
+		event.stopPropagation();
+		close();
+	});
+	const log = createLogger("Previewer settings");
+	form.addEventListener("submit", async (event) => {
+		event.preventDefault();
+		const draft = session;
+		if (!draft || save.disabled) return;
+		clearErrors();
+		fields.inert = true;
+		reset.disabled = save.disabled = true;
+		try {
+			const result = await draft.save();
+			if (session !== draft) return;
+			if (result.ok) {
+				updateFields.forEach((update) => update());
+				showStatus("success", () => i18n.t("saved"));
+				return;
+			}
+			let firstError;
+			for (const [key, code] of Object.entries(result.errors)) {
+				const entry = controls.get(key);
+				if (!entry) continue;
+				entry.errorCode = code;
+				entry.error.textContent = formatFieldError(entry.field, code);
+				entry.error.hidden = false;
+				entry.input.setAttribute("aria-invalid", "true");
+				const ids = entry.field.description ? `${entry.input.id}-desc ${entry.error.id}` : entry.error.id;
+				entry.input.setAttribute("aria-describedby", ids);
+				if (entry.field.section === "advanced") expandAdvanced(true);
+				if (!firstError) {
+					firstError = entry.input;
+					showStatus("error", () => i18n.format("validationFailed", i18n.t(entry.field.label ?? key), formatFieldError(entry.field, code)));
+				}
+			}
+			fields.inert = false;
+			firstError?.scrollIntoView({ block: "nearest" });
+			firstError?.focus();
+		} catch (error) {
+			if (session === draft) showStatus("error", () => i18n.t("saveFailed"));
+			log("warn", i18n.t("saveFailed"), error);
+		} finally {
+			fields.inert = false;
+			reset.disabled = save.disabled = false;
+		}
+	});
+	function translateAll() {
+		translations.forEach((update) => update());
+		for (const entry of controls.values()) entry.refreshError();
+		if (statusText) message.textContent = statusText();
+	}
+	translateAll();
+	i18n.subscribe(translateAll);
+	store.subscribe((_next, _prev, source) => {
+		if (source === "remote") rowUpdaters.forEach((update) => update());
+	});
+	return () => {
+		if (!session) {
+			const focused = host.root.activeElement ?? doc.activeElement;
+			opener = focused instanceof HTMLElement && focused !== host.root.host ? focused : null;
+			session = store.draft();
+			expandAdvanced(false);
+			clearErrors();
+			updateFields.forEach((update) => update());
+			form.hidden = false;
+		}
+		closeButton.focus();
 	};
 }
 

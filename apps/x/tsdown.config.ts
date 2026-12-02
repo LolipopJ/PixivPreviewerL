@@ -40,13 +40,11 @@ export default defineConfig({
 // @grant        unsafeWindow
 // @grant        window.onurlchange
 // @grant        GM_registerMenuCommand
-// @grant        GM_getValue
-// @grant        GM_setValue
 // @grant        GM_getValues
 // @grant        GM_setValues
 // @grant        GM_addValueChangeListener
 // @grant        GM_listValues
-// @grant        GM_deleteValue
+// @grant        GM_deleteValues
 // @grant        GM_xmlhttpRequest
 // @grant        GM_download
 // @connect      pbs.twimg.com

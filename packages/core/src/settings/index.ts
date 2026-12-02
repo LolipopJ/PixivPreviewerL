@@ -1,3 +1,11 @@
 export { mountSettingsPanel } from "./panel";
-export type { SettingField, SettingsStore } from "./store";
-export { composeSettingsSchema, createSettingsStore } from "./store";
+export type {
+  SettingField,
+  SettingsChangeSource,
+  SettingsStore,
+} from "./store";
+export {
+  composeSettingsSchema,
+  createSettingsStore,
+  formatSettingInput,
+} from "./store";

@@ -12,5 +12,12 @@
 ### Changed
 
 - Build XPreviewer from the pnpm workspace and release it with its own version, changelog, and update URL.
+- Use the shared Pixiv 1.10.2 styling and controls for previews, the vertical dock, download history, and settings.
+- Use batch userscript storage APIs for settings and downloads.
+
+### Fixed
+
+- Capture Ctrl/Meta wheel events over the whole page while a preview is open, and keep ordinary wheel scrolling available outside one-handed mode.
+- Keep the current photo on screen and offer a retry when a gallery page fails to load.
 
 [unreleased]: https://github.com/LolipopJ/PixivPreviewerL/commits/master/apps/x

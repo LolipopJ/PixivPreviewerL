@@ -88,7 +88,7 @@ export enum IllustSortType {
 /** 作品排序顺序 */
 export enum IllustSortOrder {
   /** 按收藏数 */
-  BY_BOOKMARK_COUNT,
+  BY_BOOKMARK_COUNT = "bookmark",
   /** 按发布日期 */
-  BY_DATE,
+  BY_DATE = "date",
 }

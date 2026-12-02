@@ -4,7 +4,7 @@ This pnpm workspace maintains Tampermonkey userscripts for Pixiv and X on Chrome
 
 ## Repository layout
 
-- `apps/pixiv/src/` contains the original Pixiv userscript, its jQuery UI, IndexedDB cache, and platform features. The [Pixiv README](apps/pixiv/README.md) covers scope, settings, and cache limits.
+- `apps/pixiv/src/` contains Pixiv platform adapters over `@previewer/core` plus Pixiv-specific jQuery features (`sort*.ts`, `local-tags.ts`, `ugoira-player.ts`), IndexedDB cache, and services. The [Pixiv README](apps/pixiv/README.md) covers scope, settings, and cache limits.
 - `apps/x/src/` contains X photo gallery adapters, GraphQL tweet indexing, and X-specific settings, filtering, and translations.
 - `packages/core/src/` contains shared Shadow DOM UI and Dock, preview, downloads, settings, localization, favorite filtering, and browser utilities. Keep Core free of runtime dependencies.
 - `apps/<app>/tsdown.config.ts` holds each userscript’s build config and metadata banner. Each app owns its version, `CHANGELOG.md`, and `dist/` output.
@@ -33,7 +33,7 @@ Run the relevant lint checks on touched files. Build either userscript with `pnp
 ## Conventions
 
 - Use strict TypeScript with ESM and `verbatimModuleSyntax`. Use `import type` for type-only imports and extensionless relative TypeScript imports. Follow simple-import-sort, Prettier, and LF line endings.
-- Keep jQuery types and globals in `apps/pixiv`. Match existing jQuery usage in Pixiv functions. Keep platform adapters in their own apps and assemble Core modules explicitly.
+- Keep jQuery types and globals in `apps/pixiv`. Match existing jQuery usage in Pixiv-specific modules (`sort*.ts`, `local-tags.ts`, `ugoira-player.ts`), keep shared adapters (`adapters/*.ts`, `upgrade-notice.ts`, `artwork-link.ts`, `utils/dom.ts`) free of jQuery, and assemble Core modules explicitly.
 - Keep userscript UI strings in the relevant i18n module. Follow the site language by default and fall back to English. Match surrounding comments and reserve comments for behavior or platform quirks that need explanation.
 - Use per-record download keys and browser locks for shared downloads. Keep GM writes idempotent. The X interceptor observes timeline JSON in memory, leaving page request results intact.
 - Prefer stable platform selectors. Handle missing or changed markup using the app’s logger.

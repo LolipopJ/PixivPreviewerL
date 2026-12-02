@@ -1,4 +1,3 @@
-// @ts-expect-error: no type define
 import svg from "rollup-plugin-svg";
 import { defineConfig } from "tsdown";
 
@@ -16,8 +15,12 @@ export default defineConfig({
   inputOptions: {
     platform: "browser",
   },
+  format: "cjs",
+  dts: false,
+  deps: { alwaysBundle: [/^@previewer\/core(?:\/|$)/] },
   outputOptions: {
     entryFileNames: "pixiv-previewer-l.user.js",
+    codeSplitting: false,
   },
   target: ["chrome107"],
   minify: false,
@@ -55,12 +58,15 @@ export default defineConfig({
 // @downloadURL         https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/dist/pixiv-previewer-l.user.js
 // @compatible          chrome 107+
 // @match               *://www.pixiv.net/*
-// @grant               GM_getValue
-// @grant               GM_setValue
+// @grant               GM_getValues
+// @grant               GM_setValues
+// @grant               GM_listValues
+// @grant               GM_deleteValues
 // @grant               GM_addValueChangeListener
 // @grant               window.onurlchange
 // @grant               GM_registerMenuCommand
 // @grant               GM.xmlHttpRequest
+// @grant               GM_xmlhttpRequest
 // @grant               GM_download
 // @grant               unsafeWindow
 // @icon                https://t0.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&size=32&url=https://www.pixiv.net
@@ -71,6 +77,4 @@ export default defineConfig({
 // @run-at              document-start
 // ==/UserScript==`,
   },
-  format: "cjs",
-  dts: false,
 });

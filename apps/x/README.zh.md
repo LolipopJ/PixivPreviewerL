@@ -2,11 +2,12 @@
 
 [English](README.md) · [更新日志](CHANGELOG.md)
 
-XPreviewer 是适用于 Chrome 107 及以上版本的 Tampermonkey 脚本，支持 X、Twitter、移动版 Twitter 和 `pbs.twimg.com/media/` 图片直链。
+XPreviewer 需要 Chrome 107 更新版本，支持 X、Twitter、移动版 Twitter 和 `pbs.twimg.com/media/` 图片直链。
 
 [安装 XPreviewer](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/x/dist/x-previewer.user.js)
 
-- 悬停推文图片即可查看原图画廊。用滚轮、方向键或点击图片翻页。按住 Ctrl/Meta 或长按缩略图可操作预览窗口。
+- 悬停推文图片即可查看原图画廊。按住 Ctrl/Meta 或长按缩略图可操作预览窗口。这时可以在页面任意位置滚动鼠标，也可以用方向键或点击预览图片翻页。
+- 画廊翻页加载失败时会保留上一张图片，并显示重试按钮。
 - 预览窗口可以显示爱心数及自己的爱心状态。在 Tampermonkey 菜单打开「设置」可调整显示选项、语言和预览时长。
 - 用预览窗口的下载按钮保存原图。右下角的下载按钮可打开跨标签下载管理，查看进度、取消或重试。
 - 在个人主页的 `/media` 页点击「过滤已爱心」即可隐藏当前已加载的爱心作品。滚动加载更多作品后可以再次点击。

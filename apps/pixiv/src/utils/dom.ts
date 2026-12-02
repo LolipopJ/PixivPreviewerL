@@ -1,14 +1,9 @@
-import { iLog } from "./logger";
-import { getSettings } from "./setting";
+import { onDomReady } from "@previewer/core/infra/dom";
 
-/** DOM 尚未就绪时排到 `DOMContentLoaded`，已就绪（脚本被延迟注入）则立即执行 */
-export const onDomReady = (callback: () => void) => {
-  if (document.readyState !== "loading") {
-    callback();
-    return;
-  }
-  document.addEventListener("DOMContentLoaded", callback, { once: true });
-};
+import { getSettings } from "../adapters/settings";
+import { iLog } from "./logger";
+
+export { onDomReady };
 
 /**
  * 注入全局样式。
@@ -20,11 +15,11 @@ export const injectStyle = (css: string, id?: string) => {
   const insert = () => {
     const container = document.head;
     if (!container) return false;
-    $("<style>")
-      .prop("type", "text/css")
-      .attr(id ? { id } : {})
-      .text(css)
-      .appendTo(container);
+    const style = document.createElement("style");
+    style.type = "text/css";
+    if (id) style.id = id;
+    style.textContent = css;
+    container.appendChild(style);
     return true;
   };
 

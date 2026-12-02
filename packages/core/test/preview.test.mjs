@@ -1,0 +1,648 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  calculatePosition,
+  createPreviewEngine,
+  createPreviewSettings,
+  getDecodedCacheCapacity,
+} from "../src/preview/index.ts";
+
+function createPreviewEnv() {
+  const OriginalCSSStyleSheet = globalThis.CSSStyleSheet;
+  const OriginalElement = globalThis.Element;
+  globalThis.CSSStyleSheet = class {
+    replaceSync() {}
+  };
+
+  class FakeElement extends EventTarget {
+    constructor(tag) {
+      super();
+      this.tagName = tag.toUpperCase();
+      this.children = [];
+      const styleMap = new Map();
+      this.styleMap = styleMap;
+      this.dataset = {};
+      this.attrs = new Map();
+      this.hidden = false;
+      this.isConnected = true;
+      this.textContent = "";
+      this.classList = {
+        classes: new Set(),
+        toggle: (name, force) => {
+          if (force) this.classList.classes.add(name);
+          else this.classList.classes.delete(name);
+        },
+      };
+      this.style = {
+        setProperty: (k, v) => styleMap.set(k, String(v)),
+        getPropertyValue: (k) => styleMap.get(k) ?? "",
+        set background(v) {
+          styleMap.set("background", v);
+        },
+        get background() {
+          return styleMap.get("background") ?? "";
+        },
+        set left(v) {
+          styleMap.set("left", v);
+        },
+        set top(v) {
+          styleMap.set("top", v);
+        },
+      };
+    }
+    get firstElementChild() {
+      return this.children[0] ?? null;
+    }
+    set className(val) {
+      this._className = val;
+    }
+    get className() {
+      return this._className ?? "";
+    }
+    setAttribute(k, v) {
+      this.attrs.set(k, String(v));
+    }
+    getAttribute(k) {
+      return this.attrs.get(k) ?? null;
+    }
+    append(...nodes) {
+      this.children.push(...nodes);
+    }
+    replaceChildren(...nodes) {
+      this.children = [...nodes];
+    }
+    closest() {
+      return null;
+    }
+  }
+  globalThis.Element = FakeElement;
+
+  const doc = Object.assign(new EventTarget(), {
+    elementFromPoint: () => null,
+    documentElement: { clientWidth: 1280, clientHeight: 800 },
+    createElement: (tag) => new FakeElement(tag),
+  });
+  const win = Object.assign(new EventTarget(), {
+    innerWidth: 1280,
+    innerHeight: 800,
+    performance: { now: () => Date.now() },
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+  });
+  doc.defaultView = win;
+
+  const root = {
+    ownerDocument: doc,
+    adoptedStyleSheets: [],
+    children: [],
+    append(...nodes) {
+      this.children.push(...nodes);
+    },
+  };
+  const host = {
+    root,
+    addDockButton: () => new FakeElement("button"),
+  };
+  const i18n = {
+    locale: "en",
+    t: (key) => key,
+    format: (key, ...args) => `${key}:${args.join(",")}`,
+    subscribe: () => () => {},
+  };
+
+  const restore = () => {
+    globalThis.CSSStyleSheet = OriginalCSSStyleSheet;
+    globalThis.Element = OriginalElement;
+  };
+  return { FakeElement, doc, host, i18n, restore };
+}
+
+test("calculatePosition uses the original four-direction fit and cursor gap", () => {
+  assert.deepEqual(calculatePosition(200, 700, 800, 1200, 1280, 800), {
+    left: 220,
+    top: 0,
+    width: 533,
+    height: 800,
+  });
+  assert.deepEqual(calculatePosition(1200, 400, 1600, 900, 1280, 800), {
+    left: 0,
+    top: 68,
+    width: 1180,
+    height: 664,
+  });
+  assert.deepEqual(calculatePosition(640, 100, 1200, 600, 1280, 800), {
+    left: 0,
+    top: 120,
+    width: 1280,
+    height: 640,
+  });
+});
+
+test("getDecodedCacheCapacity and createPreviewSettings apply overrides", () => {
+  assert.equal(getDecodedCacheCapacity(5), 10);
+  assert.equal(getDecodedCacheCapacity(0), 2);
+  const custom = createPreviewSettings({
+    hoverDelay: { defaultValue: 300, label: "pixivHover" },
+    holdDelay: { exclusiveMin: 0 },
+  });
+  assert.equal(custom[1].defaultValue, 300);
+  assert.equal(custom[1].label, "pixivHover");
+  assert.equal(custom[2].exclusiveMin, 0);
+});
+
+test("async resolveGallery shows loading placeholder immediately, explicitIndex overrides memory, and dismiss resets", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    let settings = {
+      enablePreview: true,
+      hoverDelay: 0,
+      holdDelay: 300,
+      overlayDelay: 0,
+      downloadNoticeMs: 1000,
+      showFavoriteCount: true,
+    };
+    let preloadCount = 2;
+    let settingsListener;
+    let resolvePending;
+    const loadedKeys = [];
+
+    const target1 = new FakeElement("a");
+    target1.dataset.id = "100";
+    const target2 = new FakeElement("a");
+    target2.dataset.id = "100#2";
+
+    const engine = createPreviewEngine(
+      host,
+      {
+        findTarget: (t) => (t instanceof FakeElement ? t : null),
+        getTargetId: (t) => t.dataset.id ?? null,
+        resolveGallery: (t) => {
+          if (t === target1) {
+            return new Promise((resolve) => {
+              resolvePending = resolve;
+            });
+          }
+          return {
+            id: "100",
+            explicitIndex: 1,
+            items: [
+              {
+                originalUrl: "https://example.com/1b.png",
+                loadImage: async () => {
+                  loadedKeys.push("p0");
+                  return Object.assign(new FakeElement("img"), {
+                    naturalWidth: 400,
+                    naturalHeight: 400,
+                  });
+                },
+              },
+              {
+                originalUrl: "https://example.com/2b.png",
+                loadImage: async () => {
+                  loadedKeys.push("p1");
+                  return Object.assign(new FakeElement("img"), {
+                    naturalWidth: 400,
+                    naturalHeight: 400,
+                  });
+                },
+              },
+            ],
+          };
+        },
+        loadMeta: async () => ({
+          favorite: {
+            count: 99,
+            favorited: false,
+            background: "rgb(21, 128, 61)",
+          },
+          badges: [{ text: "R-18", background: "rgb(255, 64, 96)" }],
+        }),
+      },
+      i18n,
+      {
+        settings: () => settings,
+        subscribeSettings: (fn) => {
+          settingsListener = fn;
+        },
+        preloadCount: () => preloadCount,
+      }
+    );
+
+    const panel = host.root.children[0];
+    const loading = panel.children[2];
+    const meta = panel.children[3].children[0];
+    const counter = panel.children[3].children[2];
+    const pageNumber = counter.children[0];
+
+    const dispatchPointerMove = (target, clientX, clientY) => {
+      const event = new Event("pointermove");
+      Object.assign(event, {
+        pointerType: "mouse",
+        clientX,
+        clientY,
+        ctrlKey: false,
+        metaKey: false,
+      });
+      Object.defineProperty(event, "target", { value: target });
+      doc.dispatchEvent(event);
+    };
+
+    dispatchPointerMove(target1, 100, 100);
+    await new Promise((r) => setTimeout(r, 10));
+    // Placeholder visible immediately while resolveGallery promise is pending
+    assert.equal(panel.hidden, false);
+    assert.equal(loading.hidden, false);
+    assert.equal(
+      loading.firstElementChild.getAttribute("aria-label"),
+      "loading"
+    );
+    assert.equal(panel.style.getPropertyValue("left"), "120px");
+    assert.equal(panel.style.getPropertyValue("width"), "");
+
+    resolvePending({
+      id: "100",
+      items: [
+        {
+          originalUrl: "https://example.com/1.png",
+          loadImage: async () =>
+            Object.assign(new FakeElement("img"), {
+              naturalWidth: 400,
+              naturalHeight: 400,
+            }),
+        },
+        {
+          originalUrl: "https://example.com/2.png",
+          loadImage: async () =>
+            Object.assign(new FakeElement("img"), {
+              naturalWidth: 400,
+              naturalHeight: 400,
+            }),
+        },
+      ],
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(pageNumber.textContent, "1/2");
+    assert.equal(meta.children[0].style.background, "rgb(255, 64, 96)");
+    assert.equal(meta.children[1].style.background, "rgb(21, 128, 61)");
+    assert.equal(meta.children[1].textContent, "❤ 99");
+
+    // Flip to page 2 (index 1) -> visitedPages stores 1, then flip back to 0 -> visitedPages stores 0
+    counter.dispatchEvent(new Event("click"));
+    counter.dispatchEvent(new Event("click"));
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(pageNumber.textContent, "1/2");
+
+    // Hover target2 with explicitIndex: 1 -> overrides visitedPages(0)
+    dispatchPointerMove(target2, 120, 120);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(pageNumber.textContent, "2/2");
+    assert.ok(loadedKeys.includes("p1"));
+
+    preloadCount = 4;
+    settings = { ...settings, showFavoriteCount: false };
+    settingsListener();
+    assert.equal(meta.children.length, 1);
+
+    engine.dismiss();
+    assert.equal(panel.hidden, true);
+  } finally {
+    restore();
+  }
+});
+
+test("a page turn updates the page number immediately and keeps the visible image for retry", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    const first = Object.assign(new FakeElement("img"), {
+      naturalWidth: 360,
+      naturalHeight: 480,
+    });
+    const second = Object.assign(new FakeElement("img"), {
+      naturalWidth: 550,
+      naturalHeight: 300,
+    });
+    let attempts = 0;
+    let finishRetry;
+    const downloads = [];
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (element) => (element === target ? target : null),
+        getTargetId: () => "gallery",
+        resolveGallery: () => ({
+          id: "gallery",
+          items: [
+            {
+              originalUrl: "https://example.com/first.png",
+              loadImage: async () => first,
+            },
+            {
+              originalUrl: "https://example.com/second.png",
+              loadImage: async () => {
+                if (++attempts === 1) throw new Error("Decode failed");
+                return new Promise((resolve) => (finishRetry = resolve));
+              },
+            },
+          ],
+        }),
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          overlayDelay: 0,
+        }),
+        subscribeSettings() {},
+        preloadCount: () => 1,
+        download: async ({ filename }) => {
+          downloads.push(filename);
+        },
+      }
+    );
+
+    const move = new Event("pointermove");
+    Object.assign(move, { pointerType: "mouse", clientX: 100, clientY: 100 });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const panel = host.root.children[0];
+    const [stage, , loading, header] = panel.children;
+    const [, , counter, download] = header.children;
+    const width = panel.style.getPropertyValue("width");
+    const height = panel.style.getPropertyValue("height");
+    counter.dispatchEvent(new Event("click"));
+    // The page number updates on turn without waiting for the new image to load
+    assert.equal(counter.firstElementChild.textContent, "2/2");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.equal(stage.firstElementChild, first);
+    assert.equal(panel.style.getPropertyValue("width"), width);
+    assert.equal(panel.style.getPropertyValue("height"), height);
+    assert.equal(loading.hidden, false);
+    const [spinner, retry] = loading.children;
+    assert.equal(retry.getAttribute("aria-label"), "retry");
+    assert.equal(retry.hidden, false);
+    download.dispatchEvent(new Event("click"));
+    assert.deepEqual(downloads, ["first.png"]);
+
+    retry.dispatchEvent(new Event("click"));
+    assert.equal(attempts, 2);
+    assert.equal(spinner.hidden, false);
+    assert.equal(retry.hidden, true);
+    finishRetry(second);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(loading.hidden, true);
+    assert.equal(stage.firstElementChild, second);
+    assert.equal(counter.firstElementChild.textContent, "2/2");
+    assert.notEqual(panel.style.getPropertyValue("width"), width);
+  } finally {
+    restore();
+  }
+});
+
+test("renderCustomMedia supports direct and delayed transitions with cleanup and button hiding", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const settings = {
+      enablePreview: true,
+      hoverDelay: 0,
+      holdDelay: 300,
+      overlayDelay: 0,
+      downloadNoticeMs: 1000,
+      showFavoriteCount: true,
+    };
+
+    const targetDirect = new FakeElement("a");
+    targetDirect.dataset.id = "direct";
+    const targetLate = new FakeElement("a");
+    targetLate.dataset.id = "late";
+    let cleanedDirect = 0;
+    let cleanedLate = 0;
+    let lateOnReady;
+    let lateOnError;
+    let lateMetaSeen;
+    let resolveMeta;
+
+    const engine = createPreviewEngine(
+      host,
+      {
+        findTarget: (t) => (t instanceof FakeElement ? t : null),
+        getTargetId: (t) => t.dataset.id ?? null,
+        resolveGallery: (t) => {
+          if (t === targetDirect) return { id: "direct", items: [] };
+          return {
+            id: "late",
+            items: [
+              {
+                originalUrl: "https://example.com/late.png",
+                loadImage: async () =>
+                  Object.assign(new FakeElement("img"), {
+                    naturalWidth: 300,
+                    naturalHeight: 300,
+                  }),
+              },
+            ],
+          };
+        },
+        loadMeta: (t) => {
+          if (t === targetDirect) return Promise.resolve(null);
+          return new Promise((resolve) => {
+            resolveMeta = resolve;
+          });
+        },
+        renderCustomMedia: ({
+          gallery,
+          container,
+          meta,
+          signal,
+          onReady,
+          onError,
+        }) => {
+          if (gallery.id === "direct") {
+            container.append(new FakeElement("canvas"));
+            onReady(640, 480);
+            return () => {
+              if (signal.aborted) cleanedDirect++;
+            };
+          }
+          if (meta?.badges?.some((b) => b.text === "Ugoira")) {
+            lateMetaSeen = meta;
+            container.append(new FakeElement("canvas"));
+            lateOnReady = () => onReady(500, 350);
+            lateOnError = onError;
+            return () => {
+              cleanedLate++;
+            };
+          }
+          return false;
+        },
+      },
+      i18n,
+      {
+        settings: () => settings,
+        subscribeSettings: () => {},
+        download: async () => "completed",
+      }
+    );
+
+    const panel = host.root.children[0];
+    const stage = panel.children[0];
+    const custom = panel.children[1];
+    const header = panel.children[3];
+    const [, , counter, downloadBtn] = header.children;
+
+    const dispatchPointerMove = (target) => {
+      const event = new Event("pointermove");
+      Object.assign(event, {
+        pointerType: "mouse",
+        clientX: 100,
+        clientY: 100,
+        ctrlKey: false,
+        metaKey: false,
+      });
+      Object.defineProperty(event, "target", { value: target });
+      doc.dispatchEvent(event);
+    };
+
+    // 1) Direct custom media
+    dispatchPointerMove(targetDirect);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(panel.hidden, false);
+    assert.equal(stage.hidden, true);
+    assert.equal(custom.hidden, false);
+    assert.equal(counter.hidden, true);
+    assert.equal(downloadBtn.hidden, true);
+
+    // 2) Switch to late-detected custom media: direct is cleaned up, late initially shows static stage
+    dispatchPointerMove(targetLate);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(cleanedDirect, 1);
+    assert.equal(stage.hidden, false);
+    assert.equal(custom.hidden, true);
+    assert.equal(downloadBtn.hidden, false);
+
+    const staticWidth = panel.style.getPropertyValue("width");
+    const staticHeight = panel.style.getPropertyValue("height");
+
+    // Resolve meta -> triggers renderCustomMedia, STILL keeping static stage visible until onReady
+    resolveMeta({ badges: [{ text: "Ugoira" }] });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(lateMetaSeen);
+    assert.equal(stage.hidden, false);
+    assert.equal(custom.hidden, true);
+    assert.equal(downloadBtn.hidden, false);
+
+    // Fire onReady -> swaps to custom canvas and hides pagination + download
+    lateOnReady();
+    assert.equal(stage.hidden, true);
+    assert.equal(custom.hidden, false);
+    assert.equal(counter.hidden, true);
+    assert.equal(downloadBtn.hidden, true);
+
+    lateOnError();
+    assert.equal(stage.hidden, false);
+    assert.equal(custom.hidden, true);
+    assert.equal(downloadBtn.hidden, false);
+    assert.equal(downloadBtn.disabled, false);
+    assert.equal(panel.style.getPropertyValue("width"), staticWidth);
+    assert.equal(panel.style.getPropertyValue("height"), staticHeight);
+    engine.dismiss();
+    assert.equal(cleanedLate, 1);
+  } finally {
+    restore();
+  }
+});
+
+test("visible previews capture Ctrl/Meta wheel events away from the artwork", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    const outside = new FakeElement("div");
+    let resolveGallery;
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (element) => (element === target ? target : null),
+        getTargetId: () => "artwork",
+        resolveGallery: () =>
+          new Promise((resolve) => (resolveGallery = resolve)),
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          holdDelay: 300,
+          overlayDelay: 120,
+          downloadNoticeMs: 1000,
+          showFavoriteCount: true,
+        }),
+        subscribeSettings() {},
+      }
+    );
+
+    function dispatch(type, target, properties) {
+      const event = new Event(type, { cancelable: true });
+      Object.assign(event, properties);
+      Object.defineProperty(event, "target", { value: target });
+      doc.dispatchEvent(event);
+      return event.defaultPrevented;
+    }
+
+    const panel = host.root.children[0];
+    assert.equal(
+      dispatch("wheel", outside, { deltaY: 1, ctrlKey: true }),
+      false
+    );
+    dispatch("pointermove", target, {
+      pointerType: "mouse",
+      clientX: 100,
+      clientY: 100,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.equal(panel.hidden, false);
+    assert.equal(
+      dispatch("wheel", outside, { deltaY: 1, metaKey: true }),
+      true
+    );
+
+    resolveGallery({
+      id: "artwork",
+      items: [1, 2, 3].map((page) => ({
+        originalUrl: "https://example.com/wheel-" + page + ".png",
+        loadImage: async () =>
+          Object.assign(new FakeElement("img"), {
+            naturalWidth: 400,
+            naturalHeight: 300,
+          }),
+      })),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    function wheel(deltaY, target, modifier = {}) {
+      return dispatch("wheel", target, { deltaY, ...modifier });
+    }
+
+    assert.equal(wheel(1, target), false);
+    assert.equal(wheel(1, outside, { ctrlKey: true }), true);
+    assert.equal(wheel(1, outside, { ctrlKey: true }), true);
+    assert.equal(wheel(-1, outside, { metaKey: true }), true);
+    const pageNumber = panel.children[3].children[2].children[0];
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(pageNumber.textContent, "2/3");
+    assert.equal(
+      dispatch("keydown", outside, { key: "ArrowUp", ctrlKey: true }),
+      true
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(pageNumber.textContent, "3/3");
+  } finally {
+    restore();
+  }
+});

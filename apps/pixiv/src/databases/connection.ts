@@ -1,5 +1,5 @@
+import { getSettings } from "../adapters/settings";
 import { iLog } from "../utils/logger";
-import { getSettings } from "../utils/setting";
 
 const INDEX_DB_NAME = "PIXIV_PREVIEWER_L";
 /** 2：拆分静态/可变字段的缓存时间，并新增动图帧缓存表 */

@@ -1,3 +1,4 @@
+import { getSettings } from "../adapters/settings";
 import {
   CACHE_TABLE_KEYS,
   clearCacheTables,
@@ -11,7 +12,6 @@ import {
   UGOIRA_FRAMES_CACHE_TABLE_KEY,
 } from "../databases";
 import { iLog } from "../utils/logger";
-import { getSettings } from "../utils/setting";
 import {
   clearLocalTagCaches,
   LOCAL_TAG_TRANSLATIONS_KEY,
@@ -99,10 +99,9 @@ export const pruneCachesOnStartup = async () => {
 export const scheduleCachePrune = () => runCachePrune();
 
 const countTagTranslations = () => {
-  const state = GM_getValue<{ translations?: Record<string, unknown> }>(
-    LOCAL_TAG_TRANSLATIONS_KEY,
-    { translations: {} }
-  );
+  const state = GM_getValues({
+    [LOCAL_TAG_TRANSLATIONS_KEY]: { translations: {} },
+  })[LOCAL_TAG_TRANSLATIONS_KEY];
   return Object.keys(state?.translations ?? {}).length;
 };
 

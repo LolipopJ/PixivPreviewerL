@@ -52,6 +52,11 @@ export default {
   sort_sorting: "Tri des résultats…",
   preview_original: "Original",
   preview_ugoira: "Ugoira",
+  preview_previous: "Image précédente",
+  preview_next: "Image suivante",
+  preview_loading: "Chargement…",
+  preview_failed: "Échec",
+  preview_favorite: "Favori",
   artwork_aiGenerated: "Généré par IA",
   artwork_aiAssisted: "Assisté par IA",
 
@@ -77,6 +82,11 @@ export default {
   download_downloadingHere: "Téléchargement %1",
   download_downloadingElsewhere: "Téléchargement dans un autre onglet %1",
   download_completed: "Téléchargé",
+  download_retryable: "À vérifier",
+  download_cancel: "Annuler",
+  download_retryBtn: "Réessayer",
+  download_removeBtn: "Supprimer",
+  download_retryAll: "Tout réessayer",
   download_interrupted:
     "Téléchargement interrompu. Cliquez sur Réessayer pour relancer.",
   download_failed: "Échec du téléchargement : %1",
@@ -162,6 +172,9 @@ export default {
   settings_field_enableAnimePreview_label: "Aperçu des ugoira",
   settings_field_enableAnimePreview_desc:
     "Nécessite que l'aperçu des œuvres soit activé.",
+  settings_field_showFavoriteCount_label: "Afficher le nombre de favoris",
+  settings_field_showFavoriteCount_desc:
+    "Affiche le nombre de favoris et l'état en haut à gauche de l'aperçu.",
   settings_field_previewDelay_label: "Délai au survol",
   settings_field_previewDelay_desc:
     "Temps d'attente après le survol d'une image avant d'afficher l'aperçu.",
@@ -295,15 +308,11 @@ export default {
   settings_field_downloadProgressPersistMs_label:
     "Intervalle d'enregistrement de progression",
   settings_field_downloadProgressPersistMs_desc:
-    "Intervalle minimal entre deux sauvegardes de progression dans le stockage partagé (au plus l'intervalle de signal).",
-  settings_field_downloadHeartbeatMs_label:
-    "Intervalle de signal de téléchargement",
-  settings_field_downloadHeartbeatMs_desc:
-    "Fréquence de signalement des téléchargements actifs et de détection des coupures (inférieur au délai d'expiration).",
-  settings_field_downloadOwnerTimeoutMs_label:
+    "Intervalle minimal entre deux sauvegardes de progression dans le stockage partagé (au plus le délai d'expiration d'interruption).",
+  settings_field_downloadStallTimeoutMs_label:
     "Délai d'expiration d'interruption",
-  settings_field_downloadOwnerTimeoutMs_desc:
-    "Marquer un téléchargement comme interrompu s'il n'a pas été mis à jour depuis ce délai (supérieur au signal).",
+  settings_field_downloadStallTimeoutMs_desc:
+    "Marquer un téléchargement comme interrompu s'il n'a pas progressé depuis ce délai (au moins l'intervalle d'enregistrement).",
 
   settings_field_requestRetryIntervalMs_label:
     "Intervalle entre tentatives de requête",
@@ -336,14 +345,6 @@ export default {
     "Nombre maximal de vérifications DOM",
   settings_field_domProbeMaxAttempts_desc:
     "Nombre maximal de vérifications, première incluse.",
-  settings_field_toolbarProbeIntervalMs_label:
-    "Intervalle de vérification de barre d'outils",
-  settings_field_toolbarProbeIntervalMs_desc:
-    "Délai entre les vérifications d'apparition de la barre d'outils Pixiv.",
-  settings_field_toolbarProbeMaxAttempts_label:
-    "Vérifications maximales de barre d'outils",
-  settings_field_toolbarProbeMaxAttempts_desc:
-    "Nombre maximal de vérifications de la barre d'outils Pixiv.",
   settings_field_localTagRenderDebounceMs_label:
     "Délai de rafraîchissement UI des tags locaux",
   settings_field_localTagRenderDebounceMs_desc:
@@ -363,9 +364,8 @@ export default {
   settings_err_positive: "Doit être supérieur à 0.",
   settings_err_nonNegative: "Doit être supérieur ou égal à 0.",
   settings_err_min: "Doit être d'au moins %1.",
+  settings_err_max: "Doit être d'au plus %1.",
   settings_err_option: "Choisissez une option valide.",
-  settings_err_progressExceedsHeartbeat:
-    "Ne doit pas dépasser l'intervalle de signal de téléchargement.",
-  settings_err_timeoutNotGreaterThanHeartbeat:
-    "Doit être supérieur à l'intervalle de signal de téléchargement.",
+  settings_err_progressExceedsStallTimeout:
+    "Ne doit pas dépasser le délai d'inactivité du téléchargement.",
 } satisfies Messages;

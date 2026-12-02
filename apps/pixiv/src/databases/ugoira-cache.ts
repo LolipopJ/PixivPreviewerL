@@ -1,5 +1,5 @@
+import { getSettings } from "../adapters/settings";
 import { iLog } from "../utils/logger";
-import { getSettings } from "../utils/setting";
 import {
   CACHE_DATE_INDEX,
   getDatabase,

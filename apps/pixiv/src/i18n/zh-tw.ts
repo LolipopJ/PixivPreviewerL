@@ -46,6 +46,11 @@ export default {
   sort_sorting: "正在為篩選結果排序…",
   preview_original: "原圖",
   preview_ugoira: "動圖",
+  preview_previous: "上一張",
+  preview_next: "下一張",
+  preview_loading: "正在載入…",
+  preview_failed: "載入失敗",
+  preview_favorite: "收藏",
   artwork_aiGenerated: "AI 生成",
   artwork_aiAssisted: "AI 輔助",
 
@@ -68,6 +73,11 @@ export default {
   download_downloadingHere: "下載中 %1",
   download_downloadingElsewhere: "其他分頁下載中 %1",
   download_completed: "已下載",
+  download_retryable: "待重試",
+  download_cancel: "取消",
+  download_retryBtn: "重試",
+  download_removeBtn: "移除",
+  download_retryAll: "全部重試",
   download_interrupted: "下載已中斷，點擊重試重新下載",
   download_failed: "下載失敗：%1",
   download_errorNetwork: "網路錯誤",
@@ -147,6 +157,9 @@ export default {
   settings_field_enablePreview_desc: "關閉後停止彈出作品與動圖預覽",
   settings_field_enableAnimePreview_label: "預覽動圖",
   settings_field_enableAnimePreview_desc: "受「啟用作品預覽」總開關約束",
+  settings_field_showFavoriteCount_label: "顯示收藏數",
+  settings_field_showFavoriteCount_desc:
+    "在預覽視窗左上角顯示作品收藏數及收藏狀態",
   settings_field_previewDelay_label: "懸停延遲",
   settings_field_previewDelay_desc: "滑鼠懸停在圖片上到顯示預覽視窗的等待時長",
   settings_field_linkBlank_label: "在新分頁開啟作品",
@@ -248,13 +261,10 @@ export default {
     "後續紀錄寫入或更新時淘汰超出上限的舊失敗／中斷紀錄",
   settings_field_downloadProgressPersistMs_label: "進度持久化間隔",
   settings_field_downloadProgressPersistMs_desc:
-    "下載進度寫入共享儲存空間的最小間隔（不能大於心跳間隔）",
-  settings_field_downloadHeartbeatMs_label: "下載心跳間隔",
-  settings_field_downloadHeartbeatMs_desc:
-    "重新整理活動下載存活時間與檢查失聯的間隔（必須小於失聯判定時間）",
-  settings_field_downloadOwnerTimeoutMs_label: "下載失聯判定時間",
-  settings_field_downloadOwnerTimeoutMs_desc:
-    "超過該時長未更新狀態的活動下載視為已中斷（必須大於心跳間隔）",
+    "下載進度寫入共享儲存空間的最小間隔（不能大於進度停滯逾時）",
+  settings_field_downloadStallTimeoutMs_label: "進度停滯逾時",
+  settings_field_downloadStallTimeoutMs_desc:
+    "連續超過該時長無新位元組進度時自動中止下載並標記為可重試",
 
   settings_field_requestRetryIntervalMs_label: "請求重試間隔",
   settings_field_requestRetryIntervalMs_desc: "每次重試等待時間（最短 1 秒）",
@@ -280,12 +290,6 @@ export default {
   settings_field_domProbeIntervalMs_desc: "等待頁面非同步節點渲染的探測間隔",
   settings_field_domProbeMaxAttempts_label: "一般 DOM 探測次數",
   settings_field_domProbeMaxAttempts_desc: "包含首次探測在內的最大嘗試次數",
-  settings_field_toolbarProbeIntervalMs_label: "工具列探測間隔",
-  settings_field_toolbarProbeIntervalMs_desc:
-    "等待頁面內建工具列渲染的探測間隔",
-  settings_field_toolbarProbeMaxAttempts_label: "工具列探測次數",
-  settings_field_toolbarProbeMaxAttempts_desc:
-    "等待頁面內建工具列的最大嘗試次數",
   settings_field_localTagRenderDebounceMs_label: "標籤介面更新防抖動",
   settings_field_localTagRenderDebounceMs_desc:
     "DOM 變動後重新整理本地標籤入口的防抖動延遲",
@@ -302,7 +306,7 @@ export default {
   settings_err_positive: "必須大於 0",
   settings_err_nonNegative: "不能小於 0",
   settings_err_min: "不能小於 %1",
+  settings_err_max: "不能大於 %1",
   settings_err_option: "請選擇有效的選項",
-  settings_err_progressExceedsHeartbeat: "不能大於下載心跳間隔",
-  settings_err_timeoutNotGreaterThanHeartbeat: "必須大於下載心跳間隔",
+  settings_err_progressExceedsStallTimeout: "不能大於進度停滯逾時",
 } satisfies Messages;

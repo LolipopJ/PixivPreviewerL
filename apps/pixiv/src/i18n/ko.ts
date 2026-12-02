@@ -50,6 +50,11 @@ export default {
   sort_sorting: "필터링된 작품을 정렬 중…",
   preview_original: "원본",
   preview_ugoira: "우고이라",
+  preview_previous: "이전 이미지",
+  preview_next: "다음 이미지",
+  preview_loading: "불러오는 중…",
+  preview_failed: "불러오지 못했습니다",
+  preview_favorite: "북마크",
   artwork_aiGenerated: "AI 생성",
   artwork_aiAssisted: "AI 보조",
 
@@ -73,6 +78,11 @@ export default {
   download_downloadingHere: "다운로드 중 %1",
   download_downloadingElsewhere: "다른 탭에서 다운로드 중 %1",
   download_completed: "다운로드 완료",
+  download_retryable: "재시도 대기",
+  download_cancel: "취소",
+  download_retryBtn: "재시도",
+  download_removeBtn: "제거",
+  download_retryAll: "모두 다시 시도",
   download_interrupted:
     "다운로드가 중단되었습니다. 다시 시도 버튼을 눌러 다운로드하세요.",
   download_failed: "다운로드 실패: %1",
@@ -158,6 +168,9 @@ export default {
   settings_field_enableAnimePreview_label: "우고이라 미리보기",
   settings_field_enableAnimePreview_desc:
     "작품 미리보기를 켠 경우에만 사용할 수 있습니다.",
+  settings_field_showFavoriteCount_label: "북마크 수 표시",
+  settings_field_showFavoriteCount_desc:
+    "미리보기 왼쪽 위에 작품의 북마크 수와 상태를 표시합니다.",
   settings_field_previewDelay_label: "마우스 오버 대기 시간",
   settings_field_previewDelay_desc:
     "이미지에 마우스를 올린 후 미리보기가 표시되기까지 기다리는 시간입니다.",
@@ -279,13 +292,10 @@ export default {
     "기록을 저장하거나 갱신할 때 한도를 초과한 오래된 실패·중단 기록을 제거합니다.",
   settings_field_downloadProgressPersistMs_label: "다운로드 진행률 저장 간격",
   settings_field_downloadProgressPersistMs_desc:
-    "진행률을 공유 저장소에 저장하는 최소 간격입니다. 하트비트 간격 이하여야 합니다.",
-  settings_field_downloadHeartbeatMs_label: "다운로드 하트비트 간격",
-  settings_field_downloadHeartbeatMs_desc:
-    "활성 다운로드 상태를 알리고 중단 여부를 확인하는 간격입니다. 중단 판정 시간보다 짧아야 합니다.",
-  settings_field_downloadOwnerTimeoutMs_label: "다운로드 중단 판정 시간",
-  settings_field_downloadOwnerTimeoutMs_desc:
-    "이 시간 동안 상태가 갱신되지 않으면 다운로드를 중단된 것으로 처리합니다. 하트비트 간격보다 길어야 합니다.",
+    "진행률을 공유 저장소에 저장하는 최소 간격입니다. 정체 제한 시간 이하여야 합니다.",
+  settings_field_downloadStallTimeoutMs_label: "다운로드 정체 제한 시간",
+  settings_field_downloadStallTimeoutMs_desc:
+    "이 시간 동안 새 바이트 진행이 없으면 다운로드를 중단하고 재시도 가능 상태로 전환합니다.",
 
   settings_field_requestRetryIntervalMs_label: "요청 재시도 간격",
   settings_field_requestRetryIntervalMs_desc:
@@ -314,12 +324,6 @@ export default {
   settings_field_domProbeMaxAttempts_label: "최대 DOM 확인 횟수",
   settings_field_domProbeMaxAttempts_desc:
     "첫 확인을 포함한 최대 확인 횟수입니다.",
-  settings_field_toolbarProbeIntervalMs_label: "도구 모음 확인 간격",
-  settings_field_toolbarProbeIntervalMs_desc:
-    "픽시브 도구 모음이 표시되었는지 확인하는 간격입니다.",
-  settings_field_toolbarProbeMaxAttempts_label: "최대 도구 모음 확인 횟수",
-  settings_field_toolbarProbeMaxAttempts_desc:
-    "픽시브 도구 모음을 확인하는 최대 횟수입니다.",
   settings_field_localTagRenderDebounceMs_label:
     "로컬 태그 인터페이스 새로고침 대기 시간",
   settings_field_localTagRenderDebounceMs_desc:
@@ -338,9 +342,8 @@ export default {
   settings_err_positive: "0보다 커야 합니다.",
   settings_err_nonNegative: "0 이상이어야 합니다.",
   settings_err_min: "%1 이상이어야 합니다.",
+  settings_err_max: "%1 이하여야 합니다.",
   settings_err_option: "올바른 옵션을 선택해 주세요.",
-  settings_err_progressExceedsHeartbeat:
-    "다운로드 하트비트 간격 이하여야 합니다.",
-  settings_err_timeoutNotGreaterThanHeartbeat:
-    "다운로드 하트비트 간격보다 길어야 합니다.",
+  settings_err_progressExceedsStallTimeout:
+    "다운로드 정체 제한 시간 이하여야 합니다.",
 } satisfies Messages;

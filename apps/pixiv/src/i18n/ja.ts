@@ -52,6 +52,11 @@ export default {
   sort_sorting: "絞り込んだ作品を並べ替え中…",
   preview_original: "原寸画像",
   preview_ugoira: "うごイラ",
+  preview_previous: "前の画像",
+  preview_next: "次の画像",
+  preview_loading: "読み込み中…",
+  preview_failed: "読み込みに失敗しました",
+  preview_favorite: "ブックマーク",
   artwork_aiGenerated: "AI生成",
   artwork_aiAssisted: "AI補助",
 
@@ -75,6 +80,11 @@ export default {
   download_downloadingHere: "ダウンロード中 %1",
   download_downloadingElsewhere: "別のタブでダウンロード中 %1",
   download_completed: "ダウンロード済み",
+  download_retryable: "再試行待ち",
+  download_cancel: "キャンセル",
+  download_retryBtn: "再試行",
+  download_removeBtn: "削除",
+  download_retryAll: "すべて再試行",
   download_interrupted:
     "ダウンロードが中断されました。再試行ボタンでもう一度ダウンロードできます。",
   download_failed: "ダウンロードに失敗しました（%1）",
@@ -159,6 +169,9 @@ export default {
   settings_field_enableAnimePreview_label: "うごイラをプレビュー",
   settings_field_enableAnimePreview_desc:
     "作品プレビューが有効なときに使えます。",
+  settings_field_showFavoriteCount_label: "ブックマーク数を表示",
+  settings_field_showFavoriteCount_desc:
+    "プレビューの左上に作品のブックマーク数と状態を表示します。",
   settings_field_previewDelay_label: "ホバー時の待ち時間",
   settings_field_previewDelay_desc:
     "画像にカーソルを合わせてからプレビューが表示されるまでの時間です。",
@@ -284,13 +297,10 @@ export default {
     "履歴を保存または更新するとき、上限を超えた分の古い失敗・中断履歴を削除します。",
   settings_field_downloadProgressPersistMs_label: "ダウンロード進捗の保存間隔",
   settings_field_downloadProgressPersistMs_desc:
-    "進捗を共有ストレージに保存する最短間隔です。ハートビート間隔以下にしてください。",
-  settings_field_downloadHeartbeatMs_label: "ダウンロードのハートビート間隔",
-  settings_field_downloadHeartbeatMs_desc:
-    "実行中のダウンロードを確認し、中断を検知する間隔です。中断判定時間より短くしてください。",
-  settings_field_downloadOwnerTimeoutMs_label: "ダウンロードの中断判定時間",
-  settings_field_downloadOwnerTimeoutMs_desc:
-    "この時間に更新がなければ、ダウンロードを中断とみなします。ハートビート間隔より長くしてください。",
+    "進捗を共有ストレージに保存する最短間隔です。停滞タイムアウト以下にしてください。",
+  settings_field_downloadStallTimeoutMs_label: "ダウンロード停滞タイムアウト",
+  settings_field_downloadStallTimeoutMs_desc:
+    "この時間だけ進捗がない場合にダウンロードを中止し、再試行可能にします。",
 
   settings_field_requestRetryIntervalMs_label: "リクエストの再試行間隔",
   settings_field_requestRetryIntervalMs_desc:
@@ -318,12 +328,6 @@ export default {
     "非同期で表示されるページ要素を確認する間隔です。",
   settings_field_domProbeMaxAttempts_label: "DOM の最大確認回数",
   settings_field_domProbeMaxAttempts_desc: "最初の確認を含めた最大回数です。",
-  settings_field_toolbarProbeIntervalMs_label: "ツールバーの確認間隔",
-  settings_field_toolbarProbeIntervalMs_desc:
-    "pixiv のツールバーが表示されたか確認する間隔です。",
-  settings_field_toolbarProbeMaxAttempts_label: "ツールバーの最大確認回数",
-  settings_field_toolbarProbeMaxAttempts_desc:
-    "pixiv のツールバーを確認する最大回数です。",
   settings_field_localTagRenderDebounceMs_label:
     "ローカルタグ表示の更新待ち時間",
   settings_field_localTagRenderDebounceMs_desc:
@@ -343,9 +347,8 @@ export default {
   settings_err_positive: "0 より大きい値を入力してください。",
   settings_err_nonNegative: "0 以上の値を入力してください。",
   settings_err_min: "%1 以上にしてください。",
+  settings_err_max: "%1 以下にしてください。",
   settings_err_option: "有効な項目を選択してください。",
-  settings_err_progressExceedsHeartbeat:
-    "ダウンロードのハートビート間隔以下にしてください。",
-  settings_err_timeoutNotGreaterThanHeartbeat:
-    "ダウンロードのハートビート間隔より長くしてください。",
+  settings_err_progressExceedsStallTimeout:
+    "ダウンロード停滞タイムアウト以下にしてください。",
 } satisfies Messages;

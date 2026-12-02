@@ -17,6 +17,7 @@ try {
     format: "esm",
     platform: "node",
     target: "node24",
+    deps: { alwaysBundle: [/^@previewer\/core/] },
     dts: false,
     logLevel: "warn",
     outputOptions: { codeSplitting: false, entryFileNames },

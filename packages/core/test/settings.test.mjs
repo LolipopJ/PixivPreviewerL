@@ -4,22 +4,22 @@ import test from "node:test";
 import {
   composeSettingsSchema,
   createSettingsStore,
+  formatSettingInput,
 } from "../src/settings/store.ts";
 
-test("draft changes stay isolated, validate and merge with another tab", async () => {
+function setupGmEnv() {
   const storage = new Map();
   const changeListeners = new Map();
   Object.assign(globalThis, {
     GM_getValues: (keys) =>
       Object.fromEntries(keys.map((key) => [key, storage.get(key)])),
     GM_setValues: (values) => {
-      for (const [key, value] of Object.entries(values))
-        storage.set(key, value);
-    },
-    GM_setValue: (key, value) => {
-      storage.set(key, value);
-      for (const listen of changeListeners.get(key) ?? [])
-        listen(key, undefined, value, true);
+      const entries = Object.entries(values);
+      for (const [key, value] of entries) storage.set(key, value);
+      for (const [key, value] of entries) {
+        for (const listen of changeListeners.get(key) ?? [])
+          listen(key, undefined, value, true);
+      }
     },
     GM_addValueChangeListener: (key, listen) => {
       const bucket = changeListeners.get(key) ?? [];
@@ -31,35 +31,163 @@ test("draft changes stay isolated, validate and merge with another tab", async (
     configurable: true,
     value: { request: (_key, run) => Promise.resolve().then(run) },
   });
+  return { storage };
+}
+
+test("draft changes stay isolated, validate and merge with another tab", async () => {
+  setupGmEnv();
   const schema = composeSettingsSchema([
     { key: "delay", kind: "number", defaultValue: 300, min: 0 },
     { key: "enabled", kind: "boolean", defaultValue: true },
   ]);
   const a = createSettingsStore("test", schema);
   const b = createSettingsStore("test", schema);
+  const sourcesA = [];
+  a.subscribe((_next, _prev, source) => sourcesA.push(source));
+
   const draft = a.draft();
   draft.set("delay", 0);
   assert.equal(a.value.delay, 300);
+  assert.equal(draft.dirty("delay"), true);
+  assert.equal(draft.isDefault("delay"), false);
+
   const remote = b.draft();
   remote.set("enabled", false);
   await remote.save();
+  assert.deepEqual(sourcesA, ["remote"]);
   assert.equal(draft.get("enabled"), false);
   assert.equal(draft.get("delay"), 0);
   assert.equal((await draft.save()).ok, true);
+  assert.deepEqual(sourcesA, ["remote", "local"]);
   assert.deepEqual(b.value, { delay: 0, enabled: false });
+  assert.equal(draft.dirty("delay"), false);
 
   draft.set("delay", -1);
   assert.deepEqual(await draft.save(), {
     ok: false,
-    errors: { delay: "invalid" },
+    errors: { delay: "errNonNegative" },
   });
   assert.equal(a.value.delay, 0);
   draft.restore("delay");
   assert.equal(draft.get("delay"), 300);
+  assert.equal(draft.isDefault("delay"), true);
+  assert.equal(draft.dirty("delay"), true);
   draft.undo("delay");
   assert.equal(draft.get("delay"), 0);
   draft.restoreAll();
   assert.equal(draft.get("enabled"), true);
   assert.equal(a.value.enabled, false);
   assert.deepEqual(Object.keys(a.value), ["delay", "enabled"]);
+});
+
+test("supports text, integer, exclusiveMin, scale, allowNullUnlimited, and crossValidate", async () => {
+  const { storage } = setupGmEnv();
+  const schema = composeSettingsSchema(
+    [
+      {
+        key: "tags",
+        kind: "text",
+        defaultValue: "",
+        placeholder: "enter tags",
+      },
+      {
+        key: "pageCount",
+        kind: "number",
+        defaultValue: 2,
+        min: 1,
+        integer: true,
+      },
+      {
+        key: "holdMs",
+        kind: "number",
+        defaultValue: 300,
+        exclusiveMin: 0,
+      },
+      {
+        key: "timeoutMs",
+        kind: "number",
+        defaultValue: 30_000,
+        exclusiveMin: 0,
+        scale: 1000,
+      },
+      {
+        key: "persistMs",
+        kind: "number",
+        defaultValue: 1_000,
+        exclusiveMin: 0,
+        scale: 1000,
+      },
+      {
+        key: "maxAttempts",
+        kind: "number",
+        defaultValue: null,
+        min: 1,
+        integer: true,
+        allowNullUnlimited: true,
+      },
+    ],
+    (values) =>
+      values.persistMs > values.timeoutMs ? { persistMs: "errExceeds" } : {},
+    (raw) => raw.toLowerCase() === "不限"
+  );
+
+  const store = createSettingsStore("pixiv-test", schema);
+  assert.equal(store.value.maxAttempts, null);
+  assert.equal(formatSettingInput(schema.fields[3], 30_000), "30");
+  assert.equal(formatSettingInput(schema.fields[5], null), "");
+
+  const draft = store.draft();
+  draft.set("tags", "ai, bad");
+  draft.set("pageCount", "1.5");
+  assert.deepEqual(await draft.save(), {
+    ok: false,
+    errors: { pageCount: "errInteger" },
+  });
+
+  draft.set("pageCount", "3");
+  draft.set("holdMs", "0");
+  assert.deepEqual(await draft.save(), {
+    ok: false,
+    errors: { holdMs: "errPositive" },
+  });
+
+  draft.set("holdMs", "250");
+  draft.set("persistMs", "40");
+  draft.set("timeoutMs", "30");
+  assert.deepEqual(await draft.save(), {
+    ok: false,
+    errors: { persistMs: "errExceeds" },
+  });
+
+  draft.set("persistMs", "2");
+  draft.set("timeoutMs", "10");
+  draft.set("maxAttempts", "5");
+  assert.equal((await draft.save()).ok, true);
+  assert.deepEqual(store.value, {
+    tags: "ai, bad",
+    pageCount: 3,
+    holdMs: 250,
+    timeoutMs: 10_000,
+    persistMs: 2_000,
+    maxAttempts: 5,
+  });
+
+  draft.set("maxAttempts", "不限");
+  assert.equal((await draft.save()).ok, true);
+  assert.equal(store.value.maxAttempts, null);
+  assert.equal(storage.get("pixiv-test.setting.maxAttempts"), null);
+
+  draft.set("maxAttempts", "3");
+  assert.equal((await draft.save()).ok, true);
+  assert.equal(store.value.maxAttempts, 3);
+
+  draft.set("maxAttempts", "");
+  assert.equal((await draft.save()).ok, true);
+  assert.equal(store.value.maxAttempts, null);
+
+  draft.set("timeoutMs", "5");
+  draft.restore("timeoutMs");
+  assert.equal(draft.get("timeoutMs"), 30_000);
+  assert.equal((await draft.save()).ok, true);
+  assert.equal(store.value.timeoutMs, 30_000);
 });

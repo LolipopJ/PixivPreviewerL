@@ -1,4 +1,3 @@
-import { SORT_BUTTON_ID } from "../constants";
 import Texts, { formatText } from "../i18n";
 import { injectStyle } from "../utils/dom";
 
@@ -54,7 +53,7 @@ const showSortNotice = (
 export const showSortError = (
   error: unknown,
   title = Texts.sort_failed,
-  returnFocus = document.getElementById(SORT_BUTTON_ID)
+  returnFocus: HTMLElement | null = null
 ) => {
   const message = error instanceof Error ? error.message : String(error);
   const close = () => {
@@ -87,7 +86,10 @@ export const showSortError = (
   });
 };
 
-export const showSortRateLimit = (abort: () => void) => {
+export const showSortRateLimit = (
+  abort: () => void,
+  returnFocus: HTMLElement | null = null
+) => {
   const button = $("<button>")
     .attr("type", "button")
     .text(Texts.sort_abort)
@@ -95,7 +97,7 @@ export const showSortRateLimit = (abort: () => void) => {
       const hadFocus = button.is(":focus");
       abort();
       panel.remove();
-      if (hadFocus) document.getElementById(SORT_BUTTON_ID)?.focus();
+      if (hadFocus) returnFocus?.focus();
     });
   const panel = showSortNotice(
     SORT_RATE_LIMIT_PANEL_ID,

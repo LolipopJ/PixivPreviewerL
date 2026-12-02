@@ -49,6 +49,11 @@ export default {
   sort_sorting: "Сортировка результатов…",
   preview_original: "Оригинал",
   preview_ugoira: "Угоира",
+  preview_previous: "Предыдущее изображение",
+  preview_next: "Следующее изображение",
+  preview_loading: "Загрузка…",
+  preview_failed: "Ошибка загрузки",
+  preview_favorite: "Закладки",
   artwork_aiGenerated: "Создано ИИ",
   artwork_aiAssisted: "Помощь ИИ",
 
@@ -73,6 +78,11 @@ export default {
   download_downloadingHere: "Загрузка %1",
   download_downloadingElsewhere: "Загрузка в другой вкладке %1",
   download_completed: "Скачано",
+  download_retryable: "Ожидают повтора",
+  download_cancel: "Отмена",
+  download_retryBtn: "Повторить",
+  download_removeBtn: "Удалить",
+  download_retryAll: "Повторить все",
   download_interrupted:
     "Загрузка прервана. Нажмите «Повторить», чтобы скачать снова.",
   download_failed: "Ошибка загрузки: %1",
@@ -158,6 +168,9 @@ export default {
   settings_field_enableAnimePreview_label: "Предпросмотр угоира",
   settings_field_enableAnimePreview_desc:
     "Работает только при включённом предпросмотре работ.",
+  settings_field_showFavoriteCount_label: "Показывать число закладок",
+  settings_field_showFavoriteCount_desc:
+    "Отображать число закладок и статус в левом верхнем углу предпросмотра.",
   settings_field_previewDelay_label: "Задержка при наведении",
   settings_field_previewDelay_desc:
     "Время ожидания после наведения на изображение до показа предпросмотра.",
@@ -287,13 +300,10 @@ export default {
   settings_field_downloadProgressPersistMs_label:
     "Интервал сохранения прогресса",
   settings_field_downloadProgressPersistMs_desc:
-    "Минимальный интервал записи прогресса в общее хранилище (не больше интервала пульса).",
-  settings_field_downloadHeartbeatMs_label: "Интервал пульса загрузки",
-  settings_field_downloadHeartbeatMs_desc:
-    "Частота подтверждения активности загрузок и проверки обрывов (меньше таймаута обрыва).",
-  settings_field_downloadOwnerTimeoutMs_label: "Таймаут обрыва загрузки",
-  settings_field_downloadOwnerTimeoutMs_desc:
-    "Считать загрузку прерванной, если статус не обновлялся дольше этого времени (больше интервала пульса).",
+    "Минимальный интервал записи прогресса в общее хранилище (не больше таймаута простоя).",
+  settings_field_downloadStallTimeoutMs_label: "Таймаут простоя загрузки",
+  settings_field_downloadStallTimeoutMs_desc:
+    "Прерывать загрузку с возможностью повтора при отсутствии прогресса в течение этого времени.",
 
   settings_field_requestRetryIntervalMs_label: "Интервал повтора запроса",
   settings_field_requestRetryIntervalMs_desc:
@@ -322,14 +332,6 @@ export default {
   settings_field_domProbeMaxAttempts_label: "Максимум проверок DOM",
   settings_field_domProbeMaxAttempts_desc:
     "Максимальное число проверок, включая первую.",
-  settings_field_toolbarProbeIntervalMs_label:
-    "Интервал проверки панели инструментов",
-  settings_field_toolbarProbeIntervalMs_desc:
-    "Пауза между проверками появления встроенной панели Pixiv.",
-  settings_field_toolbarProbeMaxAttempts_label:
-    "Максимум проверок панели инструментов",
-  settings_field_toolbarProbeMaxAttempts_desc:
-    "Максимальное число проверок встроенной панели Pixiv.",
   settings_field_localTagRenderDebounceMs_label:
     "Задержка обновления UI локальных тегов",
   settings_field_localTagRenderDebounceMs_desc:
@@ -349,9 +351,8 @@ export default {
   settings_err_positive: "Должно быть больше 0.",
   settings_err_nonNegative: "Не может быть меньше 0.",
   settings_err_min: "Не может быть меньше %1.",
+  settings_err_max: "Не может быть больше %1.",
   settings_err_option: "Выберите допустимый вариант.",
-  settings_err_progressExceedsHeartbeat:
-    "Не должно превышать интервал пульса загрузки.",
-  settings_err_timeoutNotGreaterThanHeartbeat:
-    "Должно быть больше интервала пульса загрузки.",
+  settings_err_progressExceedsStallTimeout:
+    "Не должно превышать таймаут простоя загрузки.",
 } satisfies Messages;

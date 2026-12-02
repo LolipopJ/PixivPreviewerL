@@ -14,26 +14,26 @@ function arrange() {
       body: { append() {} },
     },
     GM_listValues: () => [...storage.keys()],
-    GM_getValue: (key) => structuredClone(storage.get(key)),
     GM_getValues: (keys) =>
       Object.fromEntries(
         keys.map((key) => [key, structuredClone(storage.get(key))])
       ),
-    GM_setValue: (key, value) => storage.set(key, structuredClone(value)),
     GM_setValues: (entries) => {
       for (const [key, value] of Object.entries(entries))
         storage.set(key, structuredClone(value));
     },
-    GM_deleteValue: (key) => storage.delete(key),
+    GM_deleteValues: (keys) => {
+      for (const key of keys) storage.delete(key);
+    },
     GM_addValueChangeListener: () => {},
     GM_xmlhttpRequest: (handlers) => {
       const request = {
         progress: (loaded) =>
           handlers.onprogress({ loaded, total: 100, lengthComputable: true }),
-        complete: () =>
+        complete: (mimeType = "image/png") =>
           handlers.onload({
             status: 200,
-            response: new Blob(["image"], { type: "image/png" }),
+            response: new Blob(["image"], { type: mimeType }),
           }),
         fail: () => handlers.onerror(),
         aborted: false,
@@ -50,6 +50,9 @@ function arrange() {
   Object.defineProperty(navigator, "locks", {
     configurable: true,
     value: {
+      async query() {
+        return { held: [...held].map((name) => ({ name })) };
+      },
       async request(key, _options, run) {
         if (held.has(key)) return run(null);
         held.add(key);
@@ -75,13 +78,13 @@ test("tabs write independent records and the same retry starts only once", async
   const c = createDownloadManager({ namespace: "different" });
   const first = a.start(item("one"));
   const second = b.start(item("two"));
-  assert.equal(a.records().length, 2);
-  assert.equal(b.records().length, 2);
-  assert.equal(c.records().length, 0);
+  assert.equal((await a.records()).length, 2);
+  assert.equal((await b.records()).length, 2);
+  assert.equal((await c.records()).length, 0);
   pending[0].fail();
   pending[1].complete();
   await Promise.all([first, second]);
-  const failed = a.records().find(({ status }) => status === "failed");
+  const failed = (await a.records()).find(({ status }) => status === "failed");
   const retry = a.retry(failed.id);
   assert.equal(await b.retry(failed.id), undefined);
   assert.equal(pending.length, 3);
@@ -115,5 +118,92 @@ test("repeated byte counts do not extend the 30-second stall deadline", async (t
   t.mock.timers.tick(1);
   assert.equal(await result, "failed");
   assert.equal(pending[0].aborted, true);
-  assert.equal(manager.records()[0].error, "timeout");
+  assert.equal((await manager.records())[0].error, "timeout");
+});
+
+test("another tab sees a slow directory write as active until its lock is released", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const { pending, item } = arrange();
+  let completeWrite;
+  globalThis.GM_download = ({ onload }) => {
+    completeWrite = onload;
+    return { abort() {} };
+  };
+  t.after(() => delete globalThis.GM_download);
+  const owner = createDownloadManager({ namespace: "shared" });
+  const observer = createDownloadManager({ namespace: "shared" });
+  const result = owner.start({ ...item("slow"), directory: "r18" });
+  pending[0].complete();
+  await Promise.resolve();
+  assert.equal(typeof completeWrite, "function");
+
+  t.mock.timers.tick(120_000);
+  const [writing] = await observer.records();
+  assert.equal(writing.status, "downloading");
+  assert.equal(await observer.retry(writing.id), undefined);
+
+  completeWrite();
+  assert.equal(await result, "completed");
+  assert.equal((await observer.records())[0].status, "completed");
+});
+
+test("supports dynamic stall timeout, dynamic limits, completedAt, empty MIME, and directory fallback", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const { pending, item } = arrange();
+  let stallTimeoutMs = 5_000;
+  let completedLimit = 5;
+  let retryableLimit = 5;
+  const fallbacks = [];
+  const manager = createDownloadManager({
+    namespace: "dynamic",
+    stallTimeoutMs: () => stallTimeoutMs,
+    progressPersistMs: () => 100,
+    completedLimit: () => completedLimit,
+    retryableLimit: () => retryableLimit,
+    onDirectoryFallback: (dir) => fallbacks.push(dir),
+  });
+
+  const d1 = manager.start({ ...item("a"), directory: "r18" });
+  t.mock.timers.tick(10);
+  pending[0].complete("");
+  assert.equal(await d1, "completed");
+  assert.deepEqual(fallbacks, ["r18"]);
+  assert.equal(typeof (await manager.records())[0].completedAt, "number");
+
+  const d2 = manager.start(item("b"));
+  t.mock.timers.tick(10);
+  pending[1].complete("application/octet-stream");
+  assert.equal(await d2, "completed");
+
+  const d3 = manager.start(item("c"));
+  t.mock.timers.tick(10);
+  pending[2].fail();
+  assert.equal(await d3, "failed");
+
+  const d4 = manager.start(item("d"));
+  t.mock.timers.tick(10);
+  pending[3].fail();
+  assert.equal(await d4, "failed");
+
+  // Shrink limits and start an active download with dynamic stallTimeoutMs
+  completedLimit = 1;
+  retryableLimit = 1;
+  stallTimeoutMs = 2_000;
+  const active = manager.start(item("e"));
+  await Promise.resolve();
+  await Promise.resolve();
+
+  const snapshot = await manager.records();
+  assert.equal(snapshot.filter((r) => r.status === "completed").length, 1);
+  assert.equal(snapshot.filter((r) => r.status === "failed").length, 1);
+  assert.equal(snapshot.filter((r) => r.status === "downloading").length, 1);
+
+  t.mock.timers.tick(1_999);
+  assert.equal(pending[4].aborted, false);
+  t.mock.timers.tick(1);
+  assert.equal(await active, "failed");
+  assert.equal(
+    (await manager.records()).find((r) => r.filename === "e.png").error,
+    "timeout"
+  );
 });

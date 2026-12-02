@@ -1,5 +1,3 @@
-import { stopEventPropagation } from "./event";
-
 const LINK_BLANK_ATTR = "data-pp-link-blank";
 const SORT_ARTWORK_ATTR = "data-pp-sort-artwork";
 
@@ -10,11 +8,22 @@ interface OriginalLinkAttrs {
 
 const originalAttrsMap = new WeakMap<HTMLAnchorElement, OriginalLinkAttrs>();
 
+const stopClickPropagation = (event: MouseEvent) => {
+  event.stopPropagation();
+};
+
 /** 判断元素是否为作品详情链接，仅处理 `/artworks/<id>` 链接，不影响作者与标签链接 */
 export const getArtworkAnchor = (
-  target: JQuery<HTMLElement>
+  target: EventTarget | null
 ): HTMLAnchorElement | null => {
-  const link = target.closest("a").get(0);
+  const element =
+    target instanceof Element
+      ? target
+      : target instanceof Node
+        ? target.parentElement
+        : null;
+  if (!element) return null;
+  const link = element.closest("a");
   if (!(link instanceof HTMLAnchorElement)) return null;
   const href = link.getAttribute("href");
   if (!href || !/\/artworks\/(\d+)(#(\d+))?/.test(href)) return null;
@@ -32,9 +41,8 @@ export const applyArtworkLinkBlank = (anchor: HTMLAnchorElement) => {
   }
   anchor.setAttribute("target", "_blank");
   anchor.setAttribute("rel", "external");
-  const $anchor = $(anchor);
-  $anchor.off("click", stopEventPropagation);
-  $anchor.on("click", stopEventPropagation);
+  anchor.removeEventListener("click", stopClickPropagation);
+  anchor.addEventListener("click", stopClickPropagation);
 };
 
 /** 仅撤销脚本对作品链接改写的属性和事件，恢复页面原本行为 */
@@ -52,7 +60,7 @@ export const revertArtworkLinkBlank = (anchor: HTMLAnchorElement) => {
     anchor.removeAttribute("rel");
   }
   anchor.removeAttribute(LINK_BLANK_ATTR);
-  $(anchor).off("click", stopEventPropagation);
+  anchor.removeEventListener("click", stopClickPropagation);
   originalAttrsMap.delete(anchor);
 };
 

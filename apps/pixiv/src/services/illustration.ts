@@ -1,3 +1,4 @@
+import { getSettings } from "../adapters/settings";
 import {
   cacheIllustrationDetails,
   getCachedIllustrationDetails,
@@ -5,7 +6,6 @@ import {
 import type { IllustrationDetails } from "../types";
 import { iLog } from "../utils/logger";
 import { createPendingPromiseCache } from "../utils/promise";
-import { getSettings } from "../utils/setting";
 import { convertObjectKeysFromSnakeToCamel } from "../utils/utils";
 import request, {
   type PixivStandardResponse,

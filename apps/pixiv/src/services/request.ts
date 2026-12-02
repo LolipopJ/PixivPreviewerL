@@ -1,6 +1,6 @@
 // https://wiki.greasespot.net/GM.xmlHttpRequest
 
-import { getSettings } from "../utils/setting";
+import { getSettings } from "../adapters/settings";
 import { pause } from "../utils/utils";
 
 export interface PixivStandardResponse<data> {

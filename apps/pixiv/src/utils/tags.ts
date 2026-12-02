@@ -1,5 +1,5 @@
+import { getSettings, subscribeSettings } from "../adapters/settings";
 import type { TagDetails } from "../services/tags";
-import { getSettings, subscribeSettings } from "./setting";
 import { createReadThroughCache } from "./utils";
 
 export const LOCAL_TAGS_KEY = "PIXIV_PREVIEWER_L_LOCAL_TAGS";
@@ -40,12 +40,15 @@ const emptyLocalTagState = (): LocalTagState => ({ tags: [], autoSort: false });
  * 本地标签状态在内存中只保留一份，避免 `MutationObserver` 触发的
  * 高频读取反复反序列化全部标签。
  */
-const localTagState = createReadThroughCache<LocalTagState>(() =>
-  GM_getValue(LOCAL_TAGS_KEY, emptyLocalTagState())
+const localTagState = createReadThroughCache<LocalTagState>(
+  () => GM_getValues({ [LOCAL_TAGS_KEY]: emptyLocalTagState() })[LOCAL_TAGS_KEY]
 );
 
-const tagTranslationState = createReadThroughCache<TagTranslationState>(() =>
-  GM_getValue(LOCAL_TAG_TRANSLATIONS_KEY, { translations: {} })
+const tagTranslationState = createReadThroughCache<TagTranslationState>(
+  () =>
+    GM_getValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: { translations: {} } })[
+      LOCAL_TAG_TRANSLATIONS_KEY
+    ]
 );
 
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -74,14 +77,10 @@ const ensurePersistSettingsListener = () => {
 const schedulePersist = () => {
   ensurePersistSettingsListener();
   if (persistTimer !== null) return;
-  persistTimer = setTimeout(() => {
-    persistTimer = null;
-    GM_setValue(
-      LOCAL_TAGS_KEY,
-      // 写入副本，避免存储引用继续被后续修改
-      structuredClone(localTagState.peek())
-    );
-  }, getSettings().localTagPersistDelayMs);
+  persistTimer = setTimeout(
+    flushLocalTagState,
+    getSettings().localTagPersistDelayMs
+  );
 };
 
 /** 立即落盘 pending 的修改，用于标签页隐藏等场景 */
@@ -89,17 +88,13 @@ export const flushLocalTagState = () => {
   if (persistTimer === null) return;
   clearTimeout(persistTimer);
   persistTimer = null;
-  GM_setValue(LOCAL_TAGS_KEY, structuredClone(localTagState.peek()));
+  // 写入副本，避免存储引用继续被后续修改
+  GM_setValues({ [LOCAL_TAGS_KEY]: structuredClone(localTagState.peek()) });
 };
 
 /** 其他标签页修改了标签状态时，先落盘本地改动，再使内存缓存失效 */
 export const invalidateLocalTagState = () => {
-  if (persistTimer !== null) {
-    clearTimeout(persistTimer);
-    persistTimer = null;
-    // 先提交本地未落盘的改动，避免用户刚做的编辑被远端写入丢弃
-    GM_setValue(LOCAL_TAGS_KEY, structuredClone(localTagState.peek()));
-  }
+  flushLocalTagState();
   localTagState.invalidate();
 };
 
@@ -223,7 +218,7 @@ export const cacheTagTranslation = (tag: string, translation: string) => {
     state,
     getSettings().tagTranslationCacheMaxEntries
   );
-  GM_setValue(LOCAL_TAG_TRANSLATIONS_KEY, state);
+  GM_setValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: state });
 };
 
 /** 按当前有效期与容量清理已保存的标签翻译缓存 */
@@ -246,7 +241,7 @@ export const pruneTagTranslationCache = () => {
   }
 
   if (changed) {
-    GM_setValue(LOCAL_TAG_TRANSLATIONS_KEY, state);
+    GM_setValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: state });
   }
 };
 
@@ -268,5 +263,5 @@ export const clearLocalTagCaches = () => {
   }
   localTagState.invalidate();
   tagTranslationState.invalidate();
-  GM_setValue(LOCAL_TAG_TRANSLATIONS_KEY, { translations: {} });
+  GM_deleteValues([LOCAL_TAG_TRANSLATIONS_KEY]);
 };

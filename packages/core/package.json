@@ -2,8 +2,14 @@
   "name": "@previewer/core",
   "private": true,
   "type": "module",
+  "imports": {
+    "#downloads-manager": "./src/downloads/manager.ts",
+    "#preview-styles": "./src/preview/styles.ts",
+    "#settings-store": "./src/settings/store.ts"
+  },
   "exports": {
     "./host": "./src/host/index.ts",
+    "./host/icons": "./src/host/icons.ts",
     "./i18n": "./src/i18n/index.ts",
     "./settings": "./src/settings/index.ts",
     "./downloads": "./src/downloads/index.ts",

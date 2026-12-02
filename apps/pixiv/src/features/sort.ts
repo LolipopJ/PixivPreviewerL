@@ -1,12 +1,15 @@
+import { labelButton } from "@previewer/core/host";
+import { pageIcon } from "@previewer/core/host/icons";
+import debounce from "@previewer/core/infra/debounce";
+
+import { getSettings } from "../adapters/settings";
 import {
   g_loadingImage,
-  SORT_BUTTON_ID,
   SORT_EVENT_NAME,
   SORT_NEXT_PAGE_EVENT_NAME,
 } from "../constants";
 import { IllustSortOrder, IllustSortType } from "../enums";
 import Texts, { formatText } from "../i18n";
-import pageIcon from "../icons/page.svg";
 import playIcon from "../icons/play.svg";
 import {
   getIllustrationDetailsWithCache,
@@ -16,7 +19,6 @@ import {
 } from "../services";
 import type { GlobalSettings, IllustrationListItem } from "../types";
 import { markSortedArtworkLink } from "../utils/artwork-link";
-import debounce from "../utils/debounce";
 import { waitFor } from "../utils/dom";
 import {
   checkIsAiAssisted,
@@ -27,7 +29,6 @@ import {
 } from "../utils/illustration";
 import { iLog } from "../utils/logger";
 import { execLimitConcurrentPromises } from "../utils/promise";
-import { getSettings } from "../utils/setting";
 import { createSortBookmarkButton } from "./sort-bookmark";
 import {
   showSortError,
@@ -81,9 +82,16 @@ const parseExcludedTags = (raw: string) =>
 
 let isInitialized = false;
 export const loadIllustSort = (
-  setButtonsVisible: (visible: boolean) => void
+  setButtonsVisible: (visible: boolean) => void,
+  sortButton?: HTMLButtonElement
 ) => {
   if (isInitialized) return;
+
+  const setSortBusy = (busy: boolean) => {
+    if (!sortButton) return;
+    labelButton(sortButton, busy ? Texts.label_sorting : Texts.label_sort);
+    sortButton.setAttribute("aria-busy", String(busy));
+  };
 
   class IllustSorter {
     type: IllustSortType | undefined;
@@ -94,11 +102,6 @@ export const loadIllustSort = (
 
     progressElement = $();
     progressText = $();
-
-    /** 按钮由本脚本创建，构造时可能尚未挂载，因此每次使用前再查询 */
-    get sortButtonElement() {
-      return $(`#${SORT_BUTTON_ID}`);
-    }
 
     reset(type: IllustSortType) {
       this.type = type;
@@ -176,11 +179,7 @@ export const loadIllustSort = (
       const excludedTags = hideByTag ? parseExcludedTags(hideByTagList) : [];
 
       try {
-        this.sortButtonElement.attr({
-          title: Texts.label_sorting,
-          "aria-label": Texts.label_sorting,
-          "aria-busy": "true",
-        });
+        setSortBusy(true);
 
         //#region 获取作品分页列表
         const illustrationsById = new Map<string, IllustrationListItem>();
@@ -362,11 +361,7 @@ export const loadIllustSort = (
         iLog.i("Sort illustrations successfully.");
       } finally {
         this.hideProgress();
-        this.sortButtonElement.attr({
-          title: Texts.label_sort,
-          "aria-label": Texts.label_sort,
-          "aria-busy": "false",
-        });
+        setSortBusy(false);
       }
     }
 
@@ -598,7 +593,7 @@ export const loadIllustSort = (
           if (!isDestination()) return;
           const error = new Error(Texts.sort_nextPageNotReady);
           iLog.e("Next artwork page did not render:", url.href, error);
-          showSortError(error);
+          showSortError(error, Texts.sort_failed, sortButton ?? null);
         },
       }
     );
@@ -625,7 +620,10 @@ export const loadIllustSort = (
     }, 250);
     const onRateLimit = (retryTimes: number) => {
       logRateLimit();
-      rateLimitPanel ??= showSortRateLimit(() => controller.abort());
+      rateLimitPanel ??= showSortRateLimit(
+        () => controller.abort(),
+        sortButton ?? null
+      );
       if (retryTimes <= highestRetry) return;
       highestRetry = retryTimes;
       rateLimitPanel.setRetryTimes(highestRetry);
@@ -654,7 +652,7 @@ export const loadIllustSort = (
     } catch (error) {
       if (controller.signal.aborted || !isCurrentPage()) return;
       iLog.e("Sort illustrations failed:", url.href, error);
-      showSortError(error);
+      showSortError(error, Texts.sort_failed, sortButton ?? null);
     } finally {
       controller.abort();
       rateLimitPanel?.remove();

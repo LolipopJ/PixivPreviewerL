@@ -50,6 +50,11 @@ export default {
   sort_sorting: "Sorting results…",
   preview_original: "Original",
   preview_ugoira: "Ugoira",
+  preview_previous: "Previous image",
+  preview_next: "Next image",
+  preview_loading: "Loading…",
+  preview_failed: "Failed",
+  preview_favorite: "Bookmark",
   artwork_aiGenerated: "AI-generated",
   artwork_aiAssisted: "AI-assisted",
 
@@ -74,6 +79,11 @@ export default {
   download_downloadingHere: "Downloading %1",
   download_downloadingElsewhere: "Downloading in another tab %1",
   download_completed: "Downloaded",
+  download_retryable: "Needs attention",
+  download_cancel: "Cancel",
+  download_retryBtn: "Retry",
+  download_removeBtn: "Remove",
+  download_retryAll: "Retry all",
   download_interrupted: "Download interrupted. Select Retry to download again.",
   download_failed: "Download failed: %1",
   download_errorNetwork: "Network error",
@@ -157,6 +167,9 @@ export default {
   settings_field_enableAnimePreview_label: "Preview Ugoira",
   settings_field_enableAnimePreview_desc:
     "Requires artwork previews to be enabled.",
+  settings_field_showFavoriteCount_label: "Show bookmark count",
+  settings_field_showFavoriteCount_desc:
+    "Display the artwork bookmark count and status at the top-left of the preview.",
   settings_field_previewDelay_label: "Hover delay",
   settings_field_previewDelay_desc:
     "Wait this long after hovering over an image before showing the preview.",
@@ -284,13 +297,10 @@ export default {
   settings_field_downloadProgressPersistMs_label:
     "Download progress save interval",
   settings_field_downloadProgressPersistMs_desc:
-    "Minimum interval between progress saves to shared storage. It must be at most the heartbeat interval.",
-  settings_field_downloadHeartbeatMs_label: "Download heartbeat interval",
-  settings_field_downloadHeartbeatMs_desc:
-    "How often to signal active downloads and check for interruptions. It must be shorter than the interruption timeout.",
-  settings_field_downloadOwnerTimeoutMs_label: "Download interruption timeout",
-  settings_field_downloadOwnerTimeoutMs_desc:
-    "Mark a download as interrupted if it has not updated for this long. It must exceed the heartbeat interval.",
+    "Minimum interval between progress saves to shared storage. It must be at most the stall timeout.",
+  settings_field_downloadStallTimeoutMs_label: "Download stall timeout",
+  settings_field_downloadStallTimeoutMs_desc:
+    "Abort a download as retryable if byte progress stalls for this long.",
 
   settings_field_requestRetryIntervalMs_label: "Request retry interval",
   settings_field_requestRetryIntervalMs_desc:
@@ -320,12 +330,6 @@ export default {
   settings_field_domProbeMaxAttempts_label: "Maximum DOM checks",
   settings_field_domProbeMaxAttempts_desc:
     "Maximum number of checks, including the first one.",
-  settings_field_toolbarProbeIntervalMs_label: "Toolbar check interval",
-  settings_field_toolbarProbeIntervalMs_desc:
-    "Time between checks for Pixiv's toolbar to appear.",
-  settings_field_toolbarProbeMaxAttempts_label: "Maximum toolbar checks",
-  settings_field_toolbarProbeMaxAttempts_desc:
-    "Maximum number of checks for Pixiv's toolbar.",
   settings_field_localTagRenderDebounceMs_label: "Local tag UI refresh delay",
   settings_field_localTagRenderDebounceMs_desc:
     "Wait for DOM changes to settle before refreshing local tag controls.",
@@ -343,9 +347,8 @@ export default {
   settings_err_positive: "Must be greater than 0.",
   settings_err_nonNegative: "Must be 0 or greater.",
   settings_err_min: "Must be at least %1.",
+  settings_err_max: "Must be at most %1.",
   settings_err_option: "Choose a valid option.",
-  settings_err_progressExceedsHeartbeat:
-    "Must be at most the download heartbeat interval.",
-  settings_err_timeoutNotGreaterThanHeartbeat:
-    "Must be longer than the download heartbeat interval.",
+  settings_err_progressExceedsStallTimeout:
+    "Must be at most the download stall timeout.",
 } satisfies Messages;

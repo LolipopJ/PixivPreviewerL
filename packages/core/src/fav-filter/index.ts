@@ -1,5 +1,6 @@
 import type { UiHost } from "@previewer/core/host";
 import { labelButton } from "@previewer/core/host";
+import { hideFavoritesIcon } from "@previewer/core/host/icons";
 import type { I18n } from "@previewer/core/i18n";
 
 interface FavoriteFilterAdapter {
@@ -13,7 +14,7 @@ export function createFavoriteFilter(
   adapter: FavoriteFilterAdapter,
   page: Window = window
 ) {
-  const button = host.addDockButton(i18n.t("hideFavorited"), "♡");
+  const button = host.addDockButton(i18n.t("hideFavorited"), hideFavoritesIcon);
   let previous: string | undefined;
   const refresh = () => {
     const url = page.location.href;

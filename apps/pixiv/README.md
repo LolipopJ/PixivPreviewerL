@@ -37,7 +37,7 @@ As a moderate Pixiv digital hoarder, Ocrosoft/PixivPreviewer has been a huge pro
 
 🤗 In addition, I added the following features for my own workflow:
 
-- **Metadata in the preview window.** Displays bookmark counts and AI-generated badges at the top of the preview window.
+- **Metadata in the preview window.** Displays bookmark counts, ratings, Ugoira, and AI badges at the top of the preview window.
   ![Artwork preview with metadata](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/preview-meta.png)
 - **One-handed preview mode.** Long-press the mouse button while a preview window is open to enter one-handed mode—equivalent to holding `Ctrl`/`Command`—keeping the preview open after releasing the mouse. Press `Esc` or click outside the preview window to exit.
 - **Download history panel for original images.** Click the "Download history" button in the bottom-right toolbar to track original-image download progress and quickly retry downloads interrupted by network drops or closed tabs. Download state is shared across all open Pixiv tabs, so you can check progress or retry interrupted downloads from any tab.
@@ -48,16 +48,16 @@ As a moderate Pixiv digital hoarder, Ocrosoft/PixivPreviewer has been a huge pro
   ![Local tag management](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/local-tags.png)
 - **Multi-layered local caching.** By default, data is cached locally using the following policies (configurable under "Settings → Advanced settings → Cache"):
 
-  | Data                                                      | Storage         | Default TTL   | Default Limit                                               |
-  | --------------------------------------------------------- | --------------- | ------------- | ----------------------------------------------------------- |
-  | Artwork details (static fields: title, tags, page count)  | IndexedDB       | 30 days       | 5,000 entries                                               |
-  | Artwork details (mutable fields: bookmark count & status) | IndexedDB       | 6 hours       | Same as above (previews tolerate up to 24 hours extra)      |
-  | Image pages (preview image URLs)                          | IndexedDB       | 7 days        | 1,500 entries                                               |
-  | Ugoira frames                                             | IndexedDB       | 7 days        | 20 artworks / 64 MiB                                        |
-  | Tag details and Chinese translations                      | `GM_setValue`   | 30d / 7d      | 2,000 entries (evicts oldest down to `floor(capacity / 2)`) |
-  | User artwork lists                                        | Session Storage | 3 hours       | Per-tab lifecycle                                           |
-  | In-memory preview metadata cache (image pages / Ugoira)   | Memory          | Page lifetime | 100 entries each                                            |
-  | Decoded preview images                                    | Memory          | Page lifetime | 10 images (2× the preload window of 5 images)               |
+  | Data                                                      | Storage              | Default TTL   | Default Limit                                               |
+  | --------------------------------------------------------- | -------------------- | ------------- | ----------------------------------------------------------- |
+  | Artwork details (static fields: title, tags, page count)  | IndexedDB            | 30 days       | 5,000 entries                                               |
+  | Artwork details (mutable fields: bookmark count & status) | IndexedDB            | 6 hours       | Same as above (previews tolerate up to 24 hours extra)      |
+  | Image pages (preview image URLs)                          | IndexedDB            | 7 days        | 1,500 entries                                               |
+  | Ugoira frames                                             | IndexedDB            | 7 days        | 20 artworks / 64 MiB                                        |
+  | Tag details and Chinese translations                      | Tampermonkey storage | 30d / 7d      | 2,000 entries (evicts oldest down to `floor(capacity / 2)`) |
+  | User artwork lists                                        | Session Storage      | 3 hours       | Per-tab lifecycle                                           |
+  | In-memory preview metadata cache (image pages / Ugoira)   | Memory               | Page lifetime | 100 entries each                                            |
+  | Decoded preview images                                    | Memory               | Page lifetime | 10 images (2× the preload window of 5 images)               |
 
   Artworks published within the last 1 hour (by default) are not cached so early metadata does not get frozen. Visiting an artwork page automatically invalidates the cached details for that artwork.
 
@@ -65,7 +65,7 @@ As a moderate Pixiv digital hoarder, Ocrosoft/PixivPreviewer has been a huge pro
 
 ## Compatibility
 
-`Chrome >= 107` (2022-10-25); older Chrome versions and other browsers are untested.
+Requires Chrome 107 or newer.
 
 ## Installation
 

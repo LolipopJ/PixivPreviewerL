@@ -2,7 +2,7 @@
 
 [简体中文](README.zh.md)
 
-These Tampermonkey userscripts run on Chrome 107 and newer.
+These userscripts require Chrome 107 or newer.
 
 | App               | Features                                                                                                  | Documentation                                                               |
 | ----------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
@@ -11,9 +11,9 @@ These Tampermonkey userscripts run on Chrome 107 and newer.
 
 ## Workspace
 
-`apps/pixiv` and `apps/x` each own their userscript source, settings, metadata, and release files. `packages/core` supplies the Shadow DOM host, preview engine, download manager, settings, localization, and favorite filter used by X.
+`apps/pixiv` and `apps/x` each own their userscript source, settings, metadata, and release files. `packages/core` supplies the Shadow DOM host and dock, preview engine, download manager, settings store/panel, localization, favorite filter, and network/browser utilities used by both Pixiv and X.
 
-The next stages are to adopt Core in Pixiv, add a Weibo app, and display post hashtags in the preview.
+The next stages are to add a Weibo app and display post hashtags in the preview.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -33,15 +33,3 @@ From the default branch, open **Actions → Release → Run workflow**, select `
 ```sh
 node scripts/release.mjs --app x --version 0.1.1 --dry-run
 ```
-
-## Tampermonkey acceptance
-
-Install the locally built userscripts in Tampermonkey on Chrome and check the following on the live sites.
-
-- On the X home timeline and a profile’s `/media` tab, hover a multi-photo post. Check original images, pagination, Ctrl/Meta, and long press without link navigation.
-- Preview a liked post with like counts enabled. Check the filled heart and count, then turn counts off in Settings and confirm the badge disappears.
-- Open X Settings in two tabs. Save a change in one while keeping an unsaved edit in the other. Check that the second tab keeps its edit and adopts the saved setting.
-- Start an original download on X. Check steady progress past 30 seconds, timeout after 30 seconds without new bytes, and retry from another tab.
-- On an X `/media` tab, run **Hide liked posts**, scroll to load more tiles, then run it again. Check that new liked tiles are hidden on the second click and previously hidden tiles stay hidden. Navigate away and check that the filter button disappears.
-- Open a `pbs.twimg.com/media/…` image directly. Check preview and Settings and confirm that the download and filter buttons are hidden.
-- On Pixiv, check illustration, manga, and Ugoira previews, bookmark sorting, original downloads, hidden favorites, local tags, and the settings panel.

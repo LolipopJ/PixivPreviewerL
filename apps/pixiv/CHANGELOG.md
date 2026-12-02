@@ -9,10 +9,27 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 ### Added
 
 - Build and publish Pixiv from the manual GitHub Actions workflow using its own version, update URL, and pixiv-prefixed release tag.
+- Add the **Show bookmark count** (`showFavoriteCount`) setting to control bookmark count badges in hover previews while keeping `R-18`/`R-18G`, Ugoira, and AI badges visible.
+- Isolate script version metadata under the dedicated storage key `pixiv-previewer-l.internal.version`.
 
 ### Changed
 
-- Move the Pixiv source, distributable, and regression check to the Pixiv workspace app.
+- Migrate Pixiv UI host, vertical dock, settings storage/panel, 8-locale i18n, original-image download manager/panel, on-demand favorite filter, hover preview engine (including direct and late-detected Ugoira custom rendering and full-span 4-direction positioning), and `/ajax/search/top/<tag>` network interception to `@previewer/core`.
+- Render the Shadow DOM vertical dock (`right: 28px`, `bottom: 96px`), settings panel, and upgrade notice without jQuery across all matched `www.pixiv.net` pages; hide-favorites now operates one-way per click on every matched page.
+- Replace `downloadHeartbeatMs` and `downloadOwnerTimeoutMs` with `downloadStallTimeoutMs` (default `30s`), keeping `downloadProgressPersistMs <= downloadStallTimeoutMs`.
+- Switch `IllustSortOrder` from numeric enum values to `"bookmark"` / `"date"` string values.
+- Use batch userscript storage APIs for settings, local tags, and download records.
+
+### Removed
+
+- Remove legacy toolbar probing (`#pp-toolbar`, `._toolmenu`, `toolbarProbeIntervalMs`, `toolbarProbeMaxAttempts`) and duplicate Pixiv preview, download, settings, debounce, and event helpers.
+- **Breaking:** Drop legacy storage compatibility and migrations for `PIXIV_PREVIEWER_L_SETTINGS` and `pp-downloads`; existing Pixiv settings and download history reset to defaults under `@previewer/core` per-key storage.
+
+### Fixed
+
+- Keep the current image, page number, and preview size when a gallery page fails to load, and show a retry button for that page.
+- Keep subdirectory downloads active across tabs while Tampermonkey writes the file.
+- Link the upgrade notice to the Pixiv changelog in the workspace.
 
 ## [1.10.2] - 2026-11-30
 

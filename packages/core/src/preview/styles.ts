@@ -1,54 +1,110 @@
 export const previewStyle = `
   .hover-preview {
-    position: absolute;
-    overflow: hidden;
-    isolation: isolate;
+    position: fixed;
+    z-index: 999999;
+    box-sizing: content-box;
+    border: 2px solid rgb(0, 150, 250);
     border-radius: 8px;
-    box-shadow: var(--ui-shadow);
-    background: var(--ui-surface);
+    background: rgba(31, 31, 31, 0.8);
+    backdrop-filter: blur(4px);
+    text-align: center;
     pointer-events: none;
   }
   .hover-preview.interactive { pointer-events: auto; }
   .preview-stage, .preview-custom { width: 100%; height: 100%; }
-  .preview-stage > img { display: block; width: 100%; height: 100%; object-fit: contain; }
-  .preview-loading {
+  .preview-stage > img, .preview-custom > canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 8px;
+  }
+  .preview-spinner > svg {
+    display: block;
+    box-sizing: border-box;
+    padding: 12px;
+    animation: pp-spin 1s linear infinite;
+  }
+  .preview-loading[data-overlay="true"] {
     position: absolute;
     inset: 0;
-    display: grid;
-    place-items: center;
-    backdrop-filter: blur(10px);
-    background: #161d2860;
-    color: white;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    background: rgba(31, 31, 31, 0.32);
+    backdrop-filter: blur(4px);
     pointer-events: none;
   }
-  .preview-top-left, .preview-top-right, .preview-meta {
-    position: absolute;
-    top: 6px;
-    display: flex;
-    gap: 4px;
-    align-items: center;
-  }
-  .preview-top-left { left: 6px; max-width: 46%; }
-  .preview-meta { position: static; flex-wrap: wrap; }
-  .preview-top-right { right: 6px; max-width: 54%; }
-  .preview-badge, .preview-top-right button {
+  .preview-retry {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    padding: 6px;
     border: 0;
-    border-radius: 6px;
-    padding: 2px 5px;
-    background: #111a27dd;
-    color: #fff;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.6);
+    color: rgb(245, 245, 245);
+    cursor: pointer;
+  }
+  .preview-retry > svg { width: 100%; height: 100%; }
+  .preview-retry:focus-visible { outline: 2px solid rgb(0, 150, 250); }
+  .hover-preview.interactive .preview-retry { pointer-events: auto; }
+  .preview-header {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    padding: 5px;
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    z-index: 2;
+  }
+  .preview-meta {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    margin-right: auto;
+  }
+  .preview-badge {
+    box-sizing: border-box;
+    height: 20px;
+    border-radius: 12px;
+    color: rgb(245, 245, 245);
+    background: rgba(0, 0, 0, 0.32);
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1;
+    font-weight: bold;
+    padding: 3px 6px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
     white-space: nowrap;
   }
-  .preview-badge[data-tone="accent"] { color: #a1d7ff; }
-  .preview-badge[data-tone="danger"] { color: #ffa2be; }
-  .preview-badge[data-tone="info"] { color: #abe8ce; }
+  button.preview-badge { border: 0; cursor: pointer; }
+  .preview-badge[data-downloading="true"] {
+    pointer-events: none;
+    background-image: linear-gradient(to right, rgba(0, 150, 250, 0.28), rgba(0, 150, 250, 0.28));
+    background-repeat: no-repeat;
+  }
   .preview-press-ring {
-    position: absolute;
-    width: 30px;
-    height: 30px;
-    border-radius: 50%;
-    transform: translate(-50%, -50%);
-    -webkit-mask-image: radial-gradient(transparent 55%, #000 58%);
-    mask-image: radial-gradient(transparent 55%, #000 58%);
+    position: fixed;
+    width: 32px;
+    height: 32px;
+    z-index: 1000000;
+    pointer-events: none;
+  }
+  .preview-press-ring:not([hidden]) circle:last-child {
+    animation: pp-one-handed-progress var(--hold-duration) linear forwards;
+  }
+  @keyframes pp-spin {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+  }
+  @keyframes pp-one-handed-progress {
+    to { stroke-dashoffset: 0; }
   }
 `;

@@ -7,13 +7,23 @@ test("resolves the page locale and honors an explicit language", () => {
   assert.equal(resolveLanguage("auto", "zh-TW"), "zh-CN");
   assert.equal(resolveLanguage("auto", "es"), "en");
   assert.equal(resolveLanguage("en", "zh-CN"), "en");
+  const withTraditional = ["en", "zh-CN", "zh-TW"];
+  assert.equal(resolveLanguage("auto", "zh-TW", withTraditional), "zh-TW");
+  assert.equal(resolveLanguage("auto", "zh-Hant", withTraditional), "zh-TW");
+  assert.equal(resolveLanguage("auto", "zh-HK", withTraditional), "zh-TW");
+  assert.equal(resolveLanguage("auto", "zh-MO", withTraditional), "zh-TW");
+  assert.equal(resolveLanguage("auto", "zh_TW", withTraditional), "zh-TW");
+  assert.equal(resolveLanguage("auto", "zh-Hans-TW", withTraditional), "zh-CN");
 });
 
-test("updates subscribers and uses each platform's wording", () => {
+test("updates subscribers, formats placeholders, and uses each platform's wording", () => {
   const x = createI18n("en", { "zh-CN": { favorite: "喜欢" } }, () => "zh-CN");
   const weibo = createI18n(
     "auto",
-    { "zh-CN": { favorite: "点赞" } },
+    {
+      en: { greeting: "Hello %1 (%2)" },
+      "zh-CN": { favorite: "点赞", greeting: "你好 %1（%2）" },
+    },
     () => "zh-CN"
   );
   const changes = [];
@@ -22,4 +32,5 @@ test("updates subscribers and uses each platform's wording", () => {
   x.setLanguage("auto");
   assert.deepEqual(changes, ["喜欢"]);
   assert.equal(weibo.t("favorite"), "点赞");
+  assert.equal(weibo.format("greeting", "Pixiv", 42), "你好 Pixiv（42）");
 });

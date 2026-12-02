@@ -43,6 +43,11 @@ const zh = {
   sort_sorting: "正在对筛选结果排序…",
   preview_original: "原图",
   preview_ugoira: "动图",
+  preview_previous: "上一张",
+  preview_next: "下一张",
+  preview_loading: "正在加载…",
+  preview_failed: "加载失败",
+  preview_favorite: "收藏",
   artwork_aiGenerated: "AI 生成",
   artwork_aiAssisted: "AI 辅助",
 
@@ -65,6 +70,11 @@ const zh = {
   download_downloadingHere: "下载中 %1",
   download_downloadingElsewhere: "其他标签页下载中 %1",
   download_completed: "已下载",
+  download_retryable: "待重试",
+  download_cancel: "取消",
+  download_retryBtn: "重试",
+  download_removeBtn: "移除",
+  download_retryAll: "全部重试",
   download_interrupted: "下载已中断，点击重试重新下载",
   download_failed: "下载失败：%1",
   download_errorNetwork: "网络错误",
@@ -144,6 +154,9 @@ const zh = {
   settings_field_enablePreview_desc: "关闭后停止弹出作品与动图预览",
   settings_field_enableAnimePreview_label: "预览动图",
   settings_field_enableAnimePreview_desc: "受“启用作品预览”总开关约束",
+  settings_field_showFavoriteCount_label: "显示收藏数",
+  settings_field_showFavoriteCount_desc:
+    "在预览窗口左上角显示作品收藏数及收藏状态",
   settings_field_previewDelay_label: "悬停延迟",
   settings_field_previewDelay_desc: "鼠标悬停在图片上到显示预览窗口的等待时长",
   settings_field_linkBlank_label: "在新标签页打开作品",
@@ -243,13 +256,10 @@ const zh = {
     "后续记录写入或更新时淘汰超出上限的旧失败/中断记录",
   settings_field_downloadProgressPersistMs_label: "进度持久化间隔",
   settings_field_downloadProgressPersistMs_desc:
-    "下载进度写入共享存储的最小间隔（不能大于心跳间隔）",
-  settings_field_downloadHeartbeatMs_label: "下载心跳间隔",
-  settings_field_downloadHeartbeatMs_desc:
-    "刷新活动下载存活时间与检查失联的间隔（必须小于失联判定时间）",
-  settings_field_downloadOwnerTimeoutMs_label: "下载失联判定时间",
-  settings_field_downloadOwnerTimeoutMs_desc:
-    "超过该时长未更新状态的活动下载视为已中断（必须大于心跳间隔）",
+    "下载进度写入共享存储的最小间隔（不能大于进度停滞超时）",
+  settings_field_downloadStallTimeoutMs_label: "进度停滞超时",
+  settings_field_downloadStallTimeoutMs_desc:
+    "连续超过该时长无新字节进度时自动中止下载并标记为可重试",
 
   settings_field_requestRetryIntervalMs_label: "请求重试间隔",
   settings_field_requestRetryIntervalMs_desc: "每次重试等待时间（最短 1 秒）",
@@ -275,12 +285,6 @@ const zh = {
   settings_field_domProbeIntervalMs_desc: "等待页面异步节点渲染的探测间隔",
   settings_field_domProbeMaxAttempts_label: "通用 DOM 探测次数",
   settings_field_domProbeMaxAttempts_desc: "包含首次探测在内的最大尝试次数",
-  settings_field_toolbarProbeIntervalMs_label: "工具栏探测间隔",
-  settings_field_toolbarProbeIntervalMs_desc:
-    "等待页面自带工具栏渲染的探测间隔",
-  settings_field_toolbarProbeMaxAttempts_label: "工具栏探测次数",
-  settings_field_toolbarProbeMaxAttempts_desc:
-    "等待页面自带工具栏的最大尝试次数",
   settings_field_localTagRenderDebounceMs_label: "标签界面更新防抖",
   settings_field_localTagRenderDebounceMs_desc:
     "DOM 变动后刷新本地标签入口的防抖延迟",
@@ -297,9 +301,9 @@ const zh = {
   settings_err_positive: "必须大于 0",
   settings_err_nonNegative: "不能小于 0",
   settings_err_min: "不能小于 %1",
+  settings_err_max: "不能大于 %1",
   settings_err_option: "请选择有效的选项",
-  settings_err_progressExceedsHeartbeat: "不能大于下载心跳间隔",
-  settings_err_timeoutNotGreaterThanHeartbeat: "必须大于下载心跳间隔",
+  settings_err_progressExceedsStallTimeout: "不能大于进度停滞超时",
 };
 
 export type Messages = typeof zh;

@@ -1,8 +1,9 @@
-type Value = string | number | boolean;
+type Value = string | number | boolean | null;
 type Values = Record<string, Value>;
 type FieldInfo = {
   key: string;
   label?: string;
+  description?: string;
   group?: string;
   section?: "common" | "advanced";
 };
@@ -11,12 +12,18 @@ export type SettingField = FieldInfo &
   (
     | {
         kind: "number";
-        defaultValue: number;
+        defaultValue: number | null;
         min?: number;
+        exclusiveMin?: number;
         max?: number;
+        integer?: boolean;
+        scale?: number;
+        allowNullUnlimited?: boolean;
         unit?: string;
+        placeholder?: string;
       }
     | { kind: "boolean"; defaultValue: boolean }
+    | { kind: "text"; defaultValue: string; placeholder?: string }
     | {
         kind: "select";
         defaultValue: string;
@@ -24,36 +31,134 @@ export type SettingField = FieldInfo &
       }
   );
 
-type Settings<Fields extends readonly SettingField[]> = {
-  [Field in Fields[number] as Field["key"]]: Field extends { kind: "number" }
+type FieldValue<Field extends SettingField> = Field extends {
+  kind: "number";
+  allowNullUnlimited: true;
+}
+  ? number | null
+  : Field extends { kind: "number" }
     ? number
     : Field extends { kind: "boolean" }
       ? boolean
-      : string;
+      : Field extends {
+            kind: "select";
+            options: readonly { value: infer OptionValue extends string }[];
+          }
+        ? OptionValue
+        : string;
+
+type Settings<Fields extends readonly SettingField[]> = {
+  [Field in Fields[number] as Field["key"]]: FieldValue<Field>;
 };
 
-function parsed(field: SettingField, value: unknown): Value | undefined {
-  if (field.kind === "boolean")
-    return typeof value === "boolean" ? value : undefined;
-  if (field.kind === "select") {
-    return field.options.find((option) => option.value === value)?.value;
+export type SettingsChangeSource = "local" | "remote";
+
+export type SettingsListener<Fields extends readonly SettingField[]> = (
+  next: Readonly<Settings<Fields>>,
+  prev: Readonly<Settings<Fields>>,
+  source: SettingsChangeSource
+) => void;
+
+type ParsedFieldResult =
+  { ok: true; value: Value } | { ok: false; error: string };
+
+function parseField(
+  field: SettingField,
+  value: unknown,
+  isUnlimited?: (raw: string) => boolean
+): ParsedFieldResult {
+  if (field.kind === "boolean") {
+    return typeof value === "boolean"
+      ? { ok: true, value }
+      : { ok: false, error: "errOption" };
   }
-  const number =
-    typeof value === "string" && value.trim() !== "" ? Number(value) : value;
-  if (
-    typeof number === "number" &&
-    Number.isFinite(number) &&
-    (field.min === undefined || number >= field.min) &&
-    (field.max === undefined || number <= field.max)
-  )
-    return number;
+  if (field.kind === "text") {
+    return typeof value === "string"
+      ? { ok: true, value }
+      : { ok: false, error: "errRequired" };
+  }
+  if (field.kind === "select") {
+    const match = field.options.find((option) => option.value === value);
+    return match
+      ? { ok: true, value: match.value }
+      : { ok: false, error: "errOption" };
+  }
+
+  if (value === null) {
+    return field.allowNullUnlimited
+      ? { ok: true, value: null }
+      : { ok: false, error: "errRequired" };
+  }
+
+  let numberValue: number;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed || (field.allowNullUnlimited && isUnlimited?.(trimmed))) {
+      return field.allowNullUnlimited
+        ? { ok: true, value: null }
+        : { ok: false, error: "errRequired" };
+    }
+    const raw = Number(trimmed);
+    if (!Number.isFinite(raw)) {
+      return { ok: false, error: "errNumber" };
+    }
+    const scale = field.scale ?? 1;
+    numberValue = Number((raw * scale).toPrecision(12));
+  } else if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      return { ok: false, error: "errNumber" };
+    }
+    numberValue = value;
+  } else {
+    return { ok: false, error: "errNumber" };
+  }
+
+  if (field.integer && !Number.isInteger(numberValue)) {
+    return { ok: false, error: "errInteger" };
+  }
+  if (field.exclusiveMin !== undefined && numberValue <= field.exclusiveMin) {
+    return {
+      ok: false,
+      error: field.exclusiveMin === 0 ? "errPositive" : "errMin",
+    };
+  }
+  if (field.min !== undefined && numberValue < field.min) {
+    return {
+      ok: false,
+      error: field.min === 0 ? "errNonNegative" : "errMin",
+    };
+  }
+  if (field.max !== undefined && numberValue > field.max) {
+    return { ok: false, error: "errMax" };
+  }
+
+  return { ok: true, value: numberValue };
+}
+
+export function formatSettingInput(
+  field: SettingField,
+  value: unknown
+): boolean | string {
+  if (field.kind === "boolean") {
+    return Boolean(value);
+  }
+  if (field.kind === "number") {
+    if (value === null) return "";
+    if (typeof value === "number") {
+      const scale = field.scale ?? 1;
+      return String(Number((value / scale).toPrecision(12)));
+    }
+    return String(value ?? "");
+  }
+  return String(value ?? "");
 }
 
 export function composeSettingsSchema<
   const Fields extends readonly SettingField[],
 >(
   fields: Fields,
-  crossValidate?: (value: Readonly<Settings<Fields>>) => Record<string, string>
+  crossValidate?: (value: Readonly<Settings<Fields>>) => Record<string, string>,
+  isUnlimited?: (raw: string) => boolean
 ) {
   const entries = fields.map(
     (field) => [field.key, field.defaultValue] as const
@@ -71,25 +176,33 @@ export function composeSettingsSchema<
   return {
     fields,
     defaults,
+    isUnlimited,
     read(values: Record<string, unknown>) {
       return Object.freeze(
         Object.fromEntries(
-          fields.map((field) => [
-            field.key,
-            parsed(field, values[field.key]) ?? field.defaultValue,
-          ])
+          fields.map((field) => {
+            const parsedValue = parseField(
+              field,
+              values[field.key],
+              isUnlimited
+            );
+            return [
+              field.key,
+              parsedValue.ok ? parsedValue.value : field.defaultValue,
+            ];
+          })
         )
       ) as Readonly<Settings<Fields>>;
     },
     validate(input: Record<string, unknown>) {
-      const numbersAndChoices: Values = {};
+      const parsedValues: Values = {};
       let errors: Record<string, string> = {};
       for (const field of fields) {
-        const value = parsed(field, input[field.key]);
-        if (value === undefined) errors[field.key] = "invalid";
-        else numbersAndChoices[field.key] = value;
+        const parsedValue = parseField(field, input[field.key], isUnlimited);
+        if (!parsedValue.ok) errors[field.key] = parsedValue.error;
+        else parsedValues[field.key] = parsedValue.value;
       }
-      const values = numbersAndChoices as Readonly<Settings<Fields>>;
+      const values = parsedValues as Readonly<Settings<Fields>>;
       if (!Object.keys(errors).length && crossValidate)
         errors = crossValidate(values);
       return Object.keys(errors).length
@@ -106,7 +219,7 @@ export function createSettingsStore<Fields extends readonly SettingField[]>(
   const prefix = namespace + ".setting.";
   const changed = namespace + ".settings.changed";
   const paths = schema.fields.map(({ key }) => prefix + key);
-  const listeners = new Set<() => void>();
+  const listeners = new Set<SettingsListener<Fields>>();
 
   function read() {
     const stored = GM_getValues<Record<string, unknown>>(paths);
@@ -121,7 +234,8 @@ export function createSettingsStore<Fields extends readonly SettingField[]>(
   const at = (values: Readonly<Settings<Fields>>, key: string) =>
     values[key as keyof Settings<Fields>] as Value;
   let current = read();
-  function refresh() {
+  let lastChangeId: string | undefined;
+  function refresh(source: SettingsChangeSource) {
     const next = read();
     if (
       schema.fields.every(({ key }) =>
@@ -129,12 +243,13 @@ export function createSettingsStore<Fields extends readonly SettingField[]>(
       )
     )
       return;
+    const prev = current;
     current = next;
-    for (const listener of listeners) listener();
+    for (const listener of listeners) listener(next, prev, source);
   }
 
-  GM_addValueChangeListener(changed, (_key, _old, _new, remote) => {
-    if (remote) refresh();
+  GM_addValueChangeListener(changed, (_key, _old, newValue, remote) => {
+    if (remote && newValue !== lastChangeId) refresh("remote");
   });
 
   function draft() {
@@ -146,13 +261,36 @@ export function createSettingsStore<Fields extends readonly SettingField[]>(
       set(key: string, value: unknown) {
         const field = fieldsByKey.get(key);
         if (!field) return;
-        if (Object.is(parsed(field, value), at(current, key))) {
+        const parsedValue = parseField(field, value, schema.isUnlimited);
+        if (parsedValue.ok && Object.is(parsedValue.value, at(current, key))) {
           edits.delete(key);
         } else {
           edits.set(key, value);
         }
       },
-      dirty: (key: string) => edits.has(key),
+      dirty(key: string) {
+        if (!edits.has(key)) return false;
+        const field = fieldsByKey.get(key);
+        if (!field) return false;
+        const parsedValue = parseField(
+          field,
+          edits.get(key),
+          schema.isUnlimited
+        );
+        return (
+          !parsedValue.ok || !Object.is(parsedValue.value, at(current, key))
+        );
+      },
+      isDefault(key: string) {
+        const field = fieldsByKey.get(key);
+        if (!field) return false;
+        const currentDraft = edits.has(key) ? edits.get(key) : at(current, key);
+        const parsedValue = parseField(field, currentDraft, schema.isUnlimited);
+        return (
+          parsedValue.ok &&
+          Object.is(parsedValue.value, at(schema.defaults, key))
+        );
+      },
       restore(key: string) {
         if (Object.hasOwn(schema.defaults, key))
           edits.set(key, at(schema.defaults, key));
@@ -171,20 +309,19 @@ export function createSettingsStore<Fields extends readonly SettingField[]>(
           });
           if (!result.ok) return result;
           if (patch.size) {
-            GM_setValues(
-              Object.fromEntries(
-                Array.from(patch.keys(), (key) => [
-                  prefix + key,
-                  at(result.values, key),
-                ])
-              )
+            const stored = Object.fromEntries(
+              Array.from(patch.keys(), (key) => [
+                prefix + key,
+                at(result.values, key),
+              ])
             );
-            GM_setValue(changed, crypto.randomUUID());
+            lastChangeId = crypto.randomUUID();
+            GM_setValues({ ...stored, [changed]: lastChangeId });
           }
           for (const [key, value] of patch) {
             if (Object.is(edits.get(key), value)) edits.delete(key);
           }
-          refresh();
+          refresh("local");
           return { ok: true as const };
         });
       },
@@ -197,7 +334,7 @@ export function createSettingsStore<Fields extends readonly SettingField[]>(
     },
     fields: schema.fields,
     draft,
-    subscribe(listener: () => void) {
+    subscribe(listener: SettingsListener<Fields>) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);

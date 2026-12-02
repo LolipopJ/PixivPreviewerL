@@ -1,6 +1,6 @@
+import { getSettings } from "../adapters/settings";
 import type { IllustrationDetails } from "../types";
 import { iLog } from "../utils/logger";
-import { getSettings } from "../utils/setting";
 import {
   CACHE_DATE_INDEX,
   ILLUST_PAGES_CACHE_TABLE_KEY,

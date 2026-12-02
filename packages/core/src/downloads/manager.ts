@@ -17,18 +17,31 @@ export interface DownloadRecord extends DownloadInput {
   attempt: string;
   status: DownloadStatus;
   createdAt: number;
-  expiresAt: number;
+  completedAt?: number;
+  expiresAt: number | null;
   loaded: number;
   total: number | null;
   error?: "timeout" | "request";
 }
 
+type DynamicNumber = number | (() => number);
+
 interface Options {
   namespace: string;
   buildRequestOptions?: (record: DownloadRecord) => RequestPolicy;
   resolveRecordLink?: (record: DownloadRecord) => string | undefined;
-  stallTimeoutMs?: number;
-  historyLimit?: number;
+  stallTimeoutMs?: DynamicNumber;
+  progressPersistMs?: DynamicNumber;
+  completedLimit?: DynamicNumber;
+  retryableLimit?: DynamicNumber;
+  onDirectoryFallback?: (directory: string) => void;
+}
+
+function readNumber(value: DynamicNumber | undefined, fallback: number) {
+  const resolved = typeof value === "function" ? value() : value;
+  return typeof resolved === "number" && Number.isFinite(resolved)
+    ? resolved
+    : fallback;
 }
 
 export function isRetryable(record: DownloadRecord) {
@@ -61,19 +74,27 @@ function saveWithTampermonkey(blob: Blob, name: string, signal: AbortSignal) {
 async function saveOriginal(
   blob: Blob,
   record: DownloadRecord,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onDirectoryFallback?: (directory: string) => void
 ) {
-  if (record.directory && typeof GM_download === "function") {
-    try {
-      await saveWithTampermonkey(
-        blob,
-        record.directory + "/" + record.filename,
-        signal
-      );
-      return;
-    } catch {
-      if (signal.aborted) return;
+  if (record.directory) {
+    const canSaveToDirectory =
+      typeof GM_download === "function" &&
+      globalThis.GM_info?.downloadMode !== "native" &&
+      globalThis.GM_info?.downloadMode !== "disabled";
+    if (canSaveToDirectory) {
+      try {
+        await saveWithTampermonkey(
+          blob,
+          record.directory + "/" + record.filename,
+          signal
+        );
+        return;
+      } catch {
+        if (signal.aborted) return;
+      }
     }
+    onDirectoryFallback?.(record.directory);
   }
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -92,41 +113,65 @@ async function saveOriginal(
 export function createDownloadManager(options: Options) {
   const prefix = options.namespace + ".download.";
   const changed = options.namespace + ".downloads.changed";
-  const timeout = options.stallTimeoutMs ?? 30_000;
-  const historyLimit = options.historyLimit ?? 200;
+  const getStallTimeoutMs = () =>
+    Math.max(1, readNumber(options.stallTimeoutMs, 30_000));
+  const getProgressPersistMs = () =>
+    Math.max(0, readNumber(options.progressPersistMs, 250));
+  const getCompletedLimit = () =>
+    Math.max(0, Math.floor(readNumber(options.completedLimit, 200)));
+  const getRetryableLimit = () =>
+    Math.max(0, Math.floor(readNumber(options.retryableLimit, 200)));
   const active = new Map<
     string,
     (status: TerminalStatus, error?: DownloadRecord["error"]) => void
   >();
   const listeners = new Set<(records: DownloadRecord[]) => void>();
   let expiry: ReturnType<typeof setTimeout> | undefined;
+  let updateId = 0;
 
   const recordKey = (id: string) => prefix + id;
-  const read = (id: string) =>
-    GM_getValue<DownloadRecord | undefined>(recordKey(id));
-  const withStatus = (record: DownloadRecord): DownloadRecord =>
-    record.status === "downloading" && Date.now() >= record.expiresAt
+  const read = (id: string) => {
+    const key = recordKey(id);
+    return GM_getValues<Record<string, DownloadRecord | undefined>>([key])[key];
+  };
+  const withStatus = (
+    record: DownloadRecord,
+    locked = false
+  ): DownloadRecord =>
+    record.status === "downloading" &&
+    (record.expiresAt === null ? !locked : Date.now() >= record.expiresAt)
       ? { ...record, status: "interrupted" }
       : record;
 
-  function records() {
+  async function records() {
     const keys = GM_listValues().filter((key) => key.startsWith(prefix));
     if (!keys.length) return [];
-    return Object.values(
+    const snapshot = Object.values(
       GM_getValues<Record<string, DownloadRecord | undefined>>(keys)
-    )
-      .filter((record) => record !== undefined)
-      .map(withStatus)
+    ).filter((record) => record !== undefined);
+    const hasWrites = snapshot.some(
+      (record) => record.status === "downloading" && record.expiresAt === null
+    );
+    const held = hasWrites
+      ? new Set((await navigator.locks.query()).held?.map(({ name }) => name))
+      : undefined;
+    return snapshot
+      .map((record) => withStatus(record, held?.has(recordKey(record.id))))
       .sort((a, b) => b.createdAt - a.createdAt);
   }
 
-  function update() {
+  async function update() {
+    const id = ++updateId;
     clearTimeout(expiry);
     if (!listeners.size) return;
-    const snapshot = records();
+    const snapshot = await records();
+    if (id !== updateId || !listeners.size) return;
+    const nextLockCheck = Date.now() + 1_000;
     const next = snapshot.reduce(
       (min, record) =>
-        record.status === "downloading" ? Math.min(min, record.expiresAt) : min,
+        record.status === "downloading"
+          ? Math.min(min, record.expiresAt ?? nextLockCheck)
+          : min,
       Infinity
     );
     if (Number.isFinite(next))
@@ -139,11 +184,11 @@ export function createDownloadManager(options: Options) {
       [recordKey(record.id)]: { ...record },
       [changed]: crypto.randomUUID(),
     });
-    update();
+    void update();
   }
 
   GM_addValueChangeListener(changed, (_key, _old, _new, remote) => {
-    if (remote) update();
+    if (remote) void update();
   });
 
   function transfer(
@@ -167,7 +212,13 @@ export function createDownloadManager(options: Options) {
         active.delete(record.id);
         try {
           if (owned) {
-            const result = { ...record, status, error };
+            const result: DownloadRecord = {
+              ...record,
+              status,
+              error,
+              completedAt:
+                status === "completed" ? Date.now() : record.completedAt,
+            };
             write(result);
             progress?.(result);
           }
@@ -187,7 +238,10 @@ export function createDownloadManager(options: Options) {
 
       function resetTimer() {
         clearTimeout(timer);
-        timer = setTimeout(() => stop("failed", "timeout"), timeout);
+        timer = setTimeout(
+          () => stop("failed", "timeout"),
+          getStallTimeoutMs()
+        );
       }
 
       active.set(record.id, stop);
@@ -203,9 +257,9 @@ export function createDownloadManager(options: Options) {
             const now = Date.now();
             record.loaded = loaded;
             record.total = total;
-            record.expiresAt = now + timeout + 5_000;
+            record.expiresAt = now + getStallTimeoutMs() + 5_000;
             resetTimer();
-            if (now - persisted >= 250) {
+            if (now - persisted >= getProgressPersistMs()) {
               persisted = now;
               write(record);
             }
@@ -216,13 +270,28 @@ export function createDownloadManager(options: Options) {
         void request.promise
           .then(async (blob) => {
             if (!owns()) return;
-            if (!(blob instanceof Blob) || !blob.type.startsWith("image/")) {
+            if (
+              !(blob instanceof Blob) ||
+              (blob.type &&
+                !blob.type.startsWith("image/") &&
+                blob.type !== "application/octet-stream")
+            ) {
               finish("failed", "request");
               return;
             }
             clearTimeout(timer);
-            await saveOriginal(blob, record, saveSignal.signal);
             record.loaded = record.total = blob.size;
+            if (record.directory) {
+              // The record's lock stays held while Tampermonkey writes to disk.
+              record.expiresAt = null;
+              write(record);
+            }
+            await saveOriginal(
+              blob,
+              record,
+              saveSignal.signal,
+              options.onDirectoryFallback
+            );
             finish("completed");
           })
           .catch(() => finish("failed", "request"));
@@ -247,16 +316,27 @@ export function createDownloadManager(options: Options) {
               withStatus(stored).status !== record.status
             )
               return false;
-            GM_deleteValue(recordKey(record.id));
+            GM_deleteValues([recordKey(record.id)]);
             return true;
           }
         )
       )
     );
     if (removed.includes(true)) {
-      GM_setValue(changed, crypto.randomUUID());
-      update();
+      GM_setValues({ [changed]: crypto.randomUUID() });
+      void update();
     }
+  }
+
+  async function trimHistory() {
+    const snapshot = await records();
+    const excess = [
+      ...snapshot
+        .filter((record) => record.status === "completed")
+        .slice(getCompletedLimit()),
+      ...snapshot.filter(isRetryable).slice(getRetryableLimit()),
+    ];
+    if (excess.length) await forget(excess);
   }
 
   async function start(
@@ -278,28 +358,27 @@ export function createDownloadManager(options: Options) {
           return;
         const photo = input ?? previous!;
         const now = Date.now();
-        return transfer(
+        const pending = transfer(
           {
             ...photo,
             id,
             status: "downloading",
             attempt: crypto.randomUUID(),
             createdAt: now,
-            expiresAt: now + timeout + 5_000,
+            completedAt: undefined,
+            expiresAt: now + getStallTimeoutMs() + 5_000,
             loaded: 0,
             total: null,
             error: undefined,
           },
           progress
         );
+        void trimHistory();
+        return pending;
       }
     );
     if (result) {
-      const matches =
-        result === "completed"
-          ? (record: DownloadRecord) => record.status === "completed"
-          : isRetryable;
-      await forget(records().filter(matches).slice(historyLimit));
+      await trimHistory();
     }
     return result;
   }
@@ -324,9 +403,9 @@ export function createDownloadManager(options: Options) {
     retry: (id: string) => start(id),
     isLocal: (id: string) => active.has(id),
     cancel: (id: string) => active.get(id)?.("cancelled"),
-    remove(group: "completed" | "retryable", id?: string) {
+    async remove(group: "completed" | "retryable", id?: string) {
       return forget(
-        records().filter(
+        (await records()).filter(
           (record) =>
             (!id || record.id === id) &&
             (group === "completed"
@@ -338,7 +417,7 @@ export function createDownloadManager(options: Options) {
     resolveRecordLink: options.resolveRecordLink,
     subscribe(listener: (records: DownloadRecord[]) => void) {
       listeners.add(listener);
-      update();
+      void update();
       return () => {
         listeners.delete(listener);
         if (!listeners.size) clearTimeout(expiry);
