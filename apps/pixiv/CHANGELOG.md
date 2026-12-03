@@ -8,7 +8,8 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ### Added
 
-- Show artwork tags in the hover preview header.
+- Make the bookmark count badge in the hover preview toggle the artwork bookmark and update its count, state, and color.
+- Pre-size hover previews from cached artwork page dimensions before the original image finishes loading.
 - Build and publish Pixiv from the manual GitHub Actions workflow using its own version, update URL, and pixiv-prefixed release tag.
 - Add the **Show bookmark count** (`showFavoriteCount`) setting to control bookmark count badges in hover previews while keeping `R-18`/`R-18G`, Ugoira, and AI badges visible.
 - Isolate script version metadata under the dedicated storage key `pixiv-previewer-l.internal.version`.
@@ -16,6 +17,9 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ### Changed
 
+- Hide artwork tag rows in the hover preview for now and keep rating, Ugoira, AI, and bookmark badges.
+- Limit original-image downloads, including **Retry failed**, to five concurrent transfers.
+- Store artwork page dimensions in the IndexedDB page cache and recreate the cache with schema version 3.
 - Reuse shared async, DOM, formatting, logging, navigation, and object utilities from `@previewer/core`, and remove unused Pixiv helper modules.
 - Pass resolved artwork details through the preview engine's gallery context instead of adapter-side caches.
 - Migrate Pixiv UI host, vertical dock, settings storage/panel, 8-locale i18n, original-image download manager/panel, on-demand favorite filter, hover preview engine (including direct and late-detected Ugoira custom rendering and full-span 4-direction positioning), and `/ajax/search/top/<tag>` network interception to `@previewer/core`.
@@ -32,6 +36,8 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ### Fixed
 
+- Place the loading preview on the side with the most space instead of always right of the cursor, so it expands toward the final preview.
+- Keep preview movement smooth during image loading by removing backdrop blur and coalescing layout updates.
 - Keep the current image, page number, and preview size when a gallery page fails to load, and show a retry button for that page.
 - Keep subdirectory downloads active across tabs while Tampermonkey writes the file.
 - Link the upgrade notice to the Pixiv changelog in the workspace.
@@ -39,7 +45,6 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 - Preserve literal author names on sorted cards and encode search terms in sorting requests.
 - Download the selected gallery page while its preview image is loading or unavailable.
 - Start original-image downloads immediately and only apply the rating-based subdirectory when artwork details have already arrived, so a pending details request no longer holds up the download.
-- Retry failed downloads in batches of five.
 - Apply artwork cache invalidation and deleted-artwork links after in-site navigation.
 - Cancel outstanding ZIP requests when an Ugoira preview closes.
 - Enforce artwork detail and page cache limits during browsing.

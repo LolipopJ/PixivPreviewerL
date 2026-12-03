@@ -18,15 +18,23 @@
 - **THEN** Dock 中的排序与下一页按钮 SHALL 随路由状态自动显示或隐藏，且不影响下载与隐藏已收藏按钮
 
 ### Requirement: Pixiv preview adapter with metadata and Ugoira custom renderer
-Pixiv 预览适配 SHALL 通过 `@previewer/core/preview` 提供 `/artworks/<id>(#<page>)` 作品悬浮预览，支持内存与 IndexedDB 分页缓存及异步加载占位窗、URL `#page` 锚点优先于页码记忆、动态 `previewPreloadCount` 预加载与派生解码缓存、非阻塞 `loadMeta` 渲染 R-18/R-18G/动图/AI 徽章、分档配色收藏数（受 `showFavoriteCount` 控制）与作品标签链接，并以纯 DOM 管理新标签页打开属性。
+Pixiv 预览适配 SHALL 通过 `@previewer/core/preview` 提供 `/artworks/<id>(#<page>)` 作品悬浮预览，始终启用按作品记忆上次页码，支持内存与 IndexedDB 分页缓存（缓存原始宽高用于图片加载前预渲染窗口）及异步加载占位窗、URL `#page` 锚点优先于页码记忆、动态 `previewPreloadCount` 预加载与派生解码缓存、非阻塞 `loadMeta` 渲染 R-18/R-18G/动图/AI 徽章与分档配色收藏数（受 `showFavoriteCount` 控制），并允许点击收藏数徽章切换作品收藏；同时以纯 DOM 管理新标签页打开属性。
 
 #### Scenario: Prioritize URL page anchor over remembered page
 - **WHEN** 用户悬停于带有 `#5` 页码锚点的多图作品链接（如从下载记录跳转）
 - **THEN** 预览窗口 SHALL 直接定位到第 5 页而非该作品此前记忆的其他页码
 
+#### Scenario: Pre-size preview from cached page dimensions
+- **WHEN** 作品分页接口或缓存已返回当前页的原始宽高，而原图尚未下载完成
+- **THEN** 预览窗口 SHALL 先按原始比例渲染尺寸，原图解码完成后再显示图像
+
+#### Scenario: Toggle bookmark from the favorite badge
+- **WHEN** 用户点击预览窗口左上角的收藏数徽章
+- **THEN** 适配器 SHALL 调用 Pixiv 收藏或取消收藏接口，并在成功后更新徽章计数、爱心状态与配色
+
 #### Scenario: Render graded favorite count and badges asynchronously
 - **WHEN** 作品分页链接就绪而详情接口稍后返回，且开启了显示收藏数
-- **THEN** 预览窗口 SHALL 先展示图像，待详情返回后在左上角补渲染对应分级配色收藏数、R-18/AI/动图徽章及可点击的作品标签
+- **THEN** 预览窗口 SHALL 先展示图像，待详情返回后在左上角补渲染对应分级配色收藏数及 R-18/AI/动图徽章
 
 ### Requirement: Ugoira playback through custom media hook
 Pixiv 动图预览 SHALL 通过预览引擎的 `renderCustomMedia` 扩展点挂载动图播放器，支持封面直出动图与详情返回后由静态封面无缝切换至动图 Canvas；进入动图渲染时 SHALL 隐藏分页计数与原图下载按钮，并在用户关闭动图预览开关时立即关闭正在加载或播放的动图窗口。

@@ -47,11 +47,13 @@ test("a profile media tile includes photos absent from the DOM", () => {
                           {
                             type: "photo",
                             media_url_https: media + "cover.jpg",
+                            original_info: { width: 1600, height: 900 },
                           },
                           {
                             type: "photo",
                             media_url_https: media + "last.png",
                             ext_alt_text: "Last photo",
+                            original_info: { width: 800, height: 600 },
                           },
                         ],
                       },
@@ -73,7 +75,11 @@ test("a profile media tile includes photos absent from the DOM", () => {
   );
   assert.equal(gallery.start, 1);
   assert.equal(gallery.photos[1].alt, "cover");
+  assert.equal(gallery.photos[1].width, 1600);
+  assert.equal(gallery.photos[1].height, 900);
   assert.equal(gallery.photos[2].alt, "Last photo");
+  assert.equal(gallery.photos[2].width, 800);
+  assert.equal(gallery.photos[2].height, 600);
 });
 
 test("a regular post still uses its ordered photo links", () => {

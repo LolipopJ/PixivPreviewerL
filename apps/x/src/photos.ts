@@ -12,6 +12,8 @@ export interface Photo {
   asset: string;
   format: string | undefined;
   alt: string;
+  width?: number;
+  height?: number;
 }
 
 interface Gallery {
@@ -24,12 +26,12 @@ interface MediaEntity {
   type: string;
   media_url_https?: string;
   ext_alt_text?: string;
+  original_info?: { width?: number; height?: number };
 }
 
 interface Tweet {
   favorited?: boolean;
   favorite_count?: number;
-  entities?: { hashtags?: { text?: string }[] };
   extended_entities?: { media?: MediaEntity[] };
 }
 
@@ -70,11 +72,31 @@ export function readPhoto(
   }
 }
 
+export function withDimensions(
+  photo: Photo,
+  width: number | undefined,
+  height: number | undefined
+): Photo {
+  return typeof width === "number" &&
+    typeof height === "number" &&
+    width > 0 &&
+    height > 0 &&
+    Number.isFinite(width) &&
+    Number.isFinite(height)
+    ? { ...photo, width, height }
+    : photo;
+}
+
 function readThumbnail(anchor: HTMLAnchorElement) {
   for (const image of anchor.querySelectorAll("img")) {
     const photo =
       readPhoto(image.src, image.alt) ?? readPhoto(image.currentSrc, image.alt);
-    if (photo) return photo;
+    if (photo)
+      return withDimensions(
+        photo,
+        image.naturalWidth || undefined,
+        image.naturalHeight || undefined
+      );
   }
 }
 
@@ -99,7 +121,15 @@ function readPostPhotos(anchor: HTMLAnchorElement, status: string) {
     const photo =
       item.type === "photo" &&
       readPhoto(item.media_url_https, item.ext_alt_text ?? "");
-    return photo ? [photo] : [];
+    return photo
+      ? [
+          withDimensions(
+            photo,
+            item.original_info?.width,
+            item.original_info?.height
+          ),
+        ]
+      : [];
   });
 }
 export function readGallery(
@@ -135,7 +165,16 @@ export function readGallery(
     const byAsset = new Map(
       Array.from(rendered, (photo) => [photo.asset, photo])
     );
-    const photos = postPhotos.map((photo) => byAsset.get(photo.asset) ?? photo);
+    const photos = postPhotos.map((photo) => {
+      const renderedPhoto = byAsset.get(photo.asset);
+      return renderedPhoto
+        ? withDimensions(
+            renderedPhoto,
+            photo.width ?? renderedPhoto.width,
+            photo.height ?? renderedPhoto.height
+          )
+        : photo;
+    });
     return { photos, start, rendered };
   }
 

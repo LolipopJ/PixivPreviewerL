@@ -2,7 +2,7 @@
 
 ## Purpose
 
-提供基于独立存储键与浏览器锁协调的跨标签原图下载引擎、基于实际下载进度的 30 秒停滞超时机制，以及固定于页面右下角的下载列表管理面板。
+提供基于独立存储键与浏览器锁协调的跨标签原图下载引擎、基于实际下载进度的 30 秒停滞超时机制、页面内最多 5 条并发传输的排队机制，以及固定于页面右下角的下载列表管理面板。
 
 ## Requirements
 
@@ -31,6 +31,17 @@
 #### Scenario: Owner tab closed interrupts download for other tabs
 - **WHEN** 正在下载的标签页被用户关闭（或触发卸载）
 - **THEN** 记录 SHALL 转为中断状态，其他已打开的标签页立即看到可重试操作
+
+### Requirement: Five concurrent transfers including batch retry
+下载引擎 SHALL 在同一页面内最多同时执行 5 条原图传输；超出并发上限的新建与重试任务 SHALL 按启动顺序排队，并在已占用槽位释放后继续；下载面板的「重试所有失败项」SHALL 复用同一队列一次提交全部失败任务，而不是预先分批等待。
+
+#### Scenario: Queue downloads beyond the concurrency limit
+- **WHEN** 用户连续发起 6 条原图下载且当前没有其他传输
+- **THEN** 引擎 SHALL 立即开始其中 5 条，并在任一槽位释放后再启动第 6 条
+
+#### Scenario: Retry all failed downloads through the same queue
+- **WHEN** 下载面板存在超过 5 条失败记录且用户点击「重试所有失败项」
+- **THEN** 引擎 SHALL 同时重试 5 条，其余失败记录保持待重试并在槽位释放后自动继续
 
 ### Requirement: Pluggable transport, save mode, and link resolution
 下载引擎 SHALL 允许平台配置请求头（如 `Referer`）或匿名模式、可选子目录保存路径（可用时通过 `GM_download` 保存至子目录并保留降级回退方案），以及自定义记录跳转链接解析；引擎 SHALL 按配置上限自动裁剪历史已完成和待重试记录而不影响进行中的下载。

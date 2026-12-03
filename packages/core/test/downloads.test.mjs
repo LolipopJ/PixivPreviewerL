@@ -242,3 +242,20 @@ test("supports dynamic stall timeout, dynamic limits, completedAt, empty MIME, a
     "timeout"
   );
 });
+
+test("starts at most five transfers and queues the rest", async () => {
+  const { pending, item } = arrange();
+  const manager = createDownloadManager({ namespace: "concurrency" });
+  const results = Array.from({ length: 6 }, (_, index) =>
+    manager.start(item("queued-" + index))
+  );
+  await Promise.resolve();
+  assert.equal(pending.length, 5);
+
+  pending[0].complete();
+  for (let index = 0; index < 20; index++) await Promise.resolve();
+  assert.equal(pending.length, 6);
+
+  for (let index = 1; index < 6; index++) pending[index].complete();
+  assert.deepEqual(await Promise.all(results), Array(6).fill("completed"));
+});

@@ -29,8 +29,12 @@ export interface IllustPagesCache {
   id: string;
   regularUrls: string[];
   originalUrls: string[];
+  widths: number[];
+  heights: number[];
   cacheDate: number;
 }
+
+export type IllustPages = Omit<IllustPagesCache, "id" | "cacheDate">;
 
 type IllustrationCacheTable =
   | typeof ILLUSTRATION_DETAILS_CACHE_TABLE_KEY
@@ -175,17 +179,16 @@ export const deleteCachedIllustrationDetails = (
   });
 };
 
-/** 缓存作品分页信息（图片访问链接） */
+/** 缓存作品分页信息（图片访问链接与原始尺寸） */
 export const cacheIllustPages = async (
   id: string,
-  urls: { regularUrls: string[]; originalUrls: string[] },
+  pages: IllustPages,
   now: number = Date.now()
 ): Promise<boolean> => {
   const saved = await runTransaction(ILLUST_PAGES_CACHE_TABLE_KEY, (store) => {
     const entry: IllustPagesCache = {
       id,
-      regularUrls: urls.regularUrls,
-      originalUrls: urls.originalUrls,
+      ...pages,
       cacheDate: now,
     };
     const request = store.put(entry);
@@ -204,7 +207,7 @@ export const cacheIllustPages = async (
 export const getCachedIllustPages = async (
   id: string,
   now: number = Date.now()
-): Promise<Omit<IllustPagesCache, "id" | "cacheDate"> | null> => {
+): Promise<IllustPages | null> => {
   const { illustPagesCacheTtlMs } = getSettings();
   const entry = await runRequest<IllustPagesCache | undefined>(
     ILLUST_PAGES_CACHE_TABLE_KEY,
@@ -223,6 +226,8 @@ export const getCachedIllustPages = async (
   return {
     regularUrls: entry.regularUrls,
     originalUrls: entry.originalUrls,
+    widths: entry.widths,
+    heights: entry.heights,
   };
 };
 

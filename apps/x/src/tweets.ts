@@ -2,14 +2,14 @@ import { createLru } from "@previewer/core/infra/lru";
 import { interceptNetwork } from "@previewer/core/infra/network-interceptor";
 
 import type { Photo } from "#photos";
-import { readPhoto } from "#photos";
+import { readPhoto, withDimensions } from "#photos";
 
 interface TweetRecord {
   id: string;
   favoriteCount?: number;
   favorited?: boolean;
+  likeOverride?: boolean;
   photos?: Photo[];
-  hashtags?: string[];
 }
 
 const watchedOperations = new Set([
@@ -72,14 +72,19 @@ function parse(node: Record<string, unknown>): TweetRecord | undefined {
         item.media_url_https,
         typeof item.ext_alt_text === "string" ? item.ext_alt_text : ""
       );
-      return photo ? [photo] : [];
-    });
-  }
-  const tags = object(legacy.entities)?.hashtags;
-  if (Array.isArray(tags)) {
-    tweet.hashtags = tags.flatMap((entry) => {
-      const text = object(entry)?.text;
-      return typeof text === "string" ? [text] : [];
+      if (!photo) return [];
+      const originalInfo = object(item.original_info);
+      return [
+        withDimensions(
+          photo,
+          typeof originalInfo?.width === "number"
+            ? originalInfo.width
+            : undefined,
+          typeof originalInfo?.height === "number"
+            ? originalInfo.height
+            : undefined
+        ),
+      ];
     });
   }
   return tweet;
@@ -89,6 +94,15 @@ export function createTweetIndex(capacity = 1_000) {
   const index = createLru<TweetRecord>(capacity);
   return {
     get: index.get,
+    setLike(id: string, favorited: boolean, favoriteCount: number) {
+      index.set(id, {
+        ...(index.get(id) ?? { id }),
+        id,
+        favorited,
+        favoriteCount,
+        likeOverride: true,
+      });
+    },
     add(payload: unknown) {
       const pending = [payload];
       while (pending.length) {

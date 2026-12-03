@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  calculateLoadingPosition,
   calculatePosition,
   createPreviewEngine,
   createPreviewSettings,
@@ -141,6 +142,33 @@ test("calculatePosition uses the original four-direction fit and cursor gap", ()
   });
 });
 
+test("calculateLoadingPosition places the loading window on the best side", () => {
+  assert.deepEqual(calculateLoadingPosition(100, 100, 1280, 800), {
+    left: 120,
+    top: 74,
+  });
+  assert.deepEqual(calculateLoadingPosition(1200, 400, 1280, 800), {
+    left: 1128,
+    top: 374,
+  });
+  assert.deepEqual(calculateLoadingPosition(640, 760, 1280, 800), {
+    left: 614,
+    top: 688,
+  });
+  assert.deepEqual(calculateLoadingPosition(10, 10, 1280, 800), {
+    left: 30,
+    top: 0,
+  });
+  assert.deepEqual(calculateLoadingPosition(100, 100, 1280, 800, 2000, 500), {
+    left: 74,
+    top: 120,
+  });
+  assert.deepEqual(calculateLoadingPosition(100, 100, 1280, 800, 500, 2000), {
+    left: 120,
+    top: 74,
+  });
+});
+
 test("getDecodedCacheCapacity and createPreviewSettings apply overrides", () => {
   assert.equal(getDecodedCacheCapacity(5), 10);
   assert.equal(getDecodedCacheCapacity(0), 2);
@@ -228,13 +256,14 @@ test("async resolveGallery shows loading placeholder immediately, explicitIndex 
           settingsListener = fn;
         },
         preloadCount: () => preloadCount,
+        rememberLastPage: () => true,
       }
     );
 
     const panel = host.root.children[0];
     const loading = panel.children[2];
     const meta = panel.children[3].children[0];
-    const counter = panel.children[3].children[2];
+    const counter = panel.children[3].children[1];
     const pageNumber = counter.children[0];
 
     const dispatchPointerMove = (target, clientX, clientY) => {
@@ -376,7 +405,7 @@ test("a page turn downloads the selected image while keeping the previous image 
 
     const panel = host.root.children[0];
     const [stage, , loading, header] = panel.children;
-    const [, , counter, download] = header.children;
+    const [, counter, download] = header.children;
     const width = panel.style.getPropertyValue("width");
     const height = panel.style.getPropertyValue("height");
     counter.dispatchEvent(new Event("click"));
@@ -504,7 +533,7 @@ test("renderCustomMedia supports direct and delayed transitions with cleanup and
     const stage = panel.children[0];
     const custom = panel.children[1];
     const header = panel.children[3];
-    const [, , counter, downloadBtn] = header.children;
+    const [, counter, downloadBtn] = header.children;
 
     const dispatchPointerMove = (target) => {
       const event = new Event("pointermove");
@@ -642,7 +671,7 @@ test("visible previews capture Ctrl/Meta wheel events away from the artwork", as
     assert.equal(wheel(1, outside, { ctrlKey: true }), true);
     assert.equal(wheel(1, outside, { ctrlKey: true }), true);
     assert.equal(wheel(-1, outside, { metaKey: true }), true);
-    const pageNumber = panel.children[3].children[2].children[0];
+    const pageNumber = panel.children[3].children[1].children[0];
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(pageNumber.textContent, "2/3");
     assert.equal(
@@ -656,7 +685,7 @@ test("visible previews capture Ctrl/Meta wheel events away from the artwork", as
   }
 });
 
-test("gallery context reaches loadMeta and download, and tags render as links", async () => {
+test("gallery context reaches loadMeta and download while tags stay hidden", async () => {
   const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
   try {
     const target = new FakeElement("a");
@@ -687,6 +716,7 @@ test("gallery context reaches loadMeta and download, and tags render as links", 
         loadMeta: (_target, _id, _signal, received) => {
           metaContext = received;
           return Promise.resolve({
+            badges: [{ text: "R-18" }],
             tags: [{ name: "art", href: "/tags/art" }, { name: "solo" }],
           });
         },
@@ -717,20 +747,259 @@ test("gallery context reaches loadMeta and download, and tags render as links", 
 
     const panel = host.root.children[0];
     const header = panel.children[3];
-    const tags = header.children[1];
-    assert.equal(tags.hidden, false);
-    assert.equal(tags.firstElementChild.getAttribute("aria-label"), "tags");
-    assert.equal(tags.firstElementChild.children.length, 2);
-    const [linked, plain] = tags.firstElementChild.children;
-    assert.equal(linked.firstElementChild.getAttribute("href"), "/tags/art");
-    assert.equal(linked.firstElementChild.textContent, "art");
-    assert.equal(plain.textContent, "solo");
+    const meta = header.children[0];
+    assert.equal(header.children.length, 3);
+    assert.equal(meta.children.length, 1);
+    assert.equal(meta.children[0].textContent, "R-18");
     assert.equal(metaContext, context);
 
-    header.children[3].dispatchEvent(new Event("click"));
+    header.children[2].dispatchEvent(new Event("click"));
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(downloadContext, context);
     assert.equal(downloadInput.url, "https://example.com/tag.png");
+  } finally {
+    restore();
+  }
+});
+
+test("rememberLastPage gates gallery page memory", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    let remember = true;
+    const target1 = new FakeElement("a");
+    target1.dataset.id = "first-target";
+    const target2 = new FakeElement("a");
+    target2.dataset.id = "second-target";
+    const engine = createPreviewEngine(
+      host,
+      {
+        findTarget: (element) =>
+          element === target1 || element === target2 ? element : null,
+        getTargetId: (element) => element.dataset.id ?? null,
+        resolveGallery: () => ({
+          id: "remembered",
+          items: [1, 2].map((page) => ({
+            originalUrl: "https://example.com/remember-" + page + ".png",
+            loadImage: async () =>
+              Object.assign(new FakeElement("img"), {
+                naturalWidth: 400,
+                naturalHeight: 300,
+              }),
+          })),
+        }),
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          overlayDelay: 0,
+          downloadNoticeMs: 1000,
+          showFavoriteCount: true,
+        }),
+        subscribeSettings() {},
+        rememberLastPage: () => remember,
+      }
+    );
+
+    function hover(target) {
+      const event = new Event("pointermove");
+      Object.assign(event, {
+        pointerType: "mouse",
+        clientX: 100,
+        clientY: 100,
+        ctrlKey: false,
+        metaKey: false,
+      });
+      Object.defineProperty(event, "target", { value: target });
+      doc.dispatchEvent(event);
+    }
+
+    const panel = host.root.children[0];
+    const counter = panel.children[3].children[1];
+
+    hover(target1);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    counter.dispatchEvent(new Event("click"));
+    assert.equal(counter.firstElementChild.textContent, "2/2");
+
+    engine.dismiss();
+    hover(target2);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(counter.firstElementChild.textContent, "2/2");
+
+    engine.dismiss();
+    remember = false;
+    hover(target2);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(counter.firstElementChild.textContent, "1/2");
+  } finally {
+    restore();
+  }
+});
+
+test("clicking the favorite badge delegates the toggle and updates its state", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    const context = { id: "context" };
+    let finishToggle;
+    let toggleInput;
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (element) => (element === target ? target : null),
+        getTargetId: () => "favorite",
+        resolveGallery: () => ({
+          id: "favorite",
+          context,
+          items: [
+            {
+              originalUrl: "https://example.com/favorite.png",
+              loadImage: async () =>
+                Object.assign(new FakeElement("img"), {
+                  naturalWidth: 400,
+                  naturalHeight: 300,
+                }),
+            },
+          ],
+        }),
+        loadMeta: () =>
+          Promise.resolve({
+            favorite: {
+              count: 5,
+              favorited: false,
+              background: "rgb(1, 2, 3)",
+            },
+          }),
+        toggleFavorite: (input) => {
+          toggleInput = input;
+          return new Promise((resolve) => (finishToggle = resolve));
+        },
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          overlayDelay: 0,
+          downloadNoticeMs: 1000,
+          showFavoriteCount: true,
+        }),
+        subscribeSettings() {},
+      }
+    );
+
+    const move = new Event("pointermove");
+    Object.assign(move, {
+      pointerType: "mouse",
+      clientX: 100,
+      clientY: 100,
+      ctrlKey: false,
+      metaKey: false,
+    });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const panel = host.root.children[0];
+    const meta = panel.children[3].children[0];
+    const badge = meta.children[0];
+    assert.equal(badge.textContent, "❤ 5");
+    assert.equal(badge.getAttribute("aria-pressed"), "false");
+
+    badge.dispatchEvent(new Event("click"));
+    const pendingBadge = meta.children[0];
+    assert.equal(pendingBadge.disabled, true);
+    assert.equal(pendingBadge.getAttribute("aria-busy"), "true");
+    assert.equal(toggleInput.context, context);
+    assert.equal(toggleInput.favorite.count, 5);
+
+    finishToggle({ count: 6, favorited: true, background: "rgb(4, 5, 6)" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const updated = meta.children[0];
+    assert.equal(updated.textContent, "❤️ 6");
+    assert.equal(updated.getAttribute("aria-pressed"), "true");
+    assert.equal(updated.style.background, "rgb(4, 5, 6)");
+    assert.equal(updated.disabled, false);
+  } finally {
+    restore();
+  }
+});
+
+test("known image dimensions size the preview before the image resolves", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    let finishImage;
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (element) => (element === target ? target : null),
+        getTargetId: () => "sized",
+        resolveGallery: () => ({
+          id: "sized",
+          items: [
+            {
+              originalUrl: "https://example.com/sized.png",
+              width: 640,
+              height: 360,
+              loadImage: () =>
+                new Promise((resolve) => {
+                  finishImage = resolve;
+                }),
+            },
+          ],
+        }),
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          overlayDelay: 0,
+          downloadNoticeMs: 1000,
+          showFavoriteCount: true,
+        }),
+        subscribeSettings() {},
+      }
+    );
+
+    const move = new Event("pointermove");
+    Object.assign(move, {
+      pointerType: "mouse",
+      clientX: 100,
+      clientY: 100,
+      ctrlKey: false,
+      metaKey: false,
+    });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const panel = host.root.children[0];
+    const expected = calculatePosition(100, 100, 640, 360, 1280, 800);
+    assert.equal(panel.style.getPropertyValue("width"), expected.width + "px");
+    assert.equal(
+      panel.style.getPropertyValue("height"),
+      expected.height + "px"
+    );
+    assert.equal(panel.children[0].firstElementChild, null);
+    assert.equal(panel.children[2].hidden, false);
+    assert.equal(panel.children[2].dataset.overlay, "preload");
+
+    finishImage(
+      Object.assign(new FakeElement("img"), {
+        naturalWidth: 640,
+        naturalHeight: 360,
+      })
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(panel.style.getPropertyValue("width"), expected.width + "px");
+    assert.equal(
+      panel.style.getPropertyValue("height"),
+      expected.height + "px"
+    );
   } finally {
     restore();
   }

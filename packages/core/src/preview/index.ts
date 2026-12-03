@@ -126,6 +126,9 @@ export interface PreviewGalleryItem {
   previewUrl?: string;
   filename?: string;
   recordLink?: string;
+  /** Known source dimensions, used to size the window before the image loads. */
+  width?: number;
+  height?: number;
   loadImage?: (signal: AbortSignal) => Promise<HTMLImageElement | undefined>;
 }
 
@@ -138,17 +141,22 @@ export interface PreviewGallery<Context = unknown> {
   context?: Context;
 }
 
-export interface PreviewTag {
-  name: string;
-  label?: string;
-  href?: string;
+export interface PreviewFavorite {
+  count: number;
+  favorited: boolean;
   background?: string;
 }
 
 export interface PreviewMeta {
-  favorite?: { count: number; favorited: boolean; background?: string };
+  favorite?: PreviewFavorite;
   badges?: { text: string; background?: string }[];
-  tags?: PreviewTag[];
+}
+
+export interface PreviewFavoriteToggle<Context = unknown> {
+  gallery: PreviewGallery<Context>;
+  context: Context | undefined;
+  favorite: PreviewFavorite;
+  signal: AbortSignal;
 }
 
 export interface PreviewAdapter<
@@ -167,6 +175,9 @@ export interface PreviewAdapter<
     signal: AbortSignal,
     context: Context | undefined
   ): Promise<PreviewMeta | null>;
+  toggleFavorite?(
+    input: PreviewFavoriteToggle<Context>
+  ): Promise<PreviewFavorite | null | undefined>;
   renderCustomMedia?(context: {
     gallery: PreviewGallery<Context>;
     container: HTMLElement;
@@ -188,6 +199,8 @@ interface Options<Context = unknown> {
     context: Context | undefined
   ): ReturnType<DownloadManager["start"]>;
   preloadCount?: () => number;
+  /** Enable remembering the last viewed page per gallery. */
+  rememberLastPage?: () => boolean;
 }
 
 interface GallerySession<Context> {
@@ -195,12 +208,28 @@ interface GallerySession<Context> {
   signal: AbortSignal;
   pending: Map<string, Promise<HTMLImageElement | undefined>>;
   requestedIndex: number;
+  favoritePending: boolean;
   meta?: PreviewMeta | null;
 }
 
 const previewGap = 20;
 
-export function calculatePosition(
+function readTargetImageSize(target: Element) {
+  const image =
+    target.tagName === "IMG"
+      ? target
+      : typeof target.querySelector === "function"
+        ? target.querySelector("img")
+        : null;
+  if (!image) return;
+  const width = (image as HTMLImageElement).naturalWidth;
+  const height = (image as HTMLImageElement).naturalHeight;
+  return width > 0 && height > 0 ? { width, height } : undefined;
+}
+
+type PreviewSide = "left" | "right" | "top" | "bottom";
+
+function selectPreviewSide(
   x: number,
   y: number,
   width: number,
@@ -210,8 +239,7 @@ export function calculatePosition(
 ) {
   const usableWidth = Math.max(0, vw);
   const usableHeight = Math.max(0, vh);
-  type Side = "left" | "right" | "top" | "bottom";
-  const candidates: { side: Side; width: number; height: number }[] = [
+  const candidates: { side: PreviewSide; width: number; height: number }[] = [
     { side: "left", width: Math.max(0, x - previewGap), height: usableHeight },
     {
       side: "right",
@@ -236,6 +264,18 @@ export function calculatePosition(
       best = { side: candidate.side, width: fitWidth, height: fitHeight };
     }
   }
+  return best;
+}
+
+export function calculatePosition(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  vw: number,
+  vh: number
+) {
+  const best = selectPreviewSide(x, y, width, height, vw, vh);
 
   const horizontal = best.side === "left" || best.side === "right";
   const left = horizontal
@@ -254,6 +294,43 @@ export function calculatePosition(
     top: Math.max(0, Math.min(top, vh - best.height)),
     width: best.width,
     height: best.height,
+  };
+}
+
+const previewLoadingSize = 52;
+
+export function calculateLoadingPosition(
+  x: number,
+  y: number,
+  vw: number,
+  vh: number,
+  width = 1,
+  height = 1
+) {
+  const { side } = selectPreviewSide(
+    x,
+    y,
+    Math.max(1, width),
+    Math.max(1, height),
+    vw,
+    vh
+  );
+
+  const horizontal = side === "left" || side === "right";
+  const left = horizontal
+    ? side === "right"
+      ? x + previewGap
+      : x - previewGap - previewLoadingSize
+    : x - previewLoadingSize / 2;
+  const top = horizontal
+    ? y - previewLoadingSize / 2
+    : side === "bottom"
+      ? y + previewGap
+      : y - previewGap - previewLoadingSize;
+
+  return {
+    left: Math.max(0, Math.min(left, Math.max(0, vw - previewLoadingSize))),
+    top: Math.max(0, Math.min(top, Math.max(0, vh - previewLoadingSize))),
   };
 }
 
@@ -306,13 +383,11 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   loading.hidden = true;
   const header = layer("preview-header");
   const meta = layer("preview-meta");
-  const tags = layer("preview-tags");
-  tags.hidden = true;
   const pageNumber = doc.createElement("span");
   const counter = button(pageIcon, pageNumber);
   const downloadText = doc.createElement("span");
   const download = button(downloadIcon, downloadText);
-  header.append(meta, tags, counter, download);
+  header.append(meta, counter, download);
   panel.append(stage, custom, loading, header);
   const press = layer("preview-press-ring");
   press.innerHTML = `<svg viewBox="0 0 32 32" aria-hidden="true">
@@ -342,29 +417,61 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   let originY = 0;
   let width = 0;
   let height = 0;
+  let hintWidth = 1;
+  let hintHeight = 1;
   let modifier = false;
   let pinned = false;
   let suppressClick = false;
   let displayed: HTMLImageElement | undefined;
   let imageLoading = false;
   let downloadState = "download";
+  let viewportWidth = doc.documentElement.clientWidth;
+  let viewportHeight = doc.documentElement.clientHeight;
+  let positionFrame: number | undefined;
+  const applied = { left: "", top: "", width: "", height: "" };
+
+  function applyLayout(name: keyof typeof applied, value: string) {
+    if (applied[name] === value) return;
+    applied[name] = value;
+    panel.style.setProperty(name, value);
+  }
 
   function position() {
-    const bounds =
-      width && height
-        ? calculatePosition(
-            originX,
-            originY,
-            width,
-            height,
-            doc.documentElement.clientWidth,
-            doc.documentElement.clientHeight
-          )
-        : { left: originX + previewGap, top: originY, width, height };
-    panel.style.setProperty("left", bounds.left + "px");
-    panel.style.setProperty("top", bounds.top + "px");
-    panel.style.setProperty("width", width ? bounds.width + "px" : "");
-    panel.style.setProperty("height", height ? bounds.height + "px" : "");
+    if (!width || !height) {
+      const bounds = calculateLoadingPosition(
+        originX,
+        originY,
+        viewportWidth,
+        viewportHeight,
+        hintWidth,
+        hintHeight
+      );
+      applyLayout("left", bounds.left + "px");
+      applyLayout("top", bounds.top + "px");
+      applyLayout("width", "");
+      applyLayout("height", "");
+      return;
+    }
+    const bounds = calculatePosition(
+      originX,
+      originY,
+      width,
+      height,
+      viewportWidth,
+      viewportHeight
+    );
+    applyLayout("left", bounds.left + "px");
+    applyLayout("top", bounds.top + "px");
+    applyLayout("width", bounds.width + "px");
+    applyLayout("height", bounds.height + "px");
+  }
+
+  function schedulePosition() {
+    if (positionFrame !== undefined) return;
+    positionFrame = win.requestAnimationFrame(() => {
+      positionFrame = undefined;
+      if (!panel.hidden) position();
+    });
   }
 
   function fit(w: number, h: number) {
@@ -393,10 +500,11 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   }
 
   function showLoading(
-    overlay: boolean,
+    overlay: boolean | "preload",
     state: "loading" | "retry" = "loading"
   ) {
-    loading.dataset.overlay = String(overlay);
+    loading.dataset.overlay =
+      typeof overlay === "boolean" ? String(overlay) : overlay;
     spinner.hidden = state === "retry";
     retry.hidden = state === "loading";
     loading.hidden = false;
@@ -421,6 +529,10 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
 
   function dismiss() {
     win.clearTimeout(hoverTimer);
+    if (positionFrame !== undefined) {
+      win.cancelAnimationFrame(positionFrame);
+      positionFrame = undefined;
+    }
     resetHold();
     displayed = undefined;
     session = undefined;
@@ -429,10 +541,9 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     target = targetId = null;
     stage.replaceChildren();
     meta.replaceChildren();
-    tags.replaceChildren();
-    tags.hidden = true;
     pinned = false;
     width = height = 0;
+    hintWidth = hintHeight = 1;
     header.hidden = true;
     panel.hidden = true;
     updateInteractive();
@@ -464,39 +575,66 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     for (const badge of data?.badges ?? [])
       add(i18n.t(badge.text), badge.background);
     if (data?.favorite && options.settings().showFavoriteCount) {
-      const { count, favorited, background } = data.favorite;
-      add(
-        (favorited ? "❤️ " : "❤ ") + count,
-        background,
-        i18n.t("favorite") + " " + count
-      );
-    }
-
-    tags.replaceChildren();
-    const tagItems = data?.tags ?? [];
-    tags.hidden = tagItems.length === 0;
-    if (!tagItems.length) return;
-    const tagList = doc.createElement("ul");
-    tagList.className = "preview-tag-list";
-    tagList.setAttribute("aria-label", i18n.t("tags"));
-    for (const tag of tagItems) {
-      const item = doc.createElement("li");
-      item.title = tag.name;
-      if (tag.background) item.style.background = tag.background;
-      const label = tag.label || tag.name;
-      if (tag.href) {
-        const anchor = doc.createElement("a");
-        anchor.setAttribute("href", tag.href);
-        anchor.setAttribute("target", "_blank");
-        anchor.setAttribute("rel", "noopener noreferrer");
-        anchor.textContent = label;
-        item.append(anchor);
+      const favorite = data.favorite;
+      const text = (favorite.favorited ? "❤️ " : "❤ ") + favorite.count;
+      const label = i18n.t("favorite") + " " + favorite.count;
+      if (adapter.toggleFavorite && session) {
+        const current = session;
+        const pending = current.favoritePending;
+        const control = doc.createElement("button");
+        control.type = "button";
+        control.className = "preview-badge preview-favorite";
+        control.textContent = text;
+        if (favorite.background) control.style.background = favorite.background;
+        control.title = label;
+        control.setAttribute("aria-label", label);
+        control.setAttribute("aria-pressed", String(favorite.favorited));
+        control.disabled = pending;
+        if (pending) control.setAttribute("aria-busy", "true");
+        control.addEventListener("click", () => {
+          void toggleFavorite(current, favorite);
+        });
+        meta.append(control);
       } else {
-        item.textContent = label;
+        add(text, favorite.background, label);
       }
-      tagList.append(item);
     }
-    tags.append(tagList);
+  }
+
+  async function toggleFavorite(
+    current: GallerySession<Context>,
+    favorite: PreviewFavorite
+  ) {
+    if (
+      current.favoritePending ||
+      !adapter.toggleFavorite ||
+      session !== current ||
+      current.signal.aborted
+    )
+      return;
+    current.favoritePending = true;
+    updateMeta();
+    try {
+      const next = await adapter.toggleFavorite({
+        gallery: current.gallery,
+        context: current.gallery.context,
+        favorite,
+        signal: current.signal,
+      });
+      if (
+        next &&
+        session === current &&
+        !current.signal.aborted &&
+        current.meta
+      ) {
+        current.meta = { ...current.meta, favorite: next };
+      }
+    } catch {
+      // Keep the previous state; adapters report their own request errors.
+    } finally {
+      current.favoritePending = false;
+      if (session === current) updateMeta();
+    }
   }
 
   function load(item: PreviewGalleryItem, current: GallerySession<Context>) {
@@ -604,8 +742,20 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     }
 
     imageLoading = true;
+    if (
+      item.width !== undefined &&
+      item.height !== undefined &&
+      item.width > 0 &&
+      item.height > 0 &&
+      Number.isFinite(item.width) &&
+      Number.isFinite(item.height)
+    ) {
+      fit(item.width, item.height);
+      if (!hasImage) showLoading("preload");
+    }
     pageNumber.textContent = requestedIndex + 1 + "/" + gallery.items.length;
-    if (gallery.items.length > 1) visitedPages.set(gallery.id, requestedIndex);
+    if (gallery.items.length > 1 && options.rememberLastPage?.())
+      visitedPages.set(gallery.id, requestedIndex);
     if (hasImage && !decoded.get(item.previewUrl ?? item.originalUrl)) {
       if (overlayVisible) showLoading(true);
       else {
@@ -629,15 +779,15 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       header.hidden = false;
       loading.hidden = true;
       if (custom.hidden) fit(loaded.naturalWidth, loaded.naturalHeight);
+      const end = Math.min(
+        requestedIndex + getPreloadCount(),
+        gallery.items.length
+      );
+      for (let adjacent = requestedIndex + 1; adjacent < end; adjacent++) {
+        void load(gallery.items[adjacent], current);
+      }
     });
 
-    const end = Math.min(
-      requestedIndex + getPreloadCount(),
-      gallery.items.length
-    );
-    for (let adjacent = requestedIndex + 1; adjacent < end; adjacent++) {
-      void load(gallery.items[adjacent], current);
-    }
     tryCustomMedia(current, signal);
   }
 
@@ -662,6 +812,11 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
 
   async function open(candidate: Target, current: AbortController) {
     try {
+      viewportWidth = doc.documentElement.clientWidth;
+      viewportHeight = doc.documentElement.clientHeight;
+      const imageSize = readTargetImageSize(candidate);
+      hintWidth = imageSize?.width ?? 1;
+      hintHeight = imageSize?.height ?? 1;
       const maybeGallery = adapter.resolveGallery(candidate, current.signal);
       let gallery: PreviewGallery<Context> | null;
       if (isPromiseLike(maybeGallery)) {
@@ -680,7 +835,9 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       }
       const preferred =
         gallery.explicitIndex ??
-        visitedPages.get(gallery.id) ??
+        (options.rememberLastPage?.()
+          ? visitedPages.get(gallery.id)
+          : undefined) ??
         gallery.initialIndex ??
         0;
       const index =
@@ -690,6 +847,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         requestedIndex: index,
         signal: current.signal,
         pending: new Map(),
+        favoritePending: false,
       };
       panel.hidden = false;
       position();
@@ -837,7 +995,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       if (!event.composedPath().includes(panel)) {
         changeTarget(adapter.findTarget(resolveEventTarget(event)));
       }
-      if (!panel.hidden) position();
+      if (!panel.hidden) schedulePosition();
     },
     true
   );
@@ -937,6 +1095,8 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     { capture: true, passive: false }
   );
   win.addEventListener("resize", () => {
+    viewportWidth = doc.documentElement.clientWidth;
+    viewportHeight = doc.documentElement.clientHeight;
     if (!panel.hidden) position();
   });
   win.addEventListener("blur", () => {

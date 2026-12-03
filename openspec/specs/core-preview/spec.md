@@ -32,16 +32,28 @@
 - **WHEN** 预览显示期间用户按住 Ctrl 或 Meta 键
 - **THEN** 预览窗口 SHALL 允许鼠标移入窗口内进行点击翻页或下载操作，松开修饰键且鼠标不在目标上时自动关闭
 
-### Requirement: Four-quadrant auto-fit layout, pagination, blur overlay, and cache
-预览引擎 SHALL 在光标四周四个方向中选择可用面积最大的区域按原图比例自适应缩放定位（不超出视口）；多图作品 SHALL 支持滚轮、方向键、点击图片及按钮循环翻页，并按作品记忆上次预览页码；切换未加载完成的页面超过配置遮罩延迟时 SHALL 显示毛玻璃加载遮罩，并通过 LRU 解码缓存与预加载窗口加速连续浏览。
+### Requirement: Four-quadrant auto-fit layout, pagination, loading overlay, and cache
+预览引擎 SHALL 在光标四周四个方向中选择可用面积最大的区域按原图比例自适应缩放定位（不超出视口）；多图作品 SHALL 支持滚轮、方向键、点击图片及按钮循环翻页，并可按照平台提供的开关按作品记忆上次预览页码；画廊项提前提供原始宽高时，引擎 SHALL 在图片下载完成前按比例预渲染窗口尺寸；画廊或图片尺寸尚未解析时，引擎 SHALL 依据光标位置与目标缩略图比例选择空间最大的一侧显示小型加载窗口，并在尺寸就绪后从该侧展开为预览窗口；切换未加载完成的页面超过配置遮罩延迟时 SHALL 显示半透明加载遮罩，并通过 LRU 解码缓存与预加载窗口加速连续浏览。
 
 #### Scenario: Fit image in largest quadrant around cursor
 - **WHEN** 鼠标靠近视口边缘且目标图片尺寸大于邻近空间
 - **THEN** 预览引擎 SHALL 自动切换至空间最大的一侧并按比例缩放图像完整呈现于视口内
 
+#### Scenario: Loading window waits on the expansion side
+- **WHEN** 画廊元信息仍在解析且预览尺寸未知
+- **THEN** 小型加载窗口 SHALL 出现在根据光标位置与目标缩略图比例选出的最大可用一侧，而不是固定显示在鼠标右侧
+
+#### Scenario: Remember page only when the platform enables it
+- **WHEN** 多图画廊翻页后再次打开同一画廊，且平台提供的页码记忆开关为开启状态
+- **THEN** 预览引擎 SHALL 打开上次查看的页码；开关关闭时 SHALL 使用显式页码或画廊初始页码
+
+#### Scenario: Pre-size the window from known image dimensions
+- **WHEN** 画廊项在图片下载完成前已提供原始宽高
+- **THEN** 预览窗口 SHALL 先按该比例和光标位置渲染尺寸，图片就绪后再显示图像
+
 #### Scenario: Delayed loading overlay on slow page turn
 - **WHEN** 用户翻页至尚未解码完成的大图且耗时超过遮罩延迟
-- **THEN** 预览区 SHALL 覆盖毛玻璃加载提示直至图片就绪，而已经预加载解码完成的页面翻页时 SHALL 无遮罩闪烁
+- **THEN** 预览区 SHALL 覆盖半透明加载提示直至图片就绪，而已经预加载解码完成的页面翻页时 SHALL 无遮罩闪烁
 
 #### Scenario: Re-layout on viewport resize
 - **WHEN** 预览窗口处于打开状态且浏览器视口尺寸发生变化
@@ -58,20 +70,20 @@
 - **WHEN** 当前预览的作品仅包含 1 张图片
 - **THEN** 右上角页码指示器 SHALL 保持隐藏，仅展示原图下载按钮
 
-### Requirement: Asynchronous top-left metadata, tags, and extension hooks
-预览引擎 SHALL 允许平台提供异步非阻塞元信息加载能力，在图片先就绪的情况下随后向左上角补渲染收藏/点赞数与当前用户已收藏状态及可选自定义徽章，并通过配置控制收藏数显隐；引擎 SHALL 在元信息返回后渲染平台提供的标签/话题条（支持名称、显示文本、链接与背景色），并在切换作品或收起预览时清空；同时提供可选自定义媒体渲染替换钩子以供接入动态媒体。
+### Requirement: Asynchronous top-left metadata and extension hooks
+预览引擎 SHALL 允许平台提供异步非阻塞元信息加载能力，在图片先就绪的情况下随后向左上角补渲染收藏/点赞数与当前用户已收藏状态及可选自定义徽章，并通过配置控制收藏数显隐；收藏/点赞徽章 SHALL 在平台提供切换回调时渲染为可点击控件，点击后调用平台实现完成收藏/取消收藏或点赞/取消点赞并更新计数与状态；同时提供可选自定义媒体渲染替换钩子以供接入动态媒体。
 
 #### Scenario: Non-blocking metadata arrives after image display
 - **WHEN** 图片链接已就绪而元信息接口仍在请求或异步读取中
-- **THEN** 预览窗口 SHALL 先展示图像而不阻塞，待元信息返回且仍处于同一作品时再更新左上角收藏数、标签或自定义徽章
+- **THEN** 预览窗口 SHALL 先展示图像而不阻塞，待元信息返回且仍处于同一作品时再更新左上角收藏数与自定义徽章
 
-#### Scenario: Platform tags render as links
-- **WHEN** 平台在元信息中返回带链接的标签或话题
-- **THEN** 预览窗口 SHALL 在顶栏渲染可换行的标签条，并在新标签页打开标签链接
+#### Scenario: Toggle favorite from the badge
+- **WHEN** 平台适配器提供收藏切换回调且用户点击左上角收藏/点赞徽章
+- **THEN** 预览引擎 SHALL 在请求期间禁用该徽章，并在平台返回新状态后更新计数、已收藏状态与配色；失败时保留原状态
 
 #### Scenario: Metadata hidden by user setting
 - **WHEN** 用户在配置面板关闭显示收藏/点赞数并保存
-- **THEN** 后续预览窗口左上角 SHALL NOT 渲染收藏数徽章，但不影响自定义徽章、标签或图片预览本身
+- **THEN** 后续预览窗口左上角 SHALL NOT 渲染收藏数徽章，但不影响自定义徽章或图片预览本身
 
 ### Requirement: Gallery context shared with adapter callbacks
 `PreviewAdapter.resolveGallery` MAY 返回平台上下文；预览引擎 SHALL 将同一上下文传给 `loadMeta`、`renderCustomMedia` 与下载回调，使适配器无需在回调之间另建按 `AbortSignal` 或 gallery id 索引的旁路缓存。

@@ -17,6 +17,7 @@ import {
   mountSettingsPanel,
 } from "@previewer/core/settings";
 
+import { setTweetLike } from "./likes";
 import type { Photo } from "./photos";
 import {
   findPhotoAnchor,
@@ -26,11 +27,13 @@ import {
   readGallery,
   readPhoto,
   readPostTweet,
+  withDimensions,
 } from "./photos";
 import { captureTweets } from "./tweets";
 
 const isDirectMedia = location.hostname === "pbs.twimg.com";
 const tweets = isDirectMedia ? undefined : captureTweets(unsafeWindow);
+const isMediaPage = (url: URL) => /^\/[a-z\d_]+\/media\/?$/i.test(url.pathname);
 
 const schema = composeSettingsSchema([
   {
@@ -49,6 +52,8 @@ const schema = composeSettingsSchema([
 function item(photo: Photo, status?: string): PreviewGalleryItem {
   return {
     originalUrl: originalSources(photo)[0].url,
+    width: photo.width,
+    height: photo.height,
     recordLink: status
       ? location.origin + "/i/web/status/" + status
       : undefined,
@@ -59,13 +64,11 @@ function item(photo: Photo, status?: string): PreviewGalleryItem {
 function readLikeState(target: HTMLAnchorElement, id: string) {
   const current = readPostTweet(target, id);
   const captured = tweets?.get(id);
-  const currentHashtags = current?.entities?.hashtags?.flatMap((entry) =>
-    typeof entry.text === "string" ? [entry.text] : []
-  );
+  const count = current?.favorite_count ?? captured?.favoriteCount;
+  const favorited = current?.favorited ?? captured?.favorited;
   return {
-    count: current?.favorite_count ?? captured?.favoriteCount,
-    favorited: current?.favorited ?? captured?.favorited,
-    hashtags: currentHashtags?.length ? currentHashtags : captured?.hashtags,
+    count: captured?.likeOverride ? captured.favoriteCount : count,
+    favorited: captured?.likeOverride ? captured.favorited : favorited,
   };
 }
 
@@ -83,7 +86,20 @@ const preview: PreviewAdapter<HTMLAnchorElement | HTMLImageElement> = {
   resolveGallery(target) {
     if (target instanceof HTMLImageElement) {
       const photo = readPhoto(target.currentSrc || target.src, target.alt);
-      return photo ? { id: photo.asset, items: [item(photo)] } : null;
+      return photo
+        ? {
+            id: photo.asset,
+            items: [
+              item(
+                withDimensions(
+                  photo,
+                  target.naturalWidth || undefined,
+                  target.naturalHeight || undefined
+                )
+              ),
+            ],
+          }
+        : null;
     }
     const link = photoLink(target);
     if (!link) return null;
@@ -98,15 +114,18 @@ const preview: PreviewAdapter<HTMLAnchorElement | HTMLImageElement> = {
   },
   async loadMeta(target, id) {
     if (!(target instanceof HTMLAnchorElement)) return null;
-    const { count, favorited, hashtags } = readLikeState(target, id);
-    const tags = hashtags?.map((name) => ({
-      name,
-      href: location.origin + "/hashtag/" + encodeURIComponent(name),
-    }));
-    if (count !== undefined && favorited !== undefined) {
-      return { favorite: { count, favorited }, tags };
-    }
-    return tags?.length ? { tags } : null;
+    const { count, favorited } = readLikeState(target, id);
+    return count !== undefined && favorited !== undefined
+      ? { favorite: { count, favorited } }
+      : null;
+  },
+  async toggleFavorite({ gallery, favorite, signal }) {
+    if (!tweets) return null;
+    const favorited = !favorite.favorited;
+    await setTweetLike(gallery.id, favorited, signal);
+    const count = Math.max(0, favorite.count + (favorited ? 1 : -1));
+    tweets.setLike(gallery.id, favorited, count);
+    return { ...favorite, count, favorited };
   },
 };
 
@@ -167,7 +186,7 @@ onDomReady(() => {
       host,
       i18n,
       {
-        isSupportedPage: (url) => /^\/[a-z\d_]+\/media\/?$/i.test(url.pathname),
+        isSupportedPage: isMediaPage,
         hideFavoritedItems: hideLikedTiles,
       },
       unsafeWindow
@@ -177,6 +196,7 @@ onDomReady(() => {
   createPreviewEngine(host, preview, i18n, {
     settings: () => settings.value,
     subscribeSettings: settings.subscribe,
+    rememberLastPage: () => isMediaPage(new URL(location.href)),
     download: downloads?.start,
   });
 });

@@ -269,14 +269,10 @@ export function mountDownloadPanel(
   const retry = button(async () => {
     if (retryingFailed) return;
     const failed = records.filter(failedDownload);
-    const batchSize = 5;
     retryingFailed = true;
     retry.disabled = true;
     try {
-      for (let start = 0; start < failed.length; start += batchSize) {
-        const batch = failed.slice(start, start + batchSize);
-        await Promise.allSettled(batch.map(({ id }) => manager.retry(id)));
-      }
+      await Promise.allSettled(failed.map(({ id }) => manager.retry(id)));
     } finally {
       retryingFailed = false;
       retry.disabled = !records.some(failedDownload);

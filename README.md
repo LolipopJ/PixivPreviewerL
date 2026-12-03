@@ -13,7 +13,7 @@ These userscripts require Chrome 107 or newer.
 
 `apps/pixiv` and `apps/x` each own their userscript source, settings, metadata, and release files. `packages/core` supplies the Shadow DOM host and dock, preview engine, download manager, settings store/panel, localization, favorite filter, and network/browser utilities used by both Pixiv and X.
 
-The next stages are to add a Weibo app and display post hashtags in the preview.
+The next stage is to add a Weibo app.
 
 Use Node.js 24 and pnpm 12 for workspace development.
 

@@ -18,26 +18,34 @@
 - **THEN** 预览引擎正常运行，而右下角下载列表按钮与过滤已爱心按钮 SHALL 不予挂载
 
 ### Requirement: X photo gallery resolution and original preview
-X 适配器 SHALL 从推文链接 DOM、React Fiber Redux 状态及内存推文索引中解析完整多图画廊顺序与初始页码，将 `pbs.twimg.com/media/*` 图片按原图格式探测回退（原始 hint / `jpg` / `png` + `name=orig`）加载并通过底座预览引擎呈现。
+X 适配器 SHALL 从推文链接 DOM、React Fiber Redux 状态及内存推文索引中解析完整多图画廊顺序、初始页码与媒体原始宽高，将 `pbs.twimg.com/media/*` 图片按原图格式探测回退（原始 hint / `jpg` / `png` + `name=orig`）加载并通过底座预览引擎呈现；仅在个人主页 `/media` 图片网格页启用按推文记忆上次预览页码，其余页面以当前悬停缩略图对应页码为准；已知宽高时预览窗口 SHALL 在原图下载完成前按比例预渲染尺寸。
 
 #### Scenario: Resolve multi-photo tweet from media grid tile
 - **WHEN** 用户在 X 用户 `/media` 网格页将鼠标悬停于仅渲染了首图缩略图的多图推文卡片上
 - **THEN** 预览引擎 SHALL 展示完整的多图画廊并支持翻页浏览该推文下的所有图片原图
 
+#### Scenario: Remember gallery page only on the media grid
+- **WHEN** 用户在 `/<handle>/media` 页翻页浏览某条多图推文后再次悬停该推文的任一图片
+- **THEN** 预览窗口 SHALL 回到上次查看的页码；在时间线等其他页面 SHALL 以悬停图片对应页码打开
+
+#### Scenario: Pre-size preview from post media dimensions
+- **WHEN** 推文 GraphQL 数据或缩略图已提供图片原始宽高，而原图尚未下载完成
+- **THEN** 预览窗口 SHALL 先按该比例渲染尺寸，原图解码完成后再显示图像
+
 ### Requirement: In-memory GraphQL indexing and top-left like metadata
-X 适配器 SHALL 被动解析拦截到的 GraphQL 响应中的推文节点，在带容量上限的内存 LRU 索引中记录推文的 `favorited`（是否已爱心）、`favoriteCount`（爱心数）、媒体列表及话题标签（hashtags）；悬浮预览时通过异步 `loadMeta` 从内存索引（及 React Fiber 兜底）读取并在左上角展示爱心数、自己爱心状态与话题标签，且爱心数受配置面板开关控制。
+X 适配器 SHALL 被动解析拦截到的 GraphQL 响应中的推文节点，在带容量上限的内存 LRU 索引中记录推文的 `favorited`（是否已爱心）、`favoriteCount`（爱心数）与媒体列表；悬浮预览时通过异步 `loadMeta` 从内存索引（及 React Fiber 兜底）读取并在左上角展示爱心数与自己爱心状态，且爱心数受配置面板开关控制；点击爱心徽章 SHALL 调用 X 的 `FavoriteTweet` 或 `UnfavoriteTweet` 操作并更新内存索引与徽章状态。
 
 #### Scenario: Display like count and self-liked status on preview
 - **WHEN** 用户开启「显示爱心数」并悬停在一张自己已点过爱心的推文图片上
 - **THEN** 预览窗口左上角 SHALL 显示已填充爱心状态及推文爱心数量，且不阻塞图像加载
 
-#### Scenario: Display post hashtags on preview
-- **WHEN** 推文带有话题标签且用户悬停其图片
-- **THEN** 预览窗口顶栏 SHALL 渲染指向对应 X 话题页的标签链接
+#### Scenario: Toggle like from the preview badge
+- **WHEN** 用户点击预览窗口左上角的爱心徽章
+- **THEN** 适配器 SHALL 对当前推文发起点赞或取消点赞请求，并在成功后更新徽章爱心状态与计数
 
 #### Scenario: Disable like metadata via settings
 - **WHEN** 用户在配置面板关闭「显示爱心数」并保存
-- **THEN** 后续悬浮预览左上角 SHALL 不再渲染爱心数徽章，但仍保留话题标签
+- **THEN** 后续悬浮预览左上角 SHALL 不再渲染爱心数徽章，但不影响图片预览本身
 
 ### Requirement: One-way on-demand hide-liked filtering on X media pages
 X 适配器 SHALL 仅在用户主页照片页（`/<handle>/media`）路由显示右下角过滤按钮；每次用户点击该按钮时，从内存推文索引（并以 React Fiber 状态兜底）核对当前页面渲染的媒体卡片是否已被自己爱心，对命中的卡片 DOM 执行一次单向隐藏，不做自动滚动隐藏监听。

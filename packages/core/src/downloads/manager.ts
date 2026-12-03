@@ -52,6 +52,8 @@ function readNumber(value: DynamicNumber | undefined, fallback: number) {
     : fallback;
 }
 
+const downloadConcurrency = 5;
+
 export function isRetryable(record: DownloadRecord) {
   return record.status !== "downloading" && record.status !== "completed";
 }
@@ -136,6 +138,23 @@ export function createDownloadManager(options: Options) {
   const listeners = new Set<(records: DownloadRecord[]) => void>();
   let expiry: ReturnType<typeof setTimeout> | undefined;
   let updateId = 0;
+  let running = 0;
+  const waiting: ((release: () => void) => void)[] = [];
+  const pending = new Set<string>();
+
+  function acquireSlot() {
+    if (running < downloadConcurrency) {
+      running += 1;
+      return releaseSlot;
+    }
+    return new Promise<() => void>((resolve) => waiting.push(resolve));
+  }
+
+  function releaseSlot() {
+    const next = waiting.shift();
+    if (next) next(releaseSlot);
+    else running -= 1;
+  }
 
   const recordKey = (id: string) => prefix + id;
   const read = (id: string) => {
@@ -199,7 +218,22 @@ export function createDownloadManager(options: Options) {
     if (remote) void update();
   });
 
-  function transfer(
+  async function transfer(
+    record: DownloadRecord,
+    resolveDirectory: DownloadInput["resolveDirectory"],
+    progress?: (record: DownloadRecord) => void
+  ) {
+    const slot = acquireSlot();
+    const release = typeof slot === "function" ? slot : await slot;
+    try {
+      return await runTransfer(record, resolveDirectory, progress);
+    } finally {
+      pending.delete(record.id);
+      release();
+    }
+  }
+
+  function runTransfer(
     record: DownloadRecord,
     resolveDirectory: DownloadInput["resolveDirectory"],
     progress?: (record: DownloadRecord) => void
@@ -257,6 +291,7 @@ export function createDownloadManager(options: Options) {
       try {
         write(record);
         progress?.({ ...record });
+        void trimHistory();
         resetTimer();
         request = requestBlob(
           record.url,
@@ -343,9 +378,13 @@ export function createDownloadManager(options: Options) {
     const snapshot = await records();
     const excess = [
       ...snapshot
+        .filter((record) => !pending.has(record.id))
         .filter((record) => record.status === "completed")
         .slice(getCompletedLimit()),
-      ...snapshot.filter(isRetryable).slice(getRetryableLimit()),
+      ...snapshot
+        .filter((record) => !pending.has(record.id))
+        .filter(isRetryable)
+        .slice(getRetryableLimit()),
     ];
     if (excess.length) await forget(excess);
   }
@@ -370,7 +409,8 @@ export function createDownloadManager(options: Options) {
         const photo = input ?? previous!;
         const resolveDirectory = input?.resolveDirectory;
         const now = Date.now();
-        const pending = transfer(
+        pending.add(id);
+        const pendingTransfer = transfer(
           {
             url: photo.url,
             filename: photo.filename,
@@ -389,8 +429,7 @@ export function createDownloadManager(options: Options) {
           resolveDirectory,
           progress
         );
-        void trimHistory();
-        return pending;
+        return pendingTransfer;
       }
     );
     if (result) {

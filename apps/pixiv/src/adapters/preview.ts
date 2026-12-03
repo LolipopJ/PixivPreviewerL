@@ -10,7 +10,12 @@ import {
 } from "@previewer/core/preview";
 
 import { PREVIEW_STYLE_ID } from "../constants";
-import { cacheIllustPages, getCachedIllustPages } from "../databases";
+import {
+  cacheIllustPages,
+  deleteCachedIllustrationDetails,
+  getCachedIllustPages,
+  type IllustPages,
+} from "../databases";
 import {
   renderPixivUgoira,
   setUgoiraMetaCacheMaxEntries,
@@ -20,6 +25,7 @@ import {
   type GetIllustPagesResponse,
   getIllustrationDetailsWithCache,
 } from "../services";
+import { addBookmark, deleteBookmark } from "../services/bookmark";
 import type { IllustrationDetails } from "../types";
 import {
   applyArtworkLinkBlank,
@@ -79,7 +85,7 @@ function getBookmarkColor(count: number) {
 
 function buildItems(
   illustId: string,
-  pages: { regularUrls: string[]; originalUrls: string[] }
+  pages: IllustPages
 ): PreviewGalleryItem[] {
   return pages.regularUrls.map((previewUrl, index) => {
     const originalUrl = pages.originalUrls[index] ?? previewUrl;
@@ -91,6 +97,8 @@ function buildItems(
       previewUrl,
       originalUrl,
       filename,
+      width: pages.widths[index],
+      height: pages.heights[index],
       recordLink: `https://www.pixiv.net/artworks/${illustId}#${index + 1}`,
     };
   });
@@ -144,10 +152,6 @@ function buildMeta(details: IllustrationDetails): PreviewMeta {
       background: getBookmarkColor(bookmarkUserTotal),
     },
     badges,
-    tags: tags.map((tag) => ({
-      name: tag,
-      href: `/tags/${encodeURIComponent(tag)}`,
-    })),
   };
 }
 
@@ -167,10 +171,7 @@ pixiv-icon[name="24/Play"] {
   );
 
   const initialCacheMax = getSettings().previewCacheMaxEntries;
-  const pagesCache = createLru<{
-    regularUrls: string[];
-    originalUrls: string[];
-  }>(initialCacheMax);
+  const pagesCache = createLru<IllustPages>(initialCacheMax);
   setUgoiraMetaCacheMaxEntries(initialCacheMax);
 
   document.addEventListener(
@@ -267,6 +268,8 @@ pixiv-icon[name="24/Play"] {
         const pages = {
           regularUrls: data.body.map((item) => item.urls.regular),
           originalUrls: data.body.map((item) => item.urls.original),
+          widths: data.body.map((item) => item.width),
+          heights: data.body.map((item) => item.height),
         };
         pagesCache.set(illustId, pages);
         void cacheIllustPages(illustId, pages);
@@ -297,6 +300,36 @@ pixiv-icon[name="24/Play"] {
       }
       return buildMeta(details);
     },
+    async toggleFavorite({ context, signal }) {
+      const details = context?.resolved ?? (await context?.details);
+      if (!details) return null;
+      signal.throwIfAborted();
+      try {
+        if (details.bookmarkId) {
+          await deleteBookmark(details.bookmarkId);
+          details.bookmarkId = undefined;
+          details.bookmarkUserTotal = Math.max(
+            0,
+            details.bookmarkUserTotal - 1
+          );
+        } else {
+          details.bookmarkId = await addBookmark(details.id);
+          details.bookmarkUserTotal += 1;
+        }
+      } catch (error) {
+        iLog.e(
+          `Failed to change bookmark for illustration ${details.id}:`,
+          error
+        );
+        throw error;
+      }
+      void deleteCachedIllustrationDetails([details.id]);
+      return {
+        count: details.bookmarkUserTotal,
+        favorited: Boolean(details.bookmarkId),
+        background: getBookmarkColor(details.bookmarkUserTotal),
+      };
+    },
     renderCustomMedia({ gallery, container, signal, onReady, onError }) {
       if (!getSettings().enableAnimePreview) return false;
       const details = gallery.context?.resolved;
@@ -316,6 +349,7 @@ pixiv-icon[name="24/Play"] {
     settings: getSettings,
     subscribeSettings: (listener) => subscribeSettings(() => listener()),
     preloadCount: () => getSettings().previewPreloadCount,
+    rememberLastPage: () => true,
     download(input, onProgress, _gallerySignal, context) {
       let tags: string[] | undefined;
       void context?.details.then((details) => {

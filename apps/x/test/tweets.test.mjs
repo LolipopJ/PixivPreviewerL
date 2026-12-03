@@ -25,6 +25,7 @@ test("index unwraps visible timeline tweets, retains partial data and limits cap
                         media_url_https:
                           "https://pbs.twimg.com/media/cover.png",
                         ext_alt_text: "Alt",
+                        original_info: { width: 1200, height: 800 },
                       },
                       {
                         type: "video",
@@ -52,8 +53,9 @@ test("index unwraps visible timeline tweets, retains partial data and limits cap
     id: "101",
     favoriteCount: 8,
     favorited: true,
-    hashtags: ["art"],
-    photos: [{ asset: "cover", format: "png", alt: "Alt" }],
+    photos: [
+      { asset: "cover", format: "png", alt: "Alt", width: 1200, height: 800 },
+    ],
   });
   index.add({ result: { rest_id: "101", legacy: { favorite_count: 9 } } });
   assert.equal(index.get("101").favoriteCount, 9);

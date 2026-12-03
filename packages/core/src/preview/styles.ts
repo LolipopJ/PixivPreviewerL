@@ -6,7 +6,6 @@ export const previewStyle = `
     border: 2px solid rgb(0, 150, 250);
     border-radius: 8px;
     background: rgba(31, 31, 31, 0.8);
-    backdrop-filter: blur(4px);
     text-align: center;
     pointer-events: none;
   }
@@ -24,7 +23,8 @@ export const previewStyle = `
     padding: 12px;
     animation: pp-spin 1s linear infinite;
   }
-  .preview-loading[data-overlay="true"] {
+  .preview-loading[data-overlay="true"],
+  .preview-loading[data-overlay="preload"] {
     position: absolute;
     inset: 0;
     z-index: 1;
@@ -32,9 +32,10 @@ export const previewStyle = `
     align-items: center;
     justify-content: center;
     border-radius: 8px;
-    background: rgba(31, 31, 31, 0.32);
-    backdrop-filter: blur(4px);
     pointer-events: none;
+  }
+  .preview-loading[data-overlay="true"] {
+    background: rgba(31, 31, 31, 0.55);
   }
   .preview-retry {
     display: grid;
@@ -85,46 +86,12 @@ export const previewStyle = `
     white-space: nowrap;
   }
   button.preview-badge { border: 0; cursor: pointer; }
+  button.preview-badge:disabled { cursor: default; opacity: .7; }
+  .preview-favorite:hover { filter: brightness(1.15); }
   .preview-badge[data-downloading="true"] {
     pointer-events: none;
     background-image: linear-gradient(to right, rgba(0, 150, 250, 0.28), rgba(0, 150, 250, 0.28));
     background-repeat: no-repeat;
-  }
-  .preview-tags {
-    display: flex;
-    min-width: 0;
-    max-width: 50%;
-    margin-right: 5px;
-  }
-  .preview-tag-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    max-height: 52px;
-    margin: 0;
-    padding: 0;
-    overflow: hidden;
-    list-style: none;
-  }
-  .preview-tag-list li {
-    max-width: 160px;
-    overflow: hidden;
-    padding: 0 8px;
-    border-radius: 12px;
-    background: rgba(0, 0, 0, 0.32);
-    color: rgb(245, 245, 245);
-    font-size: 12px;
-    font-weight: bold;
-    line-height: 24px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .preview-tag-list a {
-    color: inherit;
-    text-decoration: none;
-  }
-  .preview-tag-list a:hover {
-    text-decoration: underline;
   }
   .preview-press-ring {
     position: fixed;

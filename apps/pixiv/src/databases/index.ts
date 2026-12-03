@@ -15,6 +15,7 @@ export {
   deleteCachedIllustrationDetails,
   getCachedIllustPages,
   getCachedIllustrationDetails,
+  type IllustPages,
   type IllustPagesCache,
   type IllustrationDetailsCache,
   pruneIllustrationCaches,

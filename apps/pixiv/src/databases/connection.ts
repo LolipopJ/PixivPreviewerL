@@ -2,8 +2,8 @@ import { getSettings } from "../adapters/settings";
 import { iLog } from "../utils/logger";
 
 const INDEX_DB_NAME = "PIXIV_PREVIEWER_L";
-/** 2：拆分静态/可变字段的缓存时间，并新增动图帧缓存表 */
-const INDEX_DB_VERSION = 2;
+/** 3：为预览预渲染缓存作品分页的原始宽高 */
+const INDEX_DB_VERSION = 3;
 
 export const ILLUSTRATION_DETAILS_CACHE_TABLE_KEY = "illustrationDetailsCache";
 export const ILLUST_PAGES_CACHE_TABLE_KEY = "illustPagesCache";

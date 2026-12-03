@@ -61,6 +61,7 @@ function readNumber(value, fallback) {
 	const resolved = typeof value === "function" ? value() : value;
 	return typeof resolved === "number" && Number.isFinite(resolved) ? resolved : fallback;
 }
+const downloadConcurrency = 5;
 function isRetryable(record) {
 	return record.status !== "downloading" && record.status !== "completed";
 }
@@ -119,6 +120,21 @@ function createDownloadManager(options) {
 	const listeners = /* @__PURE__ */ new Set();
 	let expiry;
 	let updateId = 0;
+	let running = 0;
+	const waiting = [];
+	const pending = /* @__PURE__ */ new Set();
+	function acquireSlot() {
+		if (running < downloadConcurrency) {
+			running += 1;
+			return releaseSlot;
+		}
+		return new Promise((resolve) => waiting.push(resolve));
+	}
+	function releaseSlot() {
+		const next = waiting.shift();
+		if (next) next(releaseSlot);
+		else running -= 1;
+	}
 	const recordKey = (id) => prefix + id;
 	const read = (id) => {
 		const key = recordKey(id);
@@ -156,7 +172,17 @@ function createDownloadManager(options) {
 	GM_addValueChangeListener(changed, (_key, _old, _new, remote) => {
 		if (remote) update();
 	});
-	function transfer(record, resolveDirectory, progress) {
+	async function transfer(record, resolveDirectory, progress) {
+		const slot = acquireSlot();
+		const release = typeof slot === "function" ? slot : await slot;
+		try {
+			return await runTransfer(record, resolveDirectory, progress);
+		} finally {
+			pending.delete(record.id);
+			release();
+		}
+	}
+	function runTransfer(record, resolveDirectory, progress) {
 		return new Promise((resolve) => {
 			let timer;
 			let request;
@@ -199,6 +225,7 @@ function createDownloadManager(options) {
 			try {
 				write(record);
 				progress?.({ ...record });
+				trimHistory();
 				resetTimer();
 				request = requestBlob(record.url, options.buildRequestOptions?.(record) ?? {}, (loaded, total) => {
 					if (loaded <= record.loaded || !owns()) return;
@@ -249,7 +276,7 @@ function createDownloadManager(options) {
 	}
 	async function trimHistory() {
 		const snapshot = await records();
-		const excess = [...snapshot.filter((record) => record.status === "completed").slice(getCompletedLimit()), ...snapshot.filter(isRetryable).slice(getRetryableLimit())];
+		const excess = [...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status === "completed").slice(getCompletedLimit()), ...snapshot.filter((record) => !pending.has(record.id)).filter(isRetryable).slice(getRetryableLimit())];
 		if (excess.length) await forget(excess);
 	}
 	async function start(id, input, progress) {
@@ -261,7 +288,8 @@ function createDownloadManager(options) {
 			const photo = input ?? previous;
 			const resolveDirectory = input?.resolveDirectory;
 			const now = Date.now();
-			const pending = transfer({
+			pending.add(id);
+			return transfer({
 				url: photo.url,
 				filename: photo.filename,
 				recordLink: photo.recordLink,
@@ -276,8 +304,6 @@ function createDownloadManager(options) {
 				total: null,
 				error: void 0
 			}, resolveDirectory, progress);
-			trimHistory();
-			return pending;
 		});
 		if (result) await trimHistory();
 		return result;
@@ -744,14 +770,10 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 	const retry = button(async () => {
 		if (retryingFailed) return;
 		const failed = records.filter(failedDownload);
-		const batchSize = 5;
 		retryingFailed = true;
 		retry.disabled = true;
 		try {
-			for (let start = 0; start < failed.length; start += batchSize) {
-				const batch = failed.slice(start, start + batchSize);
-				await Promise.allSettled(batch.map(({ id }) => manager.retry(id)));
-			}
+			await Promise.allSettled(failed.map(({ id }) => manager.retry(id)));
 		} finally {
 			retryingFailed = false;
 			retry.disabled = !records.some(failedDownload);
@@ -1181,7 +1203,6 @@ const previewStyle = `
     border: 2px solid rgb(0, 150, 250);
     border-radius: 8px;
     background: rgba(31, 31, 31, 0.8);
-    backdrop-filter: blur(4px);
     text-align: center;
     pointer-events: none;
   }
@@ -1199,7 +1220,8 @@ const previewStyle = `
     padding: 12px;
     animation: pp-spin 1s linear infinite;
   }
-  .preview-loading[data-overlay="true"] {
+  .preview-loading[data-overlay="true"],
+  .preview-loading[data-overlay="preload"] {
     position: absolute;
     inset: 0;
     z-index: 1;
@@ -1207,9 +1229,10 @@ const previewStyle = `
     align-items: center;
     justify-content: center;
     border-radius: 8px;
-    background: rgba(31, 31, 31, 0.32);
-    backdrop-filter: blur(4px);
     pointer-events: none;
+  }
+  .preview-loading[data-overlay="true"] {
+    background: rgba(31, 31, 31, 0.55);
   }
   .preview-retry {
     display: grid;
@@ -1260,46 +1283,12 @@ const previewStyle = `
     white-space: nowrap;
   }
   button.preview-badge { border: 0; cursor: pointer; }
+  button.preview-badge:disabled { cursor: default; opacity: .7; }
+  .preview-favorite:hover { filter: brightness(1.15); }
   .preview-badge[data-downloading="true"] {
     pointer-events: none;
     background-image: linear-gradient(to right, rgba(0, 150, 250, 0.28), rgba(0, 150, 250, 0.28));
     background-repeat: no-repeat;
-  }
-  .preview-tags {
-    display: flex;
-    min-width: 0;
-    max-width: 50%;
-    margin-right: 5px;
-  }
-  .preview-tag-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    max-height: 52px;
-    margin: 0;
-    padding: 0;
-    overflow: hidden;
-    list-style: none;
-  }
-  .preview-tag-list li {
-    max-width: 160px;
-    overflow: hidden;
-    padding: 0 8px;
-    border-radius: 12px;
-    background: rgba(0, 0, 0, 0.32);
-    color: rgb(245, 245, 245);
-    font-size: 12px;
-    font-weight: bold;
-    line-height: 24px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .preview-tag-list a {
-    color: inherit;
-    text-decoration: none;
-  }
-  .preview-tag-list a:hover {
-    text-decoration: underline;
   }
   .preview-press-ring {
     position: fixed;
@@ -1384,7 +1373,17 @@ function getDecodedCacheCapacity(preloadCount) {
 	return Math.max(1, Math.floor(preloadCount)) * 2;
 }
 const previewGap = 20;
-function calculatePosition(x, y, width, height, vw, vh) {
+function readTargetImageSize(target) {
+	const image = target.tagName === "IMG" ? target : typeof target.querySelector === "function" ? target.querySelector("img") : null;
+	if (!image) return;
+	const width = image.naturalWidth;
+	const height = image.naturalHeight;
+	return width > 0 && height > 0 ? {
+		width,
+		height
+	} : void 0;
+}
+function selectPreviewSide(x, y, width, height, vw, vh) {
 	const usableWidth = Math.max(0, vw);
 	const usableHeight = Math.max(0, vh);
 	const candidates = [
@@ -1424,6 +1423,10 @@ function calculatePosition(x, y, width, height, vw, vh) {
 			height: fitHeight
 		};
 	}
+	return best;
+}
+function calculatePosition(x, y, width, height, vw, vh) {
+	const best = selectPreviewSide(x, y, width, height, vw, vh);
 	const horizontal = best.side === "left" || best.side === "right";
 	const left = horizontal ? best.side === "right" ? x + previewGap : x - previewGap - best.width : Math.floor(x - best.width / 2);
 	const top = horizontal ? Math.floor(y - best.height / 2) : best.side === "bottom" ? y + previewGap : y - previewGap - best.height;
@@ -1432,6 +1435,17 @@ function calculatePosition(x, y, width, height, vw, vh) {
 		top: Math.max(0, Math.min(top, vh - best.height)),
 		width: best.width,
 		height: best.height
+	};
+}
+const previewLoadingSize = 52;
+function calculateLoadingPosition(x, y, vw, vh, width = 1, height = 1) {
+	const { side } = selectPreviewSide(x, y, Math.max(1, width), Math.max(1, height), vw, vh);
+	const horizontal = side === "left" || side === "right";
+	const left = horizontal ? side === "right" ? x + previewGap : x - previewGap - previewLoadingSize : x - previewLoadingSize / 2;
+	const top = horizontal ? y - previewLoadingSize / 2 : side === "bottom" ? y + previewGap : y - previewGap - previewLoadingSize;
+	return {
+		left: Math.max(0, Math.min(left, Math.max(0, vw - previewLoadingSize))),
+		top: Math.max(0, Math.min(top, Math.max(0, vh - previewLoadingSize)))
 	};
 }
 function createPreviewEngine(host, adapter, i18n, options) {
@@ -1473,13 +1487,11 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	loading.hidden = true;
 	const header = layer("preview-header");
 	const meta = layer("preview-meta");
-	const tags = layer("preview-tags");
-	tags.hidden = true;
 	const pageNumber = doc.createElement("span");
 	const counter = button(pageIcon, pageNumber);
 	const downloadText = doc.createElement("span");
 	const download = button(downloadIcon, downloadText);
-	header.append(meta, tags, counter, download);
+	header.append(meta, counter, download);
 	panel.append(stage, custom, loading, header);
 	const press = layer("preview-press-ring");
 	press.innerHTML = `<svg viewBox="0 0 32 32" aria-hidden="true">
@@ -1508,23 +1520,49 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	let originY = 0;
 	let width = 0;
 	let height = 0;
+	let hintWidth = 1;
+	let hintHeight = 1;
 	let modifier = false;
 	let pinned = false;
 	let suppressClick = false;
 	let displayed;
 	let imageLoading = false;
 	let downloadState = "download";
+	let viewportWidth = doc.documentElement.clientWidth;
+	let viewportHeight = doc.documentElement.clientHeight;
+	let positionFrame;
+	const applied = {
+		left: "",
+		top: "",
+		width: "",
+		height: ""
+	};
+	function applyLayout(name, value) {
+		if (applied[name] === value) return;
+		applied[name] = value;
+		panel.style.setProperty(name, value);
+	}
 	function position() {
-		const bounds = width && height ? calculatePosition(originX, originY, width, height, doc.documentElement.clientWidth, doc.documentElement.clientHeight) : {
-			left: originX + previewGap,
-			top: originY,
-			width,
-			height
-		};
-		panel.style.setProperty("left", bounds.left + "px");
-		panel.style.setProperty("top", bounds.top + "px");
-		panel.style.setProperty("width", width ? bounds.width + "px" : "");
-		panel.style.setProperty("height", height ? bounds.height + "px" : "");
+		if (!width || !height) {
+			const bounds = calculateLoadingPosition(originX, originY, viewportWidth, viewportHeight, hintWidth, hintHeight);
+			applyLayout("left", bounds.left + "px");
+			applyLayout("top", bounds.top + "px");
+			applyLayout("width", "");
+			applyLayout("height", "");
+			return;
+		}
+		const bounds = calculatePosition(originX, originY, width, height, viewportWidth, viewportHeight);
+		applyLayout("left", bounds.left + "px");
+		applyLayout("top", bounds.top + "px");
+		applyLayout("width", bounds.width + "px");
+		applyLayout("height", bounds.height + "px");
+	}
+	function schedulePosition() {
+		if (positionFrame !== void 0) return;
+		positionFrame = win.requestAnimationFrame(() => {
+			positionFrame = void 0;
+			if (!panel.hidden) position();
+		});
 	}
 	function fit(w, h) {
 		width = Math.max(1, w);
@@ -1548,7 +1586,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		download.disabled = !session?.gallery.items[session.requestedIndex];
 	}
 	function showLoading(overlay, state = "loading") {
-		loading.dataset.overlay = String(overlay);
+		loading.dataset.overlay = typeof overlay === "boolean" ? String(overlay) : overlay;
 		spinner.hidden = state === "retry";
 		retry.hidden = state === "loading";
 		loading.hidden = false;
@@ -1570,6 +1608,10 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	}
 	function dismiss() {
 		win.clearTimeout(hoverTimer);
+		if (positionFrame !== void 0) {
+			win.cancelAnimationFrame(positionFrame);
+			positionFrame = void 0;
+		}
 		resetHold();
 		displayed = void 0;
 		session = void 0;
@@ -1578,10 +1620,9 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		target = targetId = null;
 		stage.replaceChildren();
 		meta.replaceChildren();
-		tags.replaceChildren();
-		tags.hidden = true;
 		pinned = false;
 		width = height = 0;
+		hintWidth = hintHeight = 1;
 		header.hidden = true;
 		panel.hidden = true;
 		updateInteractive();
@@ -1609,32 +1650,48 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		}
 		for (const badge of data?.badges ?? []) add(i18n.t(badge.text), badge.background);
 		if (data?.favorite && options.settings().showFavoriteCount) {
-			const { count, favorited, background } = data.favorite;
-			add((favorited ? "❤️ " : "❤ ") + count, background, i18n.t("favorite") + " " + count);
+			const favorite = data.favorite;
+			const text = (favorite.favorited ? "❤️ " : "❤ ") + favorite.count;
+			const label = i18n.t("favorite") + " " + favorite.count;
+			if (adapter.toggleFavorite && session) {
+				const current = session;
+				const pending = current.favoritePending;
+				const control = doc.createElement("button");
+				control.type = "button";
+				control.className = "preview-badge preview-favorite";
+				control.textContent = text;
+				if (favorite.background) control.style.background = favorite.background;
+				control.title = label;
+				control.setAttribute("aria-label", label);
+				control.setAttribute("aria-pressed", String(favorite.favorited));
+				control.disabled = pending;
+				if (pending) control.setAttribute("aria-busy", "true");
+				control.addEventListener("click", () => {
+					toggleFavorite(current, favorite);
+				});
+				meta.append(control);
+			} else add(text, favorite.background, label);
 		}
-		tags.replaceChildren();
-		const tagItems = data?.tags ?? [];
-		tags.hidden = tagItems.length === 0;
-		if (!tagItems.length) return;
-		const tagList = doc.createElement("ul");
-		tagList.className = "preview-tag-list";
-		tagList.setAttribute("aria-label", i18n.t("tags"));
-		for (const tag of tagItems) {
-			const item = doc.createElement("li");
-			item.title = tag.name;
-			if (tag.background) item.style.background = tag.background;
-			const label = tag.label || tag.name;
-			if (tag.href) {
-				const anchor = doc.createElement("a");
-				anchor.setAttribute("href", tag.href);
-				anchor.setAttribute("target", "_blank");
-				anchor.setAttribute("rel", "noopener noreferrer");
-				anchor.textContent = label;
-				item.append(anchor);
-			} else item.textContent = label;
-			tagList.append(item);
+	}
+	async function toggleFavorite(current, favorite) {
+		if (current.favoritePending || !adapter.toggleFavorite || session !== current || current.signal.aborted) return;
+		current.favoritePending = true;
+		updateMeta();
+		try {
+			const next = await adapter.toggleFavorite({
+				gallery: current.gallery,
+				context: current.gallery.context,
+				favorite,
+				signal: current.signal
+			});
+			if (next && session === current && !current.signal.aborted && current.meta) current.meta = {
+				...current.meta,
+				favorite: next
+			};
+		} catch {} finally {
+			current.favoritePending = false;
+			if (session === current) updateMeta();
 		}
-		tags.append(tagList);
 	}
 	function load(item, current) {
 		const key = item.previewUrl ?? item.originalUrl;
@@ -1725,8 +1782,12 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			return;
 		}
 		imageLoading = true;
+		if (item.width !== void 0 && item.height !== void 0 && item.width > 0 && item.height > 0 && Number.isFinite(item.width) && Number.isFinite(item.height)) {
+			fit(item.width, item.height);
+			if (!hasImage) showLoading("preload");
+		}
 		pageNumber.textContent = requestedIndex + 1 + "/" + gallery.items.length;
-		if (gallery.items.length > 1) visitedPages.set(gallery.id, requestedIndex);
+		if (gallery.items.length > 1 && options.rememberLastPage?.()) visitedPages.set(gallery.id, requestedIndex);
 		if (hasImage && !decoded.get(item.previewUrl ?? item.originalUrl)) {
 			if (overlayVisible) showLoading(true);
 			else overlayTimer = win.setTimeout(() => showLoading(true), options.settings().overlayDelay);
@@ -1745,9 +1806,9 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			header.hidden = false;
 			loading.hidden = true;
 			if (custom.hidden) fit(loaded.naturalWidth, loaded.naturalHeight);
+			const end = Math.min(requestedIndex + getPreloadCount(), gallery.items.length);
+			for (let adjacent = requestedIndex + 1; adjacent < end; adjacent++) load(gallery.items[adjacent], current);
 		});
-		const end = Math.min(requestedIndex + getPreloadCount(), gallery.items.length);
-		for (let adjacent = requestedIndex + 1; adjacent < end; adjacent++) load(gallery.items[adjacent], current);
 		tryCustomMedia(current, signal);
 	}
 	function turn(direction) {
@@ -1761,6 +1822,11 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	}
 	async function open(candidate, current) {
 		try {
+			viewportWidth = doc.documentElement.clientWidth;
+			viewportHeight = doc.documentElement.clientHeight;
+			const imageSize = readTargetImageSize(candidate);
+			hintWidth = imageSize?.width ?? 1;
+			hintHeight = imageSize?.height ?? 1;
 			const maybeGallery = adapter.resolveGallery(candidate, current.signal);
 			let gallery;
 			if (isPromiseLike(maybeGallery)) {
@@ -1775,13 +1841,14 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				dismiss();
 				return;
 			}
-			const preferred = gallery.explicitIndex ?? visitedPages.get(gallery.id) ?? gallery.initialIndex ?? 0;
+			const preferred = gallery.explicitIndex ?? (options.rememberLastPage?.() ? visitedPages.get(gallery.id) : void 0) ?? gallery.initialIndex ?? 0;
 			const index = preferred >= 0 && preferred < gallery.items.length ? preferred : 0;
 			session = {
 				gallery,
 				requestedIndex: index,
 				signal: current.signal,
-				pending: /* @__PURE__ */ new Map()
+				pending: /* @__PURE__ */ new Map(),
+				favoritePending: false
 			};
 			panel.hidden = false;
 			position();
@@ -1875,7 +1942,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		originX = pointerX;
 		originY = pointerY;
 		if (!event.composedPath().includes(panel)) changeTarget(adapter.findTarget(resolveEventTarget(event)));
-		if (!panel.hidden) position();
+		if (!panel.hidden) schedulePosition();
 	}, true);
 	doc.addEventListener("pointerout", (event) => {
 		if (event.pointerType === "mouse" && !event.relatedTarget && !modifier && !pinned) dismiss();
@@ -1933,6 +2000,8 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		passive: false
 	});
 	win.addEventListener("resize", () => {
+		viewportWidth = doc.documentElement.clientWidth;
+		viewportHeight = doc.documentElement.clientHeight;
 		if (!panel.hidden) position();
 	});
 	win.addEventListener("blur", () => {
@@ -2860,6 +2929,45 @@ function mountSettingsPanel(host, store, i18n) {
 	};
 }
 
+// src/likes.ts
+const operations = {
+	favorite: {
+		name: "FavoriteTweet",
+		queryId: "lI07N6Otwv1PhnEgXILM7A"
+	},
+	unfavorite: {
+		name: "UnfavoriteTweet",
+		queryId: "ZYKSe-w7KEslx3JhSIk5LA"
+	}
+};
+function csrfToken() {
+	return document.cookie.split("; ").find((entry) => entry.startsWith("ct0="))?.slice(4);
+}
+async function setTweetLike(tweetId, favorited, signal) {
+	const token = csrfToken();
+	if (!token) throw new Error("X likes require a signed-in session.");
+	const operation = favorited ? operations.favorite : operations.unfavorite;
+	const response = await fetch(`${location.origin}/i/api/graphql/${operation.queryId}/${operation.name}`, {
+		method: "POST",
+		credentials: "same-origin",
+		signal,
+		headers: {
+			authorization: "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA",
+			"content-type": "application/json",
+			"x-csrf-token": token,
+			"x-twitter-active-user": "yes",
+			"x-twitter-auth-type": "OAuth2Session"
+		},
+		body: JSON.stringify({
+			variables: { tweet_id: tweetId },
+			queryId: operation.queryId
+		})
+	});
+	if (!response.ok) throw new Error(`${operation.name} failed with HTTP ${response.status}`);
+	const data = await response.json().catch(() => void 0);
+	if (Array.isArray(data?.errors) && data.errors.length) throw new Error(`${operation.name} returned an error.`);
+}
+
 // src/photos.ts
 const photoLinkSelector = "a[href*=\"/status/\"][href*=\"/photo/\"]";
 const photoPath = /^\/(?:\w+|i\/web)\/status\/(\d+)\/photo\/([1-9]\d*)\/?$/;
@@ -2888,10 +2996,17 @@ function readPhoto(source, alt) {
 		alt
 	};
 }
+function withDimensions(photo, width, height) {
+	return typeof width === "number" && typeof height === "number" && width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height) ? {
+		...photo,
+		width,
+		height
+	} : photo;
+}
 function readThumbnail(anchor) {
 	for (const image of anchor.querySelectorAll("img")) {
 		const photo = readPhoto(image.src, image.alt) ?? readPhoto(image.currentSrc, image.alt);
-		if (photo) return photo;
+		if (photo) return withDimensions(photo, image.naturalWidth || void 0, image.naturalHeight || void 0);
 	}
 }
 function readPostTweet(anchor, status) {
@@ -2908,7 +3023,7 @@ function readPostTweet(anchor, status) {
 function readPostPhotos(anchor, status) {
 	return (readPostTweet(anchor, status)?.extended_entities?.media ?? []).flatMap((item) => {
 		const photo = item.type === "photo" && readPhoto(item.media_url_https, item.ext_alt_text ?? "");
-		return photo ? [photo] : [];
+		return photo ? [withDimensions(photo, item.original_info?.width, item.original_info?.height)] : [];
 	});
 }
 function readGallery(anchor, indexed) {
@@ -2929,7 +3044,10 @@ function readGallery(anchor, indexed) {
 	if (start !== -1 && postPhotos.length >= rendered.size) {
 		const byAsset = new Map(Array.from(rendered, (photo) => [photo.asset, photo]));
 		return {
-			photos: postPhotos.map((photo) => byAsset.get(photo.asset) ?? photo),
+			photos: postPhotos.map((photo) => {
+				const renderedPhoto = byAsset.get(photo.asset);
+				return renderedPhoto ? withDimensions(renderedPhoto, photo.width ?? renderedPhoto.width, photo.height ?? renderedPhoto.height) : photo;
+			}),
 			start,
 			rendered
 		};
@@ -3094,12 +3212,9 @@ function parse(node) {
 		const item = object(entity);
 		if (item?.type !== "photo" || typeof item.media_url_https !== "string") return [];
 		const photo = readPhoto(item.media_url_https, typeof item.ext_alt_text === "string" ? item.ext_alt_text : "");
-		return photo ? [photo] : [];
-	});
-	const tags = object(legacy.entities)?.hashtags;
-	if (Array.isArray(tags)) tweet.hashtags = tags.flatMap((entry) => {
-		const text = object(entry)?.text;
-		return typeof text === "string" ? [text] : [];
+		if (!photo) return [];
+		const originalInfo = object(item.original_info);
+		return [withDimensions(photo, typeof originalInfo?.width === "number" ? originalInfo.width : void 0, typeof originalInfo?.height === "number" ? originalInfo.height : void 0)];
 	});
 	return tweet;
 }
@@ -3107,6 +3222,15 @@ function createTweetIndex(capacity = 1e3) {
 	const index = createLru(capacity);
 	return {
 		get: index.get,
+		setLike(id, favorited, favoriteCount) {
+			index.set(id, {
+				...index.get(id) ?? { id },
+				id,
+				favorited,
+				favoriteCount,
+				likeOverride: true
+			});
+		},
 		add(payload) {
 			const pending = [payload];
 			while (pending.length) {
@@ -3136,6 +3260,7 @@ function captureTweets(page) {
 // src/index.ts
 const isDirectMedia = location.hostname === "pbs.twimg.com";
 const tweets = isDirectMedia ? void 0 : captureTweets(unsafeWindow);
+const isMediaPage = (url) => /^\/[a-z\d_]+\/media\/?$/i.test(url.pathname);
 const schema = composeSettingsSchema([{
 	key: "language",
 	kind: "select",
@@ -3158,6 +3283,8 @@ const schema = composeSettingsSchema([{
 function item(photo, status) {
 	return {
 		originalUrl: originalSources(photo)[0].url,
+		width: photo.width,
+		height: photo.height,
 		recordLink: status ? location.origin + "/i/web/status/" + status : void 0,
 		loadImage: (signal) => loadOriginalPhoto(photo, signal)
 	};
@@ -3165,11 +3292,11 @@ function item(photo, status) {
 function readLikeState(target, id) {
 	const current = readPostTweet(target, id);
 	const captured = tweets?.get(id);
-	const currentHashtags = current?.entities?.hashtags?.flatMap((entry) => typeof entry.text === "string" ? [entry.text] : []);
+	const count = current?.favorite_count ?? captured?.favoriteCount;
+	const favorited = current?.favorited ?? captured?.favorited;
 	return {
-		count: current?.favorite_count ?? captured?.favoriteCount,
-		favorited: current?.favorited ?? captured?.favorited,
-		hashtags: currentHashtags?.length ? currentHashtags : captured?.hashtags
+		count: captured?.likeOverride ? captured.favoriteCount : count,
+		favorited: captured?.likeOverride ? captured.favorited : favorited
 	};
 }
 const preview = {
@@ -3185,7 +3312,7 @@ const preview = {
 			const photo = readPhoto(target.currentSrc || target.src, target.alt);
 			return photo ? {
 				id: photo.asset,
-				items: [item(photo)]
+				items: [item(withDimensions(photo, target.naturalWidth || void 0, target.naturalHeight || void 0))]
 			} : null;
 		}
 		const link = photoLink(target);
@@ -3199,19 +3326,23 @@ const preview = {
 	},
 	async loadMeta(target, id) {
 		if (!(target instanceof HTMLAnchorElement)) return null;
-		const { count, favorited, hashtags } = readLikeState(target, id);
-		const tags = hashtags?.map((name) => ({
-			name,
-			href: location.origin + "/hashtag/" + encodeURIComponent(name)
-		}));
-		if (count !== void 0 && favorited !== void 0) return {
-			favorite: {
-				count,
-				favorited
-			},
-			tags
+		const { count, favorited } = readLikeState(target, id);
+		return count !== void 0 && favorited !== void 0 ? { favorite: {
+			count,
+			favorited
+		} } : null;
+	},
+	async toggleFavorite({ gallery, favorite, signal }) {
+		if (!tweets) return null;
+		const favorited = !favorite.favorited;
+		await setTweetLike(gallery.id, favorited, signal);
+		const count = Math.max(0, favorite.count + (favorited ? 1 : -1));
+		tweets.setLike(gallery.id, favorited, count);
+		return {
+			...favorite,
+			count,
+			favorited
 		};
-		return tags?.length ? { tags } : null;
 	}
 };
 function hideLikedTiles() {
@@ -3261,13 +3392,14 @@ onDomReady(() => {
 	if (downloads) {
 		mountDownloadPanel(host, downloads, i18n);
 		createFavoriteFilter(host, i18n, {
-			isSupportedPage: (url) => /^\/[a-z\d_]+\/media\/?$/i.test(url.pathname),
+			isSupportedPage: isMediaPage,
 			hideFavoritedItems: hideLikedTiles
 		}, unsafeWindow);
 	}
 	createPreviewEngine(host, preview, i18n, {
 		settings: () => settings.value,
 		subscribeSettings: settings.subscribe,
+		rememberLastPage: () => isMediaPage(new URL(location.href)),
 		download: downloads?.start
 	});
 });

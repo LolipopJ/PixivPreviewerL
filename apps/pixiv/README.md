@@ -37,10 +37,10 @@ As a moderate Pixiv digital hoarder, Ocrosoft/PixivPreviewer has been a huge pro
 
 🤗 In addition, I added the following features for my own workflow:
 
-- **Metadata in the preview window.** Displays bookmark counts, ratings, Ugoira, AI badges, and artwork tags at the top of the preview window.
+- **Metadata in the preview window.** Displays bookmark counts, ratings, Ugoira, and AI badges at the top of the preview window. Click the bookmark count to bookmark or unbookmark the artwork.
   ![Artwork preview with metadata](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/preview-meta.png)
 - **One-handed preview mode.** Long-press the mouse button while a preview window is open to enter one-handed mode—equivalent to holding `Ctrl`/`Command`—keeping the preview open after releasing the mouse. Press `Esc` or click outside the preview window to exit.
-- **Download history panel for original images.** Click the "Download history" button in the bottom-right toolbar to track original-image download progress and quickly retry downloads interrupted by network drops or closed tabs. Download state is shared across all open Pixiv tabs. The preview downloads the selected page, and **Retry failed** works through five downloads at a time.
+- **Download history panel for original images.** Click the "Download history" button in the bottom-right toolbar to track original-image download progress and quickly retry downloads interrupted by network drops or closed tabs. Download state is shared across all open Pixiv tabs. The preview downloads the selected page. Downloads, including **Retry failed**, run up to five at a time.
   ![Download history](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/download-record.png)
 - **Rating-based subdirectories for original-image downloads.** When Tampermonkey's "Download Mode" is set to "Browser API", the download starts immediately; when the artwork rating is known by the time the image is saved, the file goes into the `r18` or `r18-g` subdirectory under your default downloads folder, otherwise it stays in the default downloads folder.
 - **Hide bookmarked artworks on the current page.** Click the "Hide bookmarked artworks" button in the bottom-right toolbar to hide artworks already marked with a heart on the current page, making it easier to discover new works.
@@ -52,7 +52,7 @@ As a moderate Pixiv digital hoarder, Ocrosoft/PixivPreviewer has been a huge pro
   | --------------------------------------------------------- | -------------------- | ------------- | ----------------------------------------------------------- |
   | Artwork details (static fields: title, tags, page count)  | IndexedDB            | 30 days       | 5,000 entries                                               |
   | Artwork details (mutable fields: bookmark count & status) | IndexedDB            | 6 hours       | Same as above (previews tolerate up to 24 hours extra)      |
-  | Image pages (preview image URLs)                          | IndexedDB            | 7 days        | 1,500 entries                                               |
+  | Image pages (preview URLs and dimensions)                 | IndexedDB            | 7 days        | 1,500 entries                                               |
   | Ugoira frames                                             | IndexedDB            | 7 days        | 20 artworks / 64 MiB                                        |
   | Tag details and Chinese translations                      | Tampermonkey storage | 30d / 7d      | 2,000 entries (evicts oldest down to `floor(capacity / 2)`) |
   | User artwork lists                                        | Session Storage      | 3 hours       | Per-tab lifecycle                                           |
