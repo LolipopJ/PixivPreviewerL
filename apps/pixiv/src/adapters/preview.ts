@@ -79,8 +79,7 @@ function getBookmarkColor(count: number) {
 
 function buildItems(
   illustId: string,
-  pages: { regularUrls: string[]; originalUrls: string[] },
-  directory?: string
+  pages: { regularUrls: string[]; originalUrls: string[] }
 ): PreviewGalleryItem[] {
   return pages.regularUrls.map((previewUrl, index) => {
     const originalUrl = pages.originalUrls[index] ?? previewUrl;
@@ -92,7 +91,6 @@ function buildItems(
       previewUrl,
       originalUrl,
       filename,
-      directory,
       recordLink: `https://www.pixiv.net/artworks/${illustId}#${index + 1}`,
     };
   });
@@ -224,14 +222,11 @@ pixiv-icon[name="24/Play"] {
         return { id: illustId, items: [] };
       }
 
-      const directory = getDownloadDirectory(
-        detailsCache.get(illustId)?.tags ?? []
-      );
       const memoryCached = pagesCache.get(illustId);
       if (memoryCached) {
         return {
           id: illustId,
-          items: buildItems(illustId, memoryCached, directory),
+          items: buildItems(illustId, memoryCached),
           explicitIndex,
         };
       }
@@ -245,7 +240,7 @@ pixiv-icon[name="24/Play"] {
           pagesCache.set(illustId, persisted);
           return {
             id: illustId,
-            items: buildItems(illustId, persisted, directory),
+            items: buildItems(illustId, persisted),
             explicitIndex,
           };
         }
@@ -274,7 +269,7 @@ pixiv-icon[name="24/Play"] {
         if (signal.aborted) return null;
         return {
           id: illustId,
-          items: buildItems(illustId, pages, directory),
+          items: buildItems(illustId, pages),
           explicitIndex,
         };
       })().catch((error) => {
@@ -315,15 +310,9 @@ pixiv-icon[name="24/Play"] {
     settings: getSettings,
     subscribeSettings: (listener) => subscribeSettings(() => listener()),
     preloadCount: () => getSettings().previewPreloadCount,
-    download(input, onProgress) {
-      const id =
-        input.recordLink?.match(/\/artworks\/(\d+)/)?.[1] ??
-        input.filename.match(/^(\d+)/)?.[1];
-      const directory =
-        input.directory ??
-        (id
-          ? getDownloadDirectory(detailsCache.get(id)?.tags ?? [])
-          : undefined);
+    async download(input, onProgress, gallerySignal) {
+      const details = await detailRequests.get(gallerySignal);
+      const directory = getDownloadDirectory(details?.tags ?? []);
       return downloadManager.start({ ...input, directory }, onProgress);
     },
   });

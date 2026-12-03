@@ -802,9 +802,12 @@ export const loadLocalTags = () => {
     mountEntries();
   });
   onRemoteLocalTagsUpdate = refresh;
-  const onPageHide = () => flushLocalTagState();
-  // 标签页隐藏时立即落盘，避免未提交的批量写入丢失
+  const onPageHide = () => void flushLocalTagState();
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "hidden") onPageHide();
+  };
   window.addEventListener("pagehide", onPageHide);
+  document.addEventListener("visibilitychange", onVisibilityChange);
   const debouncedObserver = debounce(
     () => {
       if (disposed) return;
@@ -839,7 +842,7 @@ export const loadLocalTags = () => {
   activeLocalTagsTeardown = () => {
     disposed = true;
     unsubscribeSettings();
-    flushLocalTagState();
+    void flushLocalTagState();
     clearTimeout(showTimer);
     clearTimeout(hideTimer);
     showTimer = undefined;
@@ -851,6 +854,7 @@ export const loadLocalTags = () => {
     $(document).off(".ppLocalTags");
     $(window).off(".ppLocalTags");
     window.removeEventListener("pagehide", onPageHide);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
     onRemoteLocalTagsUpdate = null;
     if (manager.prop("open")) manager.get(0)!.close();
     popover.remove();

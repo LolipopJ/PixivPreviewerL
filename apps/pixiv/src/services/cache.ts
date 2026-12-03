@@ -123,7 +123,7 @@ export const getCacheUsage = async (): Promise<CacheUsage> => {
 /** 清空全部本地缓存（IndexedDB、会话存储、标签翻译） */
 export const clearAllLocalCaches = async (): Promise<boolean> => {
   clearUserIllustrationsCache();
-  clearLocalTagCaches();
+  await clearLocalTagCaches();
 
   const cleared = await clearCacheTables(CACHE_TABLE_KEYS);
   if (!cleared) iLog.w("Failed to clear some IndexedDB caches.");

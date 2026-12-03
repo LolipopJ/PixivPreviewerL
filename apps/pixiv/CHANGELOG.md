@@ -25,12 +25,21 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 - Remove legacy toolbar probing (`#pp-toolbar`, `._toolmenu`, `toolbarProbeIntervalMs`, `toolbarProbeMaxAttempts`) and duplicate Pixiv preview, download, settings, debounce, and event helpers.
 - **Breaking:** Drop legacy storage compatibility and migrations for `PIXIV_PREVIEWER_L_SETTINGS` and `pp-downloads`; existing Pixiv settings and download history reset to defaults under `@previewer/core` per-key storage.
+- Remove unused page classifications and Ugoira playback modes and events.
 
 ### Fixed
 
 - Keep the current image, page number, and preview size when a gallery page fails to load, and show a retry button for that page.
 - Keep subdirectory downloads active across tabs while Tampermonkey writes the file.
 - Link the upgrade notice to the Pixiv changelog in the workspace.
+- Merge local tag edits across tabs when saving.
+- Preserve literal author names on sorted cards and encode search terms in sorting requests.
+- Download the selected gallery page while its preview image is loading or unavailable.
+- Wait for artwork details before choosing the rating-based download subdirectory.
+- Retry failed downloads in batches of five.
+- Apply artwork cache invalidation and deleted-artwork links after in-site navigation.
+- Cancel outstanding ZIP requests when an Ugoira preview closes.
+- Enforce artwork detail and page cache limits during browsing.
 
 ## [1.10.2] - 2026-11-30
 

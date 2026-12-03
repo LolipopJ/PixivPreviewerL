@@ -20,5 +20,8 @@
 
 - Capture Ctrl/Meta wheel events over the whole page while a preview is open, and keep ordinary wheel scrolling available outside one-handed mode.
 - Keep the current photo on screen and offer a retry when a gallery page fails to load.
+- Download the selected gallery photo while it is loading or unavailable.
+- Prefer the page’s current like count and like status in previews and media filtering.
+- Retry failed downloads in batches of five.
 
 [unreleased]: https://github.com/LolipopJ/PixivPreviewerL/commits/master/apps/x

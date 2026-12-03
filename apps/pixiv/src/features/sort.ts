@@ -488,10 +488,16 @@ export const loadIllustSort = (
         illustrationAuthor.rel = "external";
         illustrationAuthor.style =
           "display: flex; align-items: center; margin-top: 4px;";
-        illustrationAuthor.innerHTML = `
-          <img src="${profileImageUrl}" alt="${userName}" style="object-fit: cover; object-position: center top; width: 24px; height: 24px; border-radius: 50%; margin-right: 4px;">
-          <span style="min-width: 0px; line-height: 22px; font-size: 14px; color: rgb(214, 214, 214); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; overflow: hidden;">${userName}</span>
-        `;
+        const avatar = document.createElement("img");
+        avatar.src = profileImageUrl;
+        avatar.alt = userName;
+        avatar.style.cssText =
+          "object-fit: cover; object-position: center top; width: 24px; height: 24px; border-radius: 50%; margin-right: 4px;";
+        const authorName = document.createElement("span");
+        authorName.textContent = userName;
+        authorName.style.cssText =
+          "min-width: 0px; line-height: 22px; font-size: 14px; color: rgb(214, 214, 214); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; overflow: hidden;";
+        illustrationAuthor.append(avatar, authorName);
 
         illustrationImageWrapper.appendChild(illustrationImage);
         if (isUgoira) illustrationImageWrapper.appendChild(ugoriaSvg);
@@ -744,6 +750,7 @@ function getSortOptionsFromUrl(url: URL) {
   let type: IllustSortType | undefined;
   let api: string | undefined;
   let defaultSearchParams: string | undefined;
+  let searchWord: string | undefined;
 
   let match: RegExpMatchArray | null;
   if (
@@ -772,20 +779,23 @@ function getSortOptionsFromUrl(url: URL) {
         break;
     }
   } else if (pathname === "/search") {
-    const tagName = searchParams.get("q")?.trim();
-    if (!tagName) return;
+    searchWord = searchParams.get("q")?.trim();
+    if (!searchWord) return;
+    const tagName = encodeURIComponent(searchWord);
     const filterType = searchParams.get("type");
 
     switch (filterType) {
       case "illust_ugoira":
         type = IllustSortType.SEARCH_ILLUST;
         api = `/ajax/search/illustrations/${tagName}`;
-        defaultSearchParams = `word=${tagName}&order=date_d&mode=all&p=1&csw=0&s_mode=s_tag_full&type=illust_and_ugoira&lang=zh`;
+        defaultSearchParams =
+          "order=date_d&mode=all&p=1&csw=0&s_mode=s_tag_full&type=illust_and_ugoira&lang=zh";
         break;
       case "manga":
         type = IllustSortType.SEARCH_MANGA;
         api = `/ajax/search/manga/${tagName}`;
-        defaultSearchParams = `word=${tagName}&order=date_d&mode=all&p=1&csw=0&s_mode=s_tag_full&type=manga&lang=zh`;
+        defaultSearchParams =
+          "order=date_d&mode=all&p=1&csw=0&s_mode=s_tag_full&type=manga&lang=zh";
         break;
     }
   } else if ((match = pathname.match(/^\/bookmark_new_illust(_r18)?\.php$/))) {
@@ -836,11 +846,9 @@ function getSortOptionsFromUrl(url: URL) {
     return;
   }
 
-  return {
-    type,
-    api,
-    searchParams: new URLSearchParams(defaultSearchParams),
-  };
+  const params = new URLSearchParams(defaultSearchParams);
+  if (searchWord !== undefined) params.set("word", searchWord);
+  return { type, api, searchParams: params };
 }
 
 /** 从响应值里提取作品数据列表 */

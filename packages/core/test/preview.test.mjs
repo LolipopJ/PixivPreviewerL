@@ -313,7 +313,7 @@ test("async resolveGallery shows loading placeholder immediately, explicitIndex 
   }
 });
 
-test("a page turn updates the page number immediately and keeps the visible image for retry", async () => {
+test("a page turn downloads the selected image while keeping the previous image visible", async () => {
   const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
   try {
     const target = new FakeElement("a");
@@ -326,6 +326,7 @@ test("a page turn updates the page number immediately and keeps the visible imag
       naturalHeight: 300,
     });
     let attempts = 0;
+    let failLoad;
     let finishRetry;
     const downloads = [];
     createPreviewEngine(
@@ -343,7 +344,9 @@ test("a page turn updates the page number immediately and keeps the visible imag
             {
               originalUrl: "https://example.com/second.png",
               loadImage: async () => {
-                if (++attempts === 1) throw new Error("Decode failed");
+                if (++attempts === 1) {
+                  return new Promise((_, reject) => (failLoad = reject));
+                }
                 return new Promise((resolve) => (finishRetry = resolve));
               },
             },
@@ -359,8 +362,8 @@ test("a page turn updates the page number immediately and keeps the visible imag
         }),
         subscribeSettings() {},
         preloadCount: () => 1,
-        download: async ({ filename }) => {
-          downloads.push(filename);
+        download: async ({ url }) => {
+          downloads.push(url);
         },
       }
     );
@@ -379,6 +382,9 @@ test("a page turn updates the page number immediately and keeps the visible imag
     counter.dispatchEvent(new Event("click"));
     // The page number updates on turn without waiting for the new image to load
     assert.equal(counter.firstElementChild.textContent, "2/2");
+    download.dispatchEvent(new Event("click"));
+    assert.deepEqual(downloads, ["https://example.com/second.png"]);
+    failLoad(new Error("Decode failed"));
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     assert.equal(stage.firstElementChild, first);
@@ -389,7 +395,10 @@ test("a page turn updates the page number immediately and keeps the visible imag
     assert.equal(retry.getAttribute("aria-label"), "retry");
     assert.equal(retry.hidden, false);
     download.dispatchEvent(new Event("click"));
-    assert.deepEqual(downloads, ["first.png"]);
+    assert.deepEqual(downloads, [
+      "https://example.com/second.png",
+      "https://example.com/second.png",
+    ]);
 
     retry.dispatchEvent(new Event("click"));
     assert.equal(attempts, 2);

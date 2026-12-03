@@ -17,7 +17,7 @@ import {
   SORT_NEXT_PAGE_EVENT_NAME,
 } from "./constants";
 import { deleteCachedIllustrationDetails } from "./databases";
-import { LogLevel, PageType } from "./enums";
+import { LogLevel } from "./enums";
 import {
   interceptTagSearchRequests,
   loadLocalTags,
@@ -40,105 +40,10 @@ import type { GlobalSettings } from "./types";
 import { onDomReady, waitFor } from "./utils/dom";
 import { DoLog, iLog } from "./utils/logger";
 
-// 当前页面类型
-let g_pageType: PageType | undefined;
 // 设置
 let g_settings: GlobalSettings;
 
 //#region 页面
-const Pages: Record<
-  PageType,
-  {
-    PageTypeString: string;
-    CheckUrl: (url: string) => boolean;
-  }
-> = {
-  [PageType.Search]: {
-    PageTypeString: "SearchPage",
-    CheckUrl: function (url) {
-      // 没有 /artworks 的页面不支持
-      return (
-        /^https?:\/\/www.pixiv.net(\/en)?\/tags\/.+\/(artworks|illustrations|manga)/.test(
-          url
-        ) || /^https?:\/\/www.pixiv.net(\/en)?\/search/.test(url)
-      );
-    },
-  },
-  [PageType.BookMarkNew]: {
-    PageTypeString: "BookMarkNewPage",
-    CheckUrl: function (url) {
-      return /^https:\/\/www.pixiv.net(\/en)?\/bookmark_new_illust(_r18)?.php.*/.test(
-        url
-      );
-    },
-  },
-  [PageType.Discovery]: {
-    PageTypeString: "DiscoveryPage",
-    CheckUrl: function (url) {
-      return /^https?:\/\/www.pixiv.net(\/en)?\/discovery.*/.test(url);
-    },
-  },
-  [PageType.Member]: {
-    PageTypeString: "MemberPage/MemberIllustPage/MemberBookMark",
-    CheckUrl: function (url) {
-      return /^https?:\/\/www.pixiv.net(\/en)?\/users\/\d+/.test(url);
-    },
-  },
-  [PageType.Home]: {
-    PageTypeString: "HomePage",
-    CheckUrl: function (url) {
-      return (
-        /https?:\/\/www.pixiv.net(\/en)?\/?$/.test(url) ||
-        /https?:\/\/www.pixiv.net(\/en)?\/illustration\/?$/.test(url) ||
-        /https?:\/\/www.pixiv.net(\/en)?\/manga\/?$/.test(url) ||
-        /https?:\/\/www.pixiv.net(\/en)?\/cate_r18\.php$/.test(url)
-      );
-    },
-  },
-  [PageType.Ranking]: {
-    PageTypeString: "RankingPage",
-    CheckUrl: function (url) {
-      return /^https?:\/\/www.pixiv.net(\/en)?\/ranking.php.*/.test(url);
-    },
-  },
-  [PageType.NewIllust]: {
-    PageTypeString: "NewIllustPage",
-    CheckUrl: function (url) {
-      return /^https?:\/\/www.pixiv.net(\/en)?\/new_illust.php.*/.test(url);
-    },
-  },
-  [PageType.R18]: {
-    PageTypeString: "R18Page",
-    CheckUrl: function (url) {
-      return /^https?:\/\/www.pixiv.net(\/en)?\/cate_r18.php.*/.test(url);
-    },
-  },
-  [PageType.Stacc]: {
-    PageTypeString: "StaccPage",
-    CheckUrl: function (url) {
-      return /^https:\/\/www.pixiv.net(\/en)?\/stacc.*/.test(url);
-    },
-  },
-  [PageType.Artwork]: {
-    PageTypeString: "ArtworkPage",
-    CheckUrl: function (url) {
-      return /^https:\/\/www.pixiv.net(\/en)?\/artworks\/.*/.test(url);
-    },
-  },
-  [PageType.NovelSearch]: {
-    PageTypeString: "NovelSearchPage",
-    CheckUrl: function (url) {
-      return /^https:\/\/www.pixiv.net(\/en)?\/tags\/.*\/novels/.test(url);
-    },
-  },
-  [PageType.SearchTop]: {
-    PageTypeString: "SearchTopPage",
-    CheckUrl: function (url) {
-      return /^https?:\/\/www.pixiv.net(\/en)?\/tags\/[^/*]/.test(url);
-    },
-  },
-};
-
 // Replaces deleted artwork indicators with search engine links.
 function showSearchLinksForDeletedArtworks() {
   // Array of search engines.
@@ -243,13 +148,12 @@ const registerSettingsMenu = (openSettings: () => void) => {
 
 //#region 主函数
 
-/** 匹配当前页面类型。仅依赖 URL，可在 `document-start` 执行 */
-const matchPageType = () => {
-  for (const key of Object.keys(Pages)) {
-    const pageType = Number(key) as PageType;
-    if (Pages[pageType].CheckUrl(location.href)) return pageType;
-  }
-  return undefined;
+const invalidateArtworkDetails = () => {
+  // 进入作品详情页后可能发生收藏等操作。
+  const artworkId = location.pathname.match(
+    /^\/(?:en\/)?artworks\/(\d+)\/?$/
+  )?.[1];
+  if (artworkId) void deleteCachedIllustrationDetails([artworkId]);
 };
 
 /**
@@ -285,23 +189,8 @@ const initializeEarly = () => {
       }
     });
 
-    g_pageType = matchPageType();
-    if (g_pageType === undefined) {
-      DoLog(LogLevel.Info, "Unsupported page.");
-    } else {
-      DoLog(
-        LogLevel.Info,
-        "Current page is " + Pages[g_pageType].PageTypeString
-      );
-
-      if (g_pageType === PageType.Artwork) {
-        // 用户来到作品详情页时，可能会对当前作品进行收藏等操作，因此主动使当前作品的缓存失效
-        const artworkId = location.pathname.match(/\/artworks\/(\d+)/)?.[1];
-        if (artworkId) {
-          void deleteCachedIllustrationDetails([artworkId]);
-        }
-      }
-    }
+    invalidateArtworkDetails();
+    window.addEventListener("urlchange", invalidateArtworkDetails);
   } catch (e) {
     DoLog(LogLevel.Error, "An error occurred while initializing:", e);
   }
@@ -388,17 +277,23 @@ const initializeDom = () => {
       );
     }
 
-    const pageType = matchPageType();
-    if (pageType === PageType.Member) {
-      // Pixiv 是 SPA，探测窗口内可能已跳转到其它页面；
-      // 复核页面类型，避免把搜索结果链接处理逻辑套用到新页面
-      waitFor(
-        () =>
-          matchPageType() === PageType.Member &&
-          document.querySelector("span[to]"),
-        () => showSearchLinksForDeletedArtworks()
-      );
-    }
+    let cancelDeletedArtworkProbe: (() => void) | undefined;
+    const refreshDeletedArtworkLinks = () => {
+      cancelDeletedArtworkProbe?.();
+      const { pathname } = location;
+      cancelDeletedArtworkProbe = /^\/(?:en\/)?users\/\d+(?:\/|$)/.test(
+        pathname
+      )
+        ? waitFor(
+            () =>
+              location.pathname === pathname &&
+              document.querySelector('span[to^="/artworks/"]'),
+            showSearchLinksForDeletedArtworks
+          )
+        : undefined;
+    };
+    refreshDeletedArtworkLinks();
+    window.addEventListener("urlchange", refreshDeletedArtworkLinks);
 
     loadIllustSort((visible) => {
       sortButton.hidden = !visible;
@@ -412,7 +307,7 @@ const initializeDom = () => {
 // 必须在 `document-start` 劫持页面自身的标签搜索请求（仅安装一次，按当前开关决定是否统计）
 interceptTagSearchRequests();
 
-// 预览、缓存清理与页面识别不依赖 DOM，尽早启动
+// 缓存清理与作品详情缓存失效不依赖 DOM，尽早启动
 initializeEarly();
 
 onDomReady(initializeDom);

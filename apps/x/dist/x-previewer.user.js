@@ -630,6 +630,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 	menuContents.className = "pp-download-menu-content";
 	const list = doc.createElement("ul");
 	let records = [];
+	let retryingFailed = false;
 	let formatterLocale;
 	let dateFormatter;
 	const rows = /* @__PURE__ */ new Map();
@@ -730,8 +731,21 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 	const clear = button(() => {
 		manager.remove("completed");
 	});
-	const retry = button(() => {
-		for (const record of records) if (failedDownload(record)) manager.retry(record.id);
+	const retry = button(async () => {
+		if (retryingFailed) return;
+		const failed = records.filter(failedDownload);
+		const batchSize = 5;
+		retryingFailed = true;
+		retry.disabled = true;
+		try {
+			for (let start = 0; start < failed.length; start += batchSize) {
+				const batch = failed.slice(start, start + batchSize);
+				await Promise.allSettled(batch.map(({ id }) => manager.retry(id)));
+			}
+		} finally {
+			retryingFailed = false;
+			retry.disabled = !records.some(failedDownload);
+		}
 	});
 	const dismiss = button(() => {
 		manager.remove("retryable");
@@ -757,7 +771,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 		toggle.setAttribute("aria-busy", String(active > 0));
 		if (panel.hidden) return;
 		clear.disabled = completed === 0;
-		retry.disabled = !records.some(failedDownload);
+		retry.disabled = retryingFailed || !records.some(failedDownload);
 		dismiss.disabled = attention === 0;
 		summary.textContent = records.length ? i18n.format("downloadSummary", active, completed, attention) : i18n.t("noDownloads");
 		const focused = host.root.activeElement;
@@ -1446,7 +1460,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		downloadState = "download";
 		downloadText.textContent = i18n.t(downloadState);
 		download.dataset.downloading = "false";
-		download.disabled = !displayed;
+		download.disabled = !session?.gallery.items[session.requestedIndex];
 	}
 	function showLoading(overlay, state = "loading") {
 		loading.dataset.overlay = String(overlay);
@@ -1473,10 +1487,10 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		win.clearTimeout(hoverTimer);
 		resetHold();
 		displayed = void 0;
+		session = void 0;
 		clearPage();
 		hover?.abort();
 		target = targetId = null;
-		session = void 0;
 		stage.replaceChildren();
 		meta.replaceChildren();
 		pinned = false;
@@ -1542,7 +1556,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	}
 	function fallbackToStatic() {
 		clearCustomMedia();
-		if (displayed) fit(displayed.element.naturalWidth, displayed.element.naturalHeight);
+		if (displayed) fit(displayed.naturalWidth, displayed.naturalHeight);
 		else if (imageLoading) showLoading(false);
 		else {
 			dismiss();
@@ -1616,14 +1630,10 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				else if (!hasImage && !disposeMedia) dismiss();
 				return;
 			}
-			displayed = {
-				element: loaded,
-				item
-			};
+			displayed = loaded;
 			stage.replaceChildren(loaded);
 			header.hidden = false;
 			loading.hidden = true;
-			resetNotice();
 			if (custom.hidden) fit(loaded.naturalWidth, loaded.naturalHeight);
 		});
 		const end = Math.min(requestedIndex + getPreloadCount(), gallery.items.length);
@@ -1702,16 +1712,14 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		}
 	}
 	download.addEventListener("click", async () => {
-		const image = displayed;
-		if (!page || !image || !options.download || download.hidden || download.disabled) return;
+		const current = session;
+		const item = current?.gallery.items[current.requestedIndex];
+		if (!page || !current || !item || !options.download || download.hidden || download.disabled) return;
 		const signal = page.signal;
-		const { item, element } = image;
-		const changed = () => signal.aborted || displayed !== image;
-		const url = item.loadImage && element.src || item.originalUrl;
+		const url = (item.loadImage ? decoded.get(item.previewUrl ?? item.originalUrl)?.src : void 0) || item.originalUrl;
 		const file = {
 			url,
 			filename: item.filename ?? new URL(url).pathname.split("/").pop(),
-			directory: item.directory,
 			recordLink: item.recordLink
 		};
 		win.clearTimeout(noticeTimer);
@@ -1722,11 +1730,11 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		downloadText.textContent = i18n.t(downloadState);
 		try {
 			const status = await options.download(file, (record) => {
-				if (changed() || record.status !== "downloading") return;
+				if (signal.aborted || record.status !== "downloading") return;
 				const percent = record.total ? Math.min(100, Math.round(record.loaded / record.total * 100)) : 0;
 				download.style.setProperty("background-size", percent + "% 100%");
-			});
-			if (changed()) return;
+			}, current.signal);
+			if (signal.aborted) return;
 			if (status === "completed") {
 				downloadState = "downloaded";
 				downloadText.textContent = i18n.t(downloadState);
@@ -1736,7 +1744,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				return;
 			}
 		} catch {}
-		if (!changed()) resetNotice();
+		if (!signal.aborted) resetNotice();
 	});
 	retry.addEventListener("click", showPage);
 	counter.addEventListener("click", () => turn(1));
@@ -3028,12 +3036,12 @@ function item(photo, status) {
 		loadImage: (signal) => loadOriginalPhoto(photo, signal)
 	};
 }
-function metadata(target, id) {
-	const captured = tweets?.get(id);
-	const fallback = captured?.favorited === void 0 || captured.favoriteCount === void 0 ? readPostTweet(target, id) : void 0;
+function readLikeState(target, id) {
+	const current = readPostTweet(target, id);
+	const captured = current?.favorited === void 0 || current.favorite_count === void 0 ? tweets?.get(id) : void 0;
 	return {
-		count: captured?.favoriteCount ?? fallback?.favorite_count,
-		favorited: captured?.favorited ?? fallback?.favorited
+		count: current?.favorite_count ?? captured?.favoriteCount,
+		favorited: current?.favorited ?? captured?.favorited
 	};
 }
 const preview = {
@@ -3063,7 +3071,7 @@ const preview = {
 	},
 	async loadMeta(target, id) {
 		if (!(target instanceof HTMLAnchorElement)) return null;
-		const { count, favorited } = metadata(target, id);
+		const { count, favorited } = readLikeState(target, id);
 		return count !== void 0 && favorited !== void 0 ? { favorite: {
 			count,
 			favorited
@@ -3074,7 +3082,8 @@ function hideLikedTiles() {
 	for (const anchor of document.querySelectorAll("a[href*=\"/status/\"][href*=\"/photo/\"]")) {
 		const post = photoLink(anchor);
 		if (!post) continue;
-		if ((tweets?.get(post.status)?.favorited ?? readPostTweet(anchor, post.status)?.favorited) !== true) continue;
+		const { favorited } = readLikeState(anchor, post.status);
+		if (favorited !== true) continue;
 		const tile = anchor.closest("article") ?? anchor;
 		tile.hidden = true;
 		tile.style.setProperty("display", "none", "important");

@@ -196,7 +196,8 @@ export const pruneCacheTable = async (
   storeName: string,
   indexName: string,
   maxAge: number,
-  maxEntries: number
+  maxEntries: number,
+  onlyOverflow = false
 ): Promise<void> => {
   const db = await getDatabase();
   if (!db) return;
@@ -213,13 +214,14 @@ export const pruneCacheTable = async (
       countRequest.onsuccess = () => {
         // 索引按时间升序，最旧的记录排在最前面
         let overLimit = Math.max(0, countRequest.result - maxEntries);
+        if (onlyOverflow && overLimit === 0) return;
         const cursorRequest = index.openKeyCursor();
         cursorRequest.onsuccess = () => {
           const cursor = cursorRequest.result;
           if (!cursor) return;
           const expired = Number(cursor.key) <= cutoff;
           if (!expired && overLimit <= 0) return;
-          if (!expired) overLimit -= 1;
+          overLimit -= 1;
           store.delete(cursor.primaryKey);
           cursor.continue();
         };

@@ -31,34 +31,6 @@ export enum AiType {
   AI = 2,
 }
 
-// 页面相关的一些预定义，包括处理页面元素等
-export enum PageType {
-  // 搜索
-  Search,
-  // 收藏页
-  BookMarkNew,
-  // 发现
-  Discovery,
-  // 用户主页
-  Member,
-  // 首页
-  Home,
-  // 排行榜
-  Ranking,
-  // 大家的新作品
-  NewIllust,
-  // R18
-  R18,
-  // 动态
-  Stacc,
-  // 作品详情页（处理动图预览及下载）
-  Artwork,
-  // 小说页
-  NovelSearch,
-  // 搜索顶部 tab
-  SearchTop,
-}
-
 /** 插画（漫画）作品排序类型 */
 export enum IllustSortType {
   /** @link https://www.pixiv.net/tags/%E5%A4%A9%E7%AB%A5%E3%82%A2%E3%83%AA%E3%82%B9/artworks */

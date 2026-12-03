@@ -40,7 +40,6 @@ export function renderPixivUgoira({
     if (disposed) return;
     disposed = true;
     if (player) {
-      player.off("frameLoaded");
       player.stop();
       player = undefined;
     }
@@ -88,14 +87,10 @@ export function renderPixivUgoira({
       const hasCachedFrames = cached?.frames.length === metadata.frames.length;
       const { ugoiraChunkBytes, ugoiraTrailerBytes } = getSettings();
 
-      const instance = new ZipImagePlayer({
+      player = new ZipImagePlayer({
         canvas,
-        autosize: true,
         chunkSize: ugoiraChunkBytes,
         trailerBytes: ugoiraTrailerBytes,
-        loop: true,
-        autoStart: true,
-        debug: false,
         onError: fail,
         source: metadata.src,
         metadata: {
@@ -104,23 +99,18 @@ export function renderPixivUgoira({
         },
         cachedFrames: hasCachedFrames
           ? cached.frames.map((frame) => frame.blob)
-          : null,
+          : undefined,
         onFrameDecoded: ({ index, file, delay, blob }) => {
           decodedFrames[index] = { file, delay, blob };
           decodedFrameCount += 1;
           if (decodedFrameCount < metadata.frames.length) return;
           void cacheUgoiraFrames(galleryId, decodedFrames);
         },
-      });
-      player = instance;
-
-      instance.on("frameLoaded", (frame) => {
-        if (frame !== 0 || disposed || signal.aborted) return;
-        const firstImage = instance.getLoadedFrameImages()[0];
-        const width = firstImage?.width || canvas.width || 1;
-        const height = firstImage?.height || canvas.height || 1;
-        container.replaceChildren(canvas);
-        onReady(width, height);
+        onFirstFrame: (width, height) => {
+          if (disposed || signal.aborted) return;
+          container.replaceChildren(canvas);
+          onReady(width, height);
+        },
       });
     } catch (error) {
       fail(error);

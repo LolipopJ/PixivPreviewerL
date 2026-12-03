@@ -40,11 +40,11 @@ As a moderate Pixiv digital hoarder, Ocrosoft/PixivPreviewer has been a huge pro
 - **Metadata in the preview window.** Displays bookmark counts, ratings, Ugoira, and AI badges at the top of the preview window.
   ![Artwork preview with metadata](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/preview-meta.png)
 - **One-handed preview mode.** Long-press the mouse button while a preview window is open to enter one-handed mode—equivalent to holding `Ctrl`/`Command`—keeping the preview open after releasing the mouse. Press `Esc` or click outside the preview window to exit.
-- **Download history panel for original images.** Click the "Download history" button in the bottom-right toolbar to track original-image download progress and quickly retry downloads interrupted by network drops or closed tabs. Download state is shared across all open Pixiv tabs, so you can check progress or retry interrupted downloads from any tab.
+- **Download history panel for original images.** Click the "Download history" button in the bottom-right toolbar to track original-image download progress and quickly retry downloads interrupted by network drops or closed tabs. Download state is shared across all open Pixiv tabs. The preview downloads the selected page, and **Retry failed** works through five downloads at a time.
   ![Download history](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/download-record.png)
-- **Rating-based subdirectories for original-image downloads.** When Tampermonkey's "Download Mode" is set to "Browser API", rated artworks (`R-18` / `R-18G`) are automatically saved into corresponding subdirectories under your default downloads folder, helping organize downloaded artworks during initial triage.
+- **Rating-based subdirectories for original-image downloads.** When Tampermonkey's "Download Mode" is set to "Browser API", the download waits for artwork details to choose the `r18` or `r18-g` subdirectory under your default downloads folder.
 - **Hide bookmarked artworks on the current page.** Click the "Hide bookmarked artworks" button in the bottom-right toolbar to hide artworks already marked with a heart on the current page, making it easier to discover new works.
-- **Local tag management.** Save and organize favorite tags locally without Pixiv's 10-tag limit for free accounts; hover over any tag to view its details and see how many new works were added since your last visit.
+- **Local tag management.** Save and organize favorite tags locally across Pixiv tabs without Pixiv's 10-tag limit for free accounts. Hover over any tag to view its details and see how many new works were added since your last visit.
   ![Local tag management](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/local-tags.png)
 - **Multi-layered local caching.** By default, data is cached locally using the following policies (configurable under "Settings → Advanced settings → Cache"):
 
@@ -59,7 +59,7 @@ As a moderate Pixiv digital hoarder, Ocrosoft/PixivPreviewer has been a huge pro
   | In-memory preview metadata cache (image pages / Ugoira)   | Memory               | Page lifetime | 100 entries each                                            |
   | Decoded preview images                                    | Memory               | Page lifetime | 10 images (2× the preload window of 5 images)               |
 
-  Artworks published within the last 1 hour (by default) are not cached so early metadata does not get frozen. Visiting an artwork page automatically invalidates the cached details for that artwork.
+  Artworks published within the last 1 hour (by default) are not cached so early metadata does not get frozen. Opening an artwork page, including through in-site navigation, invalidates its cached details. When writes exceed the artwork detail or image page cache limit, the oldest entries are removed during browser idle time.
 
   Right-click the Tampermonkey icon and select "Clear cache" to purge all local caches, or "Cache usage" to inspect current entry counts.
 

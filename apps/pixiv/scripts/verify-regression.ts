@@ -199,6 +199,7 @@ const {
   cacheTagTranslation,
   flushLocalTagState,
   getLocalTag,
+  invalidateLocalTagState,
   LOCAL_TAG_TRANSLATIONS_KEY,
   LOCAL_TAGS_KEY,
 } = await import("../src/utils/tags");
@@ -364,7 +365,7 @@ assert.equal((await saveSettings({ enableLocalTags: true })).ok, true);
 addLocalTag("miku", "初音");
 addLocalTag("pending-tag", "Pending");
 addLocalTag("xhr-tag", "XHR");
-flushLocalTagState();
+await flushLocalTagState();
 
 await (g.unsafeWindow as { fetch: (u: string) => Promise<unknown> }).fetch(
   "https://www.pixiv.net/ajax/search/top/miku"
@@ -406,14 +407,33 @@ resetLocalTagVisitTrackingOnPath("/discovery");
 assert.equal(syncLocalTagVisitForPath("/tags/miku/artworks"), true);
 assert.equal(getLocalTag("miku")?.visits, 1);
 
-// Pending local tag edits survive localTagPersistDelayMs changes and flush on disable
+// Remote updates refresh the cache while local edits are waiting to be saved
 assert.equal((await saveSettings({ localTagPersistDelayMs: 5000 })).ok, true);
 addLocalTag("delayed-save-tag", "延迟保存测试");
-assert.equal((await saveSettings({ localTagPersistDelayMs: 0 })).ok, true);
-flushLocalTagState();
-const persistedTags = gmStore.get(LOCAL_TAGS_KEY) as {
+const previousTags = gmStore.get(LOCAL_TAGS_KEY) as {
   tags: { tag: string }[];
+  autoSort: boolean;
 };
+const remoteTags = {
+  ...previousTags,
+  tags: [
+    ...previousTags.tags,
+    { tag: "remote-tag", label: "Remote", visits: 0 },
+  ],
+};
+gmStore.set(LOCAL_TAGS_KEY, remoteTags);
+invalidateLocalTagState();
+assert.deepEqual(gmStore.get(LOCAL_TAGS_KEY), remoteTags);
+assert.equal(getLocalTag("remote-tag")?.label, "Remote");
+assert.equal(getLocalTag("delayed-save-tag")?.label, "延迟保存测试");
+
+assert.equal((await saveSettings({ localTagPersistDelayMs: 0 })).ok, true);
+await flushLocalTagState();
+const persistedTags = gmStore.get(LOCAL_TAGS_KEY) as typeof previousTags;
+assert.equal(
+  persistedTags.tags.some((t) => t.tag === "remote-tag"),
+  true
+);
 assert.equal(
   persistedTags.tags.some((t) => t.tag === "delayed-save-tag"),
   true

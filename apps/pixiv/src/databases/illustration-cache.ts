@@ -32,8 +32,48 @@ export interface IllustPagesCache {
   cacheDate: number;
 }
 
+type IllustrationCacheTable =
+  | typeof ILLUSTRATION_DETAILS_CACHE_TABLE_KEY
+  | typeof ILLUST_PAGES_CACHE_TABLE_KEY;
+
+const pruneIllustrationCache = (
+  store: IllustrationCacheTable,
+  onlyOverflow = false
+) => {
+  const settings = getSettings();
+  if (store === ILLUSTRATION_DETAILS_CACHE_TABLE_KEY) {
+    return pruneCacheTable(
+      store,
+      STATIC_DATE_INDEX,
+      settings.illustrationStaticCacheTtlMs,
+      settings.illustrationCacheMaxEntries,
+      onlyOverflow
+    );
+  }
+  return pruneCacheTable(
+    store,
+    CACHE_DATE_INDEX,
+    settings.illustPagesCacheTtlMs,
+    settings.illustPagesCacheMaxEntries,
+    onlyOverflow
+  );
+};
+
+const pendingOverflowChecks = new Set<IllustrationCacheTable>();
+const scheduleOverflowCheck = (store: IllustrationCacheTable) => {
+  if (pendingOverflowChecks.has(store)) return;
+  pendingOverflowChecks.add(store);
+  requestIdleCallback(
+    () => {
+      pendingOverflowChecks.delete(store);
+      void pruneIllustrationCache(store, true);
+    },
+    { timeout: getSettings().cacheCleanupIdleTimeoutMs }
+  );
+};
+
 /** 缓存作品详情；发布不足免缓存窗口的作品跳过缓存 */
-export const cacheIllustrationDetails = (
+export const cacheIllustrationDetails = async (
   illustrations: IllustrationDetails[],
   now: number = Date.now()
 ): Promise<boolean> => {
@@ -42,35 +82,41 @@ export const cacheIllustrationDetails = (
     (illustration) =>
       now - illustration.uploadTimestamp * 1000 > newIllustrationNoCacheMs
   );
-  if (!cacheable.length) return Promise.resolve(true);
+  if (!cacheable.length) return true;
 
-  return runTransaction(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, (store) => {
-    cacheable.forEach((illustration) => {
-      const request = store.get(illustration.id);
-      request.onsuccess = () => {
-        const existing = request.result as IllustrationDetailsCache | undefined;
-        const entry: IllustrationDetailsCache = {
-          ...illustration,
-          // 保留静态字段的首次缓存时间，只刷新可变字段的时间
-          staticDate: toTimestamp(existing?.staticDate, now),
-          cacheDate: now,
+  const saved = await runTransaction(
+    ILLUSTRATION_DETAILS_CACHE_TABLE_KEY,
+    (store) => {
+      cacheable.forEach((illustration) => {
+        const request = store.get(illustration.id);
+        request.onsuccess = () => {
+          const existing = request.result as
+            IllustrationDetailsCache | undefined;
+          const entry: IllustrationDetailsCache = {
+            ...illustration,
+            // 保留静态字段的首次缓存时间，只刷新可变字段的时间
+            staticDate: toTimestamp(existing?.staticDate, now),
+            cacheDate: now,
+          };
+          const putRequest = store.put(entry);
+          putRequest.onerror = () => {
+            iLog.e(
+              `An error occurred while caching illustration details of ${illustration.id}`,
+              putRequest.error
+            );
+          };
         };
-        const putRequest = store.put(entry);
-        putRequest.onerror = () => {
+        request.onerror = () => {
           iLog.e(
-            `An error occurred while caching illustration details of ${illustration.id}`,
-            putRequest.error
+            `An error occurred while reading cached details of illustration ${illustration.id}`,
+            request.error
           );
         };
-      };
-      request.onerror = () => {
-        iLog.e(
-          `An error occurred while reading cached details of illustration ${illustration.id}`,
-          request.error
-        );
-      };
-    });
-  });
+      });
+    }
+  );
+  if (saved) scheduleOverflowCheck(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY);
+  return saved;
 };
 
 /** 读取作品详情缓存。静态字段超过有效期时删除缓存并返回 `null` */
@@ -130,12 +176,12 @@ export const deleteCachedIllustrationDetails = (
 };
 
 /** 缓存作品分页信息（图片访问链接） */
-export const cacheIllustPages = (
+export const cacheIllustPages = async (
   id: string,
   urls: { regularUrls: string[]; originalUrls: string[] },
   now: number = Date.now()
-): Promise<boolean> =>
-  runTransaction(ILLUST_PAGES_CACHE_TABLE_KEY, (store) => {
+): Promise<boolean> => {
+  const saved = await runTransaction(ILLUST_PAGES_CACHE_TABLE_KEY, (store) => {
     const entry: IllustPagesCache = {
       id,
       regularUrls: urls.regularUrls,
@@ -150,6 +196,9 @@ export const cacheIllustPages = (
       );
     };
   });
+  if (saved) scheduleOverflowCheck(ILLUST_PAGES_CACHE_TABLE_KEY);
+  return saved;
+};
 
 /** 读取作品分页信息缓存，过期时删除 */
 export const getCachedIllustPages = async (
@@ -179,22 +228,8 @@ export const getCachedIllustPages = async (
 
 /** 清理过期的作品详情与分页缓存 */
 export const pruneIllustrationCaches = async (): Promise<void> => {
-  const {
-    illustrationStaticCacheTtlMs,
-    illustrationCacheMaxEntries,
-    illustPagesCacheTtlMs,
-    illustPagesCacheMaxEntries,
-  } = getSettings();
-  await pruneCacheTable(
-    ILLUSTRATION_DETAILS_CACHE_TABLE_KEY,
-    STATIC_DATE_INDEX,
-    illustrationStaticCacheTtlMs,
-    illustrationCacheMaxEntries
-  );
-  await pruneCacheTable(
-    ILLUST_PAGES_CACHE_TABLE_KEY,
-    CACHE_DATE_INDEX,
-    illustPagesCacheTtlMs,
-    illustPagesCacheMaxEntries
-  );
+  await Promise.all([
+    pruneIllustrationCache(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY),
+    pruneIllustrationCache(ILLUST_PAGES_CACHE_TABLE_KEY),
+  ]);
 };

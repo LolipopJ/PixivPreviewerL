@@ -56,15 +56,15 @@ function item(photo: Photo, status?: string): PreviewGalleryItem {
   };
 }
 
-function metadata(target: HTMLAnchorElement, id: string) {
-  const captured = tweets?.get(id);
-  const fallback =
-    captured?.favorited === undefined || captured.favoriteCount === undefined
-      ? readPostTweet(target, id)
+function readLikeState(target: HTMLAnchorElement, id: string) {
+  const current = readPostTweet(target, id);
+  const captured =
+    current?.favorited === undefined || current.favorite_count === undefined
+      ? tweets?.get(id)
       : undefined;
   return {
-    count: captured?.favoriteCount ?? fallback?.favorite_count,
-    favorited: captured?.favorited ?? fallback?.favorited,
+    count: current?.favorite_count ?? captured?.favoriteCount,
+    favorited: current?.favorited ?? captured?.favorited,
   };
 }
 
@@ -97,7 +97,7 @@ const preview: PreviewAdapter<HTMLAnchorElement | HTMLImageElement> = {
   },
   async loadMeta(target, id) {
     if (!(target instanceof HTMLAnchorElement)) return null;
-    const { count, favorited } = metadata(target, id);
+    const { count, favorited } = readLikeState(target, id);
     return count !== undefined && favorited !== undefined
       ? { favorite: { count, favorited } }
       : null;
@@ -110,9 +110,7 @@ function hideLikedTiles() {
   )) {
     const post = photoLink(anchor);
     if (!post) continue;
-    const favorited =
-      tweets?.get(post.status)?.favorited ??
-      readPostTweet(anchor, post.status)?.favorited;
+    const { favorited } = readLikeState(anchor, post.status);
     if (favorited !== true) continue;
     const tile = anchor.closest<HTMLElement>("article") ?? anchor;
     tile.hidden = true;

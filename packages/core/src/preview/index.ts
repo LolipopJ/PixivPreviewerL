@@ -1,4 +1,8 @@
-import type { DownloadInput, DownloadManager } from "@previewer/core/downloads";
+import type {
+  DownloadInput,
+  DownloadManager,
+  DownloadRecord,
+} from "@previewer/core/downloads";
 import type { UiHost } from "@previewer/core/host";
 import { labelButton } from "@previewer/core/host";
 import {
@@ -121,7 +125,6 @@ export interface PreviewGalleryItem {
   originalUrl: string;
   previewUrl?: string;
   filename?: string;
-  directory?: string;
   recordLink?: string;
   loadImage?: (signal: AbortSignal) => Promise<HTMLImageElement | undefined>;
 }
@@ -165,7 +168,11 @@ export interface PreviewAdapter<Target extends Element = Element> {
 interface Options {
   settings(): Readonly<PreviewSettings>;
   subscribeSettings(listener: () => void): void;
-  download?: DownloadManager["start"];
+  download?(
+    input: DownloadInput,
+    onProgress: (record: DownloadRecord) => void,
+    gallerySignal: AbortSignal
+  ): ReturnType<DownloadManager["start"]>;
   preloadCount?: () => number;
 }
 
@@ -324,8 +331,7 @@ export function createPreviewEngine<Target extends Element>(
   let modifier = false;
   let pinned = false;
   let suppressClick = false;
-  let displayed:
-    { element: HTMLImageElement; item: PreviewGalleryItem } | undefined;
+  let displayed: HTMLImageElement | undefined;
   let imageLoading = false;
   let downloadState = "download";
 
@@ -369,7 +375,7 @@ export function createPreviewEngine<Target extends Element>(
     downloadState = "download";
     downloadText.textContent = i18n.t(downloadState);
     download.dataset.downloading = "false";
-    download.disabled = !displayed;
+    download.disabled = !session?.gallery.items[session.requestedIndex];
   }
 
   function showLoading(
@@ -403,10 +409,10 @@ export function createPreviewEngine<Target extends Element>(
     win.clearTimeout(hoverTimer);
     resetHold();
     displayed = undefined;
+    session = undefined;
     clearPage();
     hover?.abort();
     target = targetId = null;
-    session = undefined;
     stage.replaceChildren();
     meta.replaceChildren();
     pinned = false;
@@ -488,7 +494,7 @@ export function createPreviewEngine<Target extends Element>(
   function fallbackToStatic() {
     clearCustomMedia();
     if (displayed) {
-      fit(displayed.element.naturalWidth, displayed.element.naturalHeight);
+      fit(displayed.naturalWidth, displayed.naturalHeight);
     } else if (imageLoading) {
       showLoading(false);
     } else {
@@ -573,11 +579,10 @@ export function createPreviewEngine<Target extends Element>(
         else if (!hasImage && !disposeMedia) dismiss();
         return;
       }
-      displayed = { element: loaded, item };
+      displayed = loaded;
       stage.replaceChildren(loaded);
       header.hidden = false;
       loading.hidden = true;
-      resetNotice();
       if (custom.hidden) fit(loaded.naturalWidth, loaded.naturalHeight);
     });
 
@@ -691,23 +696,25 @@ export function createPreviewEngine<Target extends Element>(
   }
 
   download.addEventListener("click", async () => {
-    const image = displayed;
+    const current = session;
+    const item = current?.gallery.items[current.requestedIndex];
     if (
       !page ||
-      !image ||
+      !current ||
+      !item ||
       !options.download ||
       download.hidden ||
       download.disabled
     )
       return;
     const signal = page.signal;
-    const { item, element } = image;
-    const changed = () => signal.aborted || displayed !== image;
-    const url = (item.loadImage && element.src) || item.originalUrl;
+    const loadedUrl = item.loadImage
+      ? decoded.get(item.previewUrl ?? item.originalUrl)?.src
+      : undefined;
+    const url = loadedUrl || item.originalUrl;
     const file: DownloadInput = {
       url,
       filename: item.filename ?? new URL(url).pathname.split("/").pop()!,
-      directory: item.directory,
       recordLink: item.recordLink,
     };
     win.clearTimeout(noticeTimer);
@@ -718,14 +725,18 @@ export function createPreviewEngine<Target extends Element>(
     downloadText.textContent = i18n.t(downloadState);
 
     try {
-      const status = await options.download(file, (record) => {
-        if (changed() || record.status !== "downloading") return;
-        const percent = record.total
-          ? Math.min(100, Math.round((record.loaded / record.total) * 100))
-          : 0;
-        download.style.setProperty("background-size", percent + "% 100%");
-      });
-      if (changed()) return;
+      const status = await options.download(
+        file,
+        (record) => {
+          if (signal.aborted || record.status !== "downloading") return;
+          const percent = record.total
+            ? Math.min(100, Math.round((record.loaded / record.total) * 100))
+            : 0;
+          download.style.setProperty("background-size", percent + "% 100%");
+        },
+        current.signal
+      );
+      if (signal.aborted) return;
       if (status === "completed") {
         downloadState = "downloaded";
         downloadText.textContent = i18n.t(downloadState);
@@ -740,7 +751,7 @@ export function createPreviewEngine<Target extends Element>(
     } catch {
       // The download history shows the error.
     }
-    if (!changed()) resetNotice();
+    if (!signal.aborted) resetNotice();
   });
 
   retry.addEventListener("click", showPage);

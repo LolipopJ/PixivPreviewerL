@@ -146,6 +146,7 @@ export function mountDownloadPanel(
   const list = doc.createElement("ul");
 
   let records: DownloadRecord[] = [];
+  let retryingFailed = false;
   let formatterLocale: string | undefined;
   let dateFormatter: Intl.DateTimeFormat | undefined;
   const rows = new Map<string, ReturnType<typeof createRow>>();
@@ -270,9 +271,20 @@ export function mountDownloadPanel(
   const clear = button(() => {
     void manager.remove("completed");
   });
-  const retry = button(() => {
-    for (const record of records) {
-      if (failedDownload(record)) void manager.retry(record.id);
+  const retry = button(async () => {
+    if (retryingFailed) return;
+    const failed = records.filter(failedDownload);
+    const batchSize = 5;
+    retryingFailed = true;
+    retry.disabled = true;
+    try {
+      for (let start = 0; start < failed.length; start += batchSize) {
+        const batch = failed.slice(start, start + batchSize);
+        await Promise.allSettled(batch.map(({ id }) => manager.retry(id)));
+      }
+    } finally {
+      retryingFailed = false;
+      retry.disabled = !records.some(failedDownload);
     }
   });
   const dismiss = button(() => {
@@ -310,7 +322,7 @@ export function mountDownloadPanel(
     if (panel.hidden) return;
 
     clear.disabled = completed === 0;
-    retry.disabled = !records.some(failedDownload);
+    retry.disabled = retryingFailed || !records.some(failedDownload);
     dismiss.disabled = attention === 0;
     summary.textContent = records.length
       ? i18n.format("downloadSummary", active, completed, attention)

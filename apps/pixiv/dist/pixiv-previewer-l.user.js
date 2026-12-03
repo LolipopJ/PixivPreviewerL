@@ -1516,6 +1516,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 	menuContents.className = "pp-download-menu-content";
 	const list = doc.createElement("ul");
 	let records = [];
+	let retryingFailed = false;
 	let formatterLocale;
 	let dateFormatter;
 	const rows = /* @__PURE__ */ new Map();
@@ -1616,8 +1617,21 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 	const clear = button(() => {
 		manager.remove("completed");
 	});
-	const retry = button(() => {
-		for (const record of records) if (failedDownload(record)) manager.retry(record.id);
+	const retry = button(async () => {
+		if (retryingFailed) return;
+		const failed = records.filter(failedDownload);
+		const batchSize = 5;
+		retryingFailed = true;
+		retry.disabled = true;
+		try {
+			for (let start = 0; start < failed.length; start += batchSize) {
+				const batch = failed.slice(start, start + batchSize);
+				await Promise.allSettled(batch.map(({ id }) => manager.retry(id)));
+			}
+		} finally {
+			retryingFailed = false;
+			retry.disabled = !records.some(failedDownload);
+		}
 	});
 	const dismiss = button(() => {
 		manager.remove("retryable");
@@ -1643,7 +1657,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 		toggle.setAttribute("aria-busy", String(active > 0));
 		if (panel.hidden) return;
 		clear.disabled = completed === 0;
-		retry.disabled = !records.some(failedDownload);
+		retry.disabled = retryingFailed || !records.some(failedDownload);
 		dismiss.disabled = attention === 0;
 		summary.textContent = records.length ? i18n.format("downloadSummary", active, completed, attention) : i18n.t("noDownloads");
 		const focused = host.root.activeElement;
@@ -4507,7 +4521,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		downloadState = "download";
 		downloadText.textContent = i18n.t(downloadState);
 		download.dataset.downloading = "false";
-		download.disabled = !displayed;
+		download.disabled = !session?.gallery.items[session.requestedIndex];
 	}
 	function showLoading(overlay, state = "loading") {
 		loading.dataset.overlay = String(overlay);
@@ -4534,10 +4548,10 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		win.clearTimeout(hoverTimer);
 		resetHold();
 		displayed = void 0;
+		session = void 0;
 		clearPage();
 		hover?.abort();
 		target = targetId = null;
-		session = void 0;
 		stage.replaceChildren();
 		meta.replaceChildren();
 		pinned = false;
@@ -4603,7 +4617,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	}
 	function fallbackToStatic() {
 		clearCustomMedia();
-		if (displayed) fit(displayed.element.naturalWidth, displayed.element.naturalHeight);
+		if (displayed) fit(displayed.naturalWidth, displayed.naturalHeight);
 		else if (imageLoading) showLoading(false);
 		else {
 			dismiss();
@@ -4677,14 +4691,10 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				else if (!hasImage && !disposeMedia) dismiss();
 				return;
 			}
-			displayed = {
-				element: loaded,
-				item
-			};
+			displayed = loaded;
 			stage.replaceChildren(loaded);
 			header.hidden = false;
 			loading.hidden = true;
-			resetNotice();
 			if (custom.hidden) fit(loaded.naturalWidth, loaded.naturalHeight);
 		});
 		const end = Math.min(requestedIndex + getPreloadCount(), gallery.items.length);
@@ -4763,16 +4773,14 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		}
 	}
 	download.addEventListener("click", async () => {
-		const image = displayed;
-		if (!page || !image || !options.download || download.hidden || download.disabled) return;
+		const current = session;
+		const item = current?.gallery.items[current.requestedIndex];
+		if (!page || !current || !item || !options.download || download.hidden || download.disabled) return;
 		const signal = page.signal;
-		const { item, element } = image;
-		const changed = () => signal.aborted || displayed !== image;
-		const url = item.loadImage && element.src || item.originalUrl;
+		const url = (item.loadImage ? decoded.get(item.previewUrl ?? item.originalUrl)?.src : void 0) || item.originalUrl;
 		const file = {
 			url,
 			filename: item.filename ?? new URL(url).pathname.split("/").pop(),
-			directory: item.directory,
 			recordLink: item.recordLink
 		};
 		win.clearTimeout(noticeTimer);
@@ -4783,11 +4791,11 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		downloadText.textContent = i18n.t(downloadState);
 		try {
 			const status = await options.download(file, (record) => {
-				if (changed() || record.status !== "downloading") return;
+				if (signal.aborted || record.status !== "downloading") return;
 				const percent = record.total ? Math.min(100, Math.round(record.loaded / record.total * 100)) : 0;
 				download.style.setProperty("background-size", percent + "% 100%");
-			});
-			if (changed()) return;
+			}, current.signal);
+			if (signal.aborted) return;
 			if (status === "completed") {
 				downloadState = "downloaded";
 				downloadText.textContent = i18n.t(downloadState);
@@ -4797,7 +4805,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				return;
 			}
 		} catch {}
-		if (!changed()) resetNotice();
+		if (!signal.aborted) resetNotice();
 	});
 	retry.addEventListener("click", showPage);
 	counter.addEventListener("click", () => turn(1));
@@ -5791,7 +5799,7 @@ const toTimestamp = (value, fallback) => {
 /**
 * 清理单个缓存表：在同一次游标遍历中删除过期与超出上限（按时间升序）的记录。
 */
-const pruneCacheTable = async (storeName, indexName, maxAge, maxEntries) => {
+const pruneCacheTable = async (storeName, indexName, maxAge, maxEntries, onlyOverflow = false) => {
 	const db = await getDatabase();
 	if (!db) return;
 	const cutoff = Date.now() - maxAge;
@@ -5803,13 +5811,13 @@ const pruneCacheTable = async (storeName, indexName, maxAge, maxEntries) => {
 			const countRequest = store.count();
 			countRequest.onsuccess = () => {
 				let overLimit = Math.max(0, countRequest.result - maxEntries);
+				if (onlyOverflow && overLimit === 0) return;
 				const cursorRequest = index.openKeyCursor();
 				cursorRequest.onsuccess = () => {
 					const cursor = cursorRequest.result;
 					if (!cursor) return;
-					const expired = Number(cursor.key) <= cutoff;
-					if (!expired && overLimit <= 0) return;
-					if (!expired) overLimit -= 1;
+					if (!(Number(cursor.key) <= cutoff) && overLimit <= 0) return;
+					overLimit -= 1;
 					store.delete(cursor.primaryKey);
 					cursor.continue();
 				};
@@ -5842,12 +5850,26 @@ const countCacheTable = async (storeNames) => {
 };
 
 // src/databases/illustration-cache.ts
+const pruneIllustrationCache = (store, onlyOverflow = false) => {
+	const settings = getSettings();
+	if (store === "illustrationDetailsCache") return pruneCacheTable(store, STATIC_DATE_INDEX, settings.illustrationStaticCacheTtlMs, settings.illustrationCacheMaxEntries, onlyOverflow);
+	return pruneCacheTable(store, CACHE_DATE_INDEX, settings.illustPagesCacheTtlMs, settings.illustPagesCacheMaxEntries, onlyOverflow);
+};
+const pendingOverflowChecks = /* @__PURE__ */ new Set();
+const scheduleOverflowCheck = (store) => {
+	if (pendingOverflowChecks.has(store)) return;
+	pendingOverflowChecks.add(store);
+	requestIdleCallback(() => {
+		pendingOverflowChecks.delete(store);
+		pruneIllustrationCache(store, true);
+	}, { timeout: getSettings().cacheCleanupIdleTimeoutMs });
+};
 /** 缓存作品详情；发布不足免缓存窗口的作品跳过缓存 */
-const cacheIllustrationDetails = (illustrations, now = Date.now()) => {
+const cacheIllustrationDetails = async (illustrations, now = Date.now()) => {
 	const { newIllustrationNoCacheMs } = getSettings();
 	const cacheable = illustrations.filter((illustration) => now - illustration.uploadTimestamp * 1e3 > newIllustrationNoCacheMs);
-	if (!cacheable.length) return Promise.resolve(true);
-	return runTransaction(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, (store) => {
+	if (!cacheable.length) return true;
+	const saved = await runTransaction(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, (store) => {
 		cacheable.forEach((illustration) => {
 			const request = store.get(illustration.id);
 			request.onsuccess = () => {
@@ -5867,6 +5889,8 @@ const cacheIllustrationDetails = (illustrations, now = Date.now()) => {
 			};
 		});
 	});
+	if (saved) scheduleOverflowCheck(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY);
+	return saved;
 };
 /** 读取作品详情缓存。静态字段超过有效期时删除缓存并返回 `null` */
 const getCachedIllustrationDetails = async (id, now = Date.now(), mutableMaxAge = getSettings().illustrationMutableCacheTtlMs) => {
@@ -5902,18 +5926,22 @@ const deleteCachedIllustrationDetails = (ids) => {
 	});
 };
 /** 缓存作品分页信息（图片访问链接） */
-const cacheIllustPages = (id, urls, now = Date.now()) => runTransaction(ILLUST_PAGES_CACHE_TABLE_KEY, (store) => {
-	const entry = {
-		id,
-		regularUrls: urls.regularUrls,
-		originalUrls: urls.originalUrls,
-		cacheDate: now
-	};
-	const request = store.put(entry);
-	request.onerror = () => {
-		iLog.e(`An error occurred while caching pages of illust ${id}`, request.error);
-	};
-});
+const cacheIllustPages = async (id, urls, now = Date.now()) => {
+	const saved = await runTransaction(ILLUST_PAGES_CACHE_TABLE_KEY, (store) => {
+		const entry = {
+			id,
+			regularUrls: urls.regularUrls,
+			originalUrls: urls.originalUrls,
+			cacheDate: now
+		};
+		const request = store.put(entry);
+		request.onerror = () => {
+			iLog.e(`An error occurred while caching pages of illust ${id}`, request.error);
+		};
+	});
+	if (saved) scheduleOverflowCheck(ILLUST_PAGES_CACHE_TABLE_KEY);
+	return saved;
+};
 /** 读取作品分页信息缓存，过期时删除 */
 const getCachedIllustPages = async (id, now = Date.now()) => {
 	const { illustPagesCacheTtlMs } = getSettings();
@@ -5932,9 +5960,7 @@ const getCachedIllustPages = async (id, now = Date.now()) => {
 };
 /** 清理过期的作品详情与分页缓存 */
 const pruneIllustrationCaches = async () => {
-	const { illustrationStaticCacheTtlMs, illustrationCacheMaxEntries, illustPagesCacheTtlMs, illustPagesCacheMaxEntries } = getSettings();
-	await pruneCacheTable(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, STATIC_DATE_INDEX, illustrationStaticCacheTtlMs, illustrationCacheMaxEntries);
-	await pruneCacheTable(ILLUST_PAGES_CACHE_TABLE_KEY, CACHE_DATE_INDEX, illustPagesCacheTtlMs, illustPagesCacheMaxEntries);
+	await Promise.all([pruneIllustrationCache(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY), pruneIllustrationCache(ILLUST_PAGES_CACHE_TABLE_KEY)]);
 };
 
 // src/databases/ugoira-cache.ts
@@ -6137,11 +6163,13 @@ const emptyLocalTagState = () => ({
 	tags: [],
 	autoSort: false
 });
-/**
-* 本地标签状态在内存中只保留一份，避免 `MutationObserver` 触发的
-* 高频读取反复反序列化全部标签。
-*/
-const localTagState = createReadThroughCache(() => GM_getValues({ [LOCAL_TAGS_KEY]: emptyLocalTagState() })[LOCAL_TAGS_KEY]);
+const pendingEdits = [];
+const readLocalTagState = () => GM_getValues({ [LOCAL_TAGS_KEY]: emptyLocalTagState() })[LOCAL_TAGS_KEY];
+const localTagState = createReadThroughCache(() => {
+	const state = readLocalTagState();
+	for (const edit of pendingEdits) edit(state);
+	return state;
+});
 const tagTranslationState = createReadThroughCache(() => GM_getValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: { translations: {} } })[LOCAL_TAG_TRANSLATIONS_KEY]);
 let persistTimer = null;
 let persistSettingsSubscribed = false;
@@ -6165,88 +6193,128 @@ const schedulePersist = () => {
 	if (persistTimer !== null) return;
 	persistTimer = setTimeout(flushLocalTagState, getSettings().localTagPersistDelayMs);
 };
-/** 立即落盘 pending 的修改，用于标签页隐藏等场景 */
-const flushLocalTagState = () => {
-	if (persistTimer === null) return;
-	clearTimeout(persistTimer);
-	persistTimer = null;
-	GM_setValues({ [LOCAL_TAGS_KEY]: structuredClone(localTagState.peek()) });
+/** 在浏览器锁内把待提交操作应用到最新的存储状态。 */
+const flushLocalTagState = async () => {
+	if (persistTimer !== null) {
+		clearTimeout(persistTimer);
+		persistTimer = null;
+	}
+	if (!pendingEdits.length) return;
+	try {
+		await navigator.locks.request(LOCAL_TAGS_KEY, () => {
+			if (!pendingEdits.length) return;
+			const state = readLocalTagState();
+			let changed = false;
+			for (const edit of pendingEdits) if (edit(state)) changed = true;
+			if (changed) GM_setValues({ [LOCAL_TAGS_KEY]: state });
+			pendingEdits.length = 0;
+			localTagState.invalidate();
+		});
+	} catch (error) {
+		iLog.e("Failed to save local tags:", error);
+	}
 };
-/** 其他标签页修改了标签状态时，先落盘本地改动，再使内存缓存失效 */
-const invalidateLocalTagState = () => {
-	flushLocalTagState();
-	localTagState.invalidate();
+const invalidateLocalTagState = () => localTagState.invalidate();
+const editLocalTags = (edit) => {
+	if (!edit(getLocalTagState())) return;
+	pendingEdits.push(edit);
+	schedulePersist();
+};
+const editLocalTag = (tag, edit) => {
+	editLocalTags(({ tags }) => {
+		const item = tags.find((entry) => entry.tag === tag);
+		return item ? edit(item) : false;
+	});
 };
 const getLocalTagState = () => localTagState.get();
 const getLocalTag = (tag) => getLocalTagState().tags.find((item) => item.tag === tag);
 const hasLocalTag = (tag) => getLocalTagState().tags.some((item) => item.tag === tag);
 const recordLocalTagTotal = (tag, total) => {
 	if (!Number.isFinite(total) || total < 0) return;
-	const item = getLocalTag(tag);
-	if (!item || item.lastTotal === total) return;
-	item.lastTotal = total;
-	schedulePersist();
+	editLocalTag(tag, (item) => {
+		if (item.lastTotal === total) return false;
+		item.lastTotal = total;
+		return true;
+	});
 };
 const getCachedLocalTagDetails = (tag) => {
-	const item = getLocalTag(tag);
-	if (!item?.metadata) return;
-	const age = Date.now() - item.metadata.cachedAt;
-	if (age >= 0 && age < getSettings().localTagMetadataCacheTtlMs) return item.metadata.details;
-	delete item.metadata;
-	schedulePersist();
+	const metadata = getLocalTag(tag)?.metadata;
+	if (!metadata) return;
+	const age = Date.now() - metadata.cachedAt;
+	if (age >= 0 && age < getSettings().localTagMetadataCacheTtlMs) return metadata.details;
+	editLocalTag(tag, (item) => {
+		if (item.metadata?.cachedAt !== metadata.cachedAt) return false;
+		delete item.metadata;
+		return true;
+	});
 };
 const cacheLocalTagDetails = (tag, details) => {
-	const item = getLocalTag(tag);
-	if (!item) return;
-	item.metadata = {
+	const metadata = {
 		details,
 		cachedAt: Date.now()
 	};
-	schedulePersist();
+	editLocalTag(tag, (item) => {
+		if (item.metadata && item.metadata.cachedAt > metadata.cachedAt) return false;
+		item.metadata = metadata;
+		return true;
+	});
 };
 const getSortedLocalTags = () => {
 	const { tags, autoSort } = getLocalTagState();
 	return autoSort ? tags.slice().sort((a, b) => b.visits - a.visits) : tags;
 };
 const addLocalTag = (tag, label) => {
-	const state = getLocalTagState();
-	if (state.tags.some((item) => item.tag === tag)) return;
-	state.tags.push({
-		tag,
-		label: label.trim(),
-		visits: 0
+	editLocalTags(({ tags }) => {
+		if (tags.some((item) => item.tag === tag)) return false;
+		tags.push({
+			tag,
+			label: label.trim(),
+			visits: 0
+		});
+		return true;
 	});
-	schedulePersist();
 };
 const removeLocalTag = (tag) => {
-	const state = getLocalTagState();
-	state.tags = state.tags.filter((item) => item.tag !== tag);
-	schedulePersist();
+	editLocalTags(({ tags }) => {
+		const index = tags.findIndex((item) => item.tag === tag);
+		if (index < 0) return false;
+		tags.splice(index, 1);
+		return true;
+	});
 };
 const renameLocalTag = (tag, label) => {
-	const item = getLocalTag(tag);
-	if (!item) return;
-	item.label = label.trim();
-	schedulePersist();
+	const trimmed = label.trim();
+	editLocalTag(tag, (item) => {
+		if (item.label === trimmed) return false;
+		item.label = trimmed;
+		return true;
+	});
 };
 const moveLocalTag = (tag, target) => {
-	const state = getLocalTagState();
-	if (state.autoSort) return;
-	const index = state.tags.findIndex((item) => item.tag === tag);
-	if (index < 0 || !Number.isInteger(target) || target < 0 || target >= state.tags.length || index === target) return;
-	const [item] = state.tags.splice(index, 1);
-	state.tags.splice(target, 0, item);
-	schedulePersist();
+	const targetTag = getLocalTagState().tags[target]?.tag;
+	if (targetTag === void 0 || targetTag === tag) return;
+	editLocalTags(({ tags, autoSort }) => {
+		if (autoSort) return false;
+		const from = tags.findIndex((item) => item.tag === tag);
+		const to = tags.findIndex((item) => item.tag === targetTag);
+		if (from < 0 || to < 0) return false;
+		const [item] = tags.splice(from, 1);
+		tags.splice(to, 0, item);
+		return true;
+	});
 };
 const setLocalTagAutoSort = (autoSort) => {
-	getLocalTagState().autoSort = autoSort;
-	schedulePersist();
+	editLocalTags((state) => {
+		if (state.autoSort === autoSort) return false;
+		state.autoSort = autoSort;
+		return true;
+	});
 };
 const recordLocalTagVisit = (tag) => {
-	const item = getLocalTag(tag);
-	if (!item) return;
-	item.visits++;
-	schedulePersist();
+	editLocalTag(tag, (item) => {
+		item.visits++;
+		return true;
+	});
 };
 /** 读取标签中文翻译缓存 */
 const getCachedTagTranslation = (tag) => {
@@ -6300,13 +6368,10 @@ const getTagFromPath = (pathname) => {
 };
 /** 供“清除缓存”使用：丢弃标签状态与翻译的内存缓存 */
 const clearLocalTagCaches = () => {
-	if (persistTimer !== null) {
-		clearTimeout(persistTimer);
-		persistTimer = null;
-	}
 	localTagState.invalidate();
 	tagTranslationState.invalidate();
 	GM_deleteValues([LOCAL_TAG_TRANSLATIONS_KEY]);
+	return flushLocalTagState();
 };
 
 // src/utils/promise.ts
@@ -6592,7 +6657,7 @@ const getCacheUsage = async () => {
 /** 清空全部本地缓存（IndexedDB、会话存储、标签翻译） */
 const clearAllLocalCaches = async () => {
 	clearUserIllustrationsCache();
-	clearLocalTagCaches();
+	await clearLocalTagCaches();
 	const cleared = await clearCacheTables(CACHE_TABLE_KEYS);
 	if (!cleared) iLog.w("Failed to clear some IndexedDB caches.");
 	return cleared;
@@ -6680,370 +6745,212 @@ const getTagDetails = (tag) => {
 
 // src/utils/ugoira-player.ts
 var ZipImagePlayer = class {
-	canvas;
-	op;
-	_loadingState;
-	_dead;
-	_context;
-	_files;
-	_frameCount;
-	_frame;
-	_loadFrame;
-	_frameImages;
-	_paused;
-	_timer;
-	_failed;
-	_len;
-	_buf;
-	_pHead;
-	_pNextHead;
-	_pFetch;
-	_pTail;
-	_trailerBytes;
-	_listeners = {};
-	on(event, handler) {
-		this._listeners[event] = handler;
-	}
-	off(event) {
-		delete this._listeners[event];
-	}
-	_emit(event, ...args) {
-		const handler = this._listeners[event];
-		if (handler) handler(...args);
-	}
+	options;
+	context;
+	requests = /* @__PURE__ */ new Set();
+	files = /* @__PURE__ */ new Map();
+	images = [];
+	stopped = false;
+	timer;
+	frame = 0;
+	nextFrame = 0;
+	decoding = false;
+	buffer;
+	head = 0;
+	nextHead = 0;
+	nextOffset = 0;
+	tail = 0;
 	constructor(options) {
-		this.canvas = options.canvas;
-		this.op = options;
-		this._trailerBytes = Math.max(22, Math.floor(options.trailerBytes ?? 3e4));
-		this._loadingState = 0;
-		this._dead = false;
 		const context = options.canvas.getContext("2d");
-		if (!context) this._error("Failed to get 2D context");
-		this._context = context;
-		this._files = {};
-		this._frameCount = this.op.metadata.frames.length;
-		if (!this._frameCount) this._error("No frames in Ugoira metadata");
-		this._debugLog("Frame count: " + this._frameCount);
-		this._frame = 0;
-		this._loadFrame = 0;
-		this._frameImages = [];
-		this._paused = false;
-		this._timer = null;
-		this._failed = false;
-		this._len = 0;
-		this._buf = null;
-		this._pHead = 0;
-		this._pNextHead = 0;
-		this._pFetch = 0;
-		this._pTail = 0;
-		this._startLoad();
-		if (this.op.autoStart) this.play();
-		else this._paused = true;
-	}
-	_error(msg) {
-		this._failed = true;
-		throw Error("ZipImagePlayer error: " + msg);
-	}
-	_reportError(error) {
-		if (this._dead) return;
-		this._failed = true;
-		this.stop();
-		this.op.onError?.(error);
-	}
-	_handleLoad(callback) {
-		if (this._dead) return;
-		try {
-			callback();
-		} catch (error) {
-			this._reportError(error);
-		}
-	}
-	_debugLog(msg) {
-		if (this.op.debug) console.log(msg);
-	}
-	_load(offset, length, callback) {
-		const xhr = new XMLHttpRequest();
-		xhr.addEventListener("load", () => this._handleLoad(() => {
-			this._debugLog("Load: " + offset + " " + length + " status=" + xhr.status);
-			if (xhr.status == 200) {
-				this._debugLog("Range disabled or unsupported, complete load");
-				offset = 0;
-				length = xhr.response.byteLength;
-				this._len = length;
-				this._buf = xhr.response;
-			} else {
-				if (xhr.status != 206) this._error("Unexpected HTTP status " + xhr.status);
-				if (xhr.response.byteLength != length) this._error("Unexpected length " + xhr.response.byteLength + " (expected " + length + ")");
-				new Uint8Array(this._buf).set(new Uint8Array(xhr.response), offset);
-			}
-			if (callback) callback(offset, length);
-		}), false);
-		xhr.addEventListener("error", () => this._reportError(/* @__PURE__ */ new Error("Ugoira ZIP fetch failed")), false);
-		xhr.open("GET", this.op.source);
-		xhr.responseType = "arraybuffer";
-		if (offset != null && length != null) {
-			const end = offset + length;
-			xhr.setRequestHeader("Range", "bytes=" + offset + "-" + (end - 1));
-		}
-		xhr.send();
-	}
-	_startLoad() {
-		if (this.op.cachedFrames?.length === this._frameCount) {
-			this._debugLog("Use cached frames.");
-			this._loadCachedFrame();
-			return;
-		}
-		if (!this.op.source) {
-			this._loadNextFrame();
-			return;
-		}
-		$.ajax({
-			url: this.op.source,
-			type: "HEAD"
-		}).done((_data, _status, xhr) => this._handleLoad(() => {
-			this._pHead = 0;
-			this._pNextHead = 0;
-			this._pFetch = 0;
-			const len = parseInt(String(xhr.getResponseHeader("Content-Length")));
-			if (!len) {
-				this._debugLog("HEAD request failed: invalid file length.");
-				this._debugLog("Falling back to full file mode.");
-				this._load(null, null, (_off, fullLen) => {
-					this._pTail = 0;
-					this._pHead = fullLen;
-					this._findCentralDirectory();
-				});
-				return;
-			}
-			this._debugLog("Len: " + len);
-			this._len = len;
-			this._buf = new ArrayBuffer(len);
-			let off = len - this._trailerBytes;
-			if (off < 0) off = 0;
-			this._pTail = len;
-			this._load(off, len - off, (loadedOff) => {
-				this._pTail = loadedOff;
-				this._findCentralDirectory();
-			});
-		})).fail(() => this._reportError(/* @__PURE__ */ new Error("Ugoira ZIP length fetch failed")));
-	}
-	_findCentralDirectory() {
-		const dv = new DataView(this._buf, this._len - 22, 22);
-		if (dv.getUint32(0, true) != 101010256) this._error("End of Central Directory signature not found");
-		const cd_count = dv.getUint16(10, true);
-		const cd_size = dv.getUint32(12, true);
-		const cd_off = dv.getUint32(16, true);
-		if (cd_off < this._pTail) this._load(cd_off, this._pTail - cd_off, () => {
-			this._pTail = cd_off;
-			this._readCentralDirectory(cd_off, cd_size, cd_count);
-		});
-		else this._readCentralDirectory(cd_off, cd_size, cd_count);
-	}
-	_readCentralDirectory(offset, size, count) {
-		const dv = new DataView(this._buf, offset, size);
-		let p = 0;
-		for (let i = 0; i < count; i++) {
-			if (dv.getUint32(p, true) != 33639248) this._error("Invalid Central Directory signature");
-			const compMethod = dv.getUint16(p + 10, true);
-			const uncompSize = dv.getUint32(p + 24, true);
-			const nameLen = dv.getUint16(p + 28, true);
-			const extraLen = dv.getUint16(p + 30, true);
-			const cmtLen = dv.getUint16(p + 32, true);
-			const off = dv.getUint32(p + 42, true);
-			if (compMethod != 0) this._error("Unsupported compression method");
-			p += 46;
-			const nameView = new Uint8Array(this._buf, offset + p, nameLen);
-			let name = "";
-			for (let j = 0; j < nameLen; j++) name += String.fromCharCode(nameView[j]);
-			p += nameLen + extraLen + cmtLen;
-			this._files[name] = {
-				off,
-				len: uncompSize
-			};
-		}
-		if (this._pHead >= this._pTail) {
-			this._pHead = this._len;
-			$(this).triggerHandler("loadProgress", [this._pHead / this._len]);
-			this._loadNextFrame();
-		} else {
-			this._loadNextChunk();
-			this._loadNextChunk();
-		}
-	}
-	_loadNextChunk() {
-		if (this._pFetch >= this._pTail) return;
-		const off = this._pFetch;
-		let len = this.op.chunkSize ?? 3e5;
-		if (this._pFetch + len > this._pTail) len = this._pTail - this._pFetch;
-		this._pFetch += len;
-		this._load(off, len, (loadedOff, loadedLen) => {
-			if (loadedOff == this._pHead) {
-				if (this._pNextHead) {
-					this._pHead = this._pNextHead;
-					this._pNextHead = 0;
-				} else this._pHead = loadedOff + loadedLen;
-				if (this._pHead >= this._pTail) this._pHead = this._len;
-				$(this).triggerHandler("loadProgress", [this._pHead / this._len]);
-				this._loadNextFrame();
-			} else this._pNextHead = loadedOff + loadedLen;
-			this._loadNextChunk();
-		});
-	}
-	_fileDataStart(offset) {
-		const dv = new DataView(this._buf, offset, 30);
-		const nameLen = dv.getUint16(26, true);
-		const extraLen = dv.getUint16(28, true);
-		return offset + 30 + nameLen + extraLen;
-	}
-	_isFileAvailable(name) {
-		const info = this._files[name];
-		if (!info) this._error("File " + name + " not found in ZIP");
-		if (this._pHead < info.off + 30) return false;
-		return this._pHead >= this._fileDataStart(info.off) + info.len;
-	}
-	_loadNextFrame() {
-		if (this.op.cachedFrames?.length === this._frameCount) {
-			this._loadCachedFrame();
-			return;
-		}
-		if (this._dead) return;
-		const frame = this._loadFrame;
-		if (frame >= this._frameCount) return;
-		const meta = this.op.metadata.frames[frame];
-		if (!this.op.source) {
-			this._loadFrame += 1;
-			this._loadImage(frame, meta.file, false);
-			return;
-		}
-		if (!this._isFileAvailable(meta.file)) return;
-		this._loadFrame += 1;
-		const off = this._fileDataStart(this._files[meta.file].off);
-		const end = off + this._files[meta.file].len;
-		const mime_type = this.op.metadata.mime_type ?? "image/png";
-		const slice = this._buf.slice(off, end);
-		const blob = new Blob([slice], { type: mime_type });
-		this.op.onFrameDecoded?.({
-			index: frame,
-			file: meta.file,
-			delay: meta.delay,
-			blob
-		});
-		const url = URL.createObjectURL(blob);
-		this._loadImage(frame, url, true);
-	}
-	/** 从帧缓存中加载下一帧 */
-	_loadCachedFrame() {
-		if (this._dead) return;
-		const frame = this._loadFrame;
-		if (frame >= this._frameCount) return;
-		this._loadFrame += 1;
-		const blob = this.op.cachedFrames[frame];
-		this._loadImage(frame, URL.createObjectURL(blob), true);
-	}
-	_loadImage(frame, url, isBlob) {
-		const image = new Image();
-		const meta = this.op.metadata.frames[frame];
-		image.src = url;
-		image.decode().then(() => {
-			if (this._dead) return;
-			this._debugLog("Loaded " + meta.file + " to frame " + frame);
-			this._frameImages[frame] = image;
-			this._emit("frameLoaded", frame);
-			if (this._loadingState == 0) this._displayFrame();
-			if (frame >= this._frameCount - 1) {
-				this._setLoadingState(2);
-				this._buf = null;
-			} else this._loadNextFrame();
-		}).catch((error) => this._reportError(error)).finally(() => {
-			if (isBlob) URL.revokeObjectURL(url);
-		});
-	}
-	_setLoadingState(state) {
-		if (this._loadingState != state) {
-			this._loadingState = state;
-			$(this).triggerHandler("loadingStateChanged", [state]);
-		}
-	}
-	_displayFrame() {
-		if (this._dead) return;
-		const meta = this.op.metadata.frames[this._frame];
-		this._debugLog("Displaying frame: " + this._frame + " " + meta.file);
-		const image = this._frameImages[this._frame];
-		if (!image) {
-			this._debugLog("Image not available!");
-			this._setLoadingState(0);
-			return;
-		}
-		if (this._loadingState != 2) this._setLoadingState(1);
-		if (this.op.autosize) {
-			if (this._context.canvas.width != image.width || this._context.canvas.height != image.height) {
-				this._context.canvas.width = image.width;
-				this._context.canvas.height = image.height;
-			}
-		}
-		this._context.clearRect(0, 0, this.op.canvas.width, this.op.canvas.height);
-		this._context.drawImage(image, 0, 0);
-		$(this).triggerHandler("frame", this._frame);
-		if (!this._paused) this._timer = setTimeout(() => {
-			this._timer = null;
-			this._nextFrame();
-		}, meta.delay);
-	}
-	_nextFrame() {
-		if (this._frame >= this._frameCount - 1) {
-			if (this.op.loop) this._frame = 0;
-			else {
-				this.pause();
-				return;
-			}
-		} else this._frame += 1;
-		this._displayFrame();
-	}
-	play() {
-		if (this._dead) return;
-		if (this._paused) {
-			$(this).triggerHandler("play", [this._frame]);
-			this._paused = false;
-			this._displayFrame();
-		}
-	}
-	pause() {
-		if (this._dead) return;
-		if (!this._paused) {
-			if (this._timer) clearTimeout(this._timer);
-			this._paused = true;
-			$(this).triggerHandler("pause", [this._frame]);
-		}
-	}
-	rewind() {
-		if (this._dead) return;
-		this._frame = 0;
-		if (this._timer) clearTimeout(this._timer);
-		this._displayFrame();
+		if (!context) throw new Error("Failed to get Ugoira canvas context");
+		if (!options.metadata.frames.length) throw new Error("No frames in Ugoira metadata");
+		this.options = options;
+		this.context = context;
+		if (options.cachedFrames) this.loadNextFrame();
+		else this.loadZip();
 	}
 	stop() {
-		if (this._dead) return;
-		this._debugLog("Stopped!");
-		this._dead = true;
-		if (this._timer) clearTimeout(this._timer);
-		this._frameImages = [];
-		this._buf = null;
-		$(this).triggerHandler("stop");
+		if (this.stopped) return;
+		this.stopped = true;
+		clearTimeout(this.timer);
+		for (const request of this.requests) request.abort();
+		this.requests.clear();
+		this.images.length = 0;
+		this.buffer = void 0;
 	}
-	getCurrentFrame() {
-		return this._frame;
+	fail(error) {
+		if (this.stopped) return;
+		this.stop();
+		this.options.onError(error);
 	}
-	getLoadedFrameImages() {
-		return this._frameImages;
+	request(method, onLoad, range) {
+		const xhr = new XMLHttpRequest();
+		xhr.open(method, this.options.source);
+		if (method === "GET") xhr.responseType = "arraybuffer";
+		if (range) {
+			const [offset, length] = range;
+			xhr.setRequestHeader("Range", `bytes=${offset}-${offset + length - 1}`);
+		}
+		xhr.addEventListener("load", () => {
+			if (this.stopped) return;
+			try {
+				onLoad(xhr);
+			} catch (error) {
+				this.fail(error);
+			}
+		});
+		xhr.addEventListener("error", () => this.fail(/* @__PURE__ */ new Error("Ugoira ZIP request failed")));
+		xhr.addEventListener("loadend", () => this.requests.delete(xhr), { once: true });
+		this.requests.add(xhr);
+		xhr.send();
 	}
-	getLoadedFrames() {
-		return this._frameImages.length;
+	loadZip() {
+		this.request("HEAD", (xhr) => {
+			if ((xhr.status < 200 || xhr.status >= 300) && xhr.status !== 304) throw new Error(`Ugoira ZIP length request failed (HTTP ${xhr.status})`);
+			const size = Number(xhr.getResponseHeader("Content-Length"));
+			if (!size) {
+				this.loadBytes(() => this.loadDirectory());
+				return;
+			}
+			this.buffer = new ArrayBuffer(size);
+			this.tail = Math.max(0, size - this.options.trailerBytes);
+			this.loadBytes(() => this.loadDirectory(), [this.tail, size - this.tail]);
+		});
 	}
-	getFrameCount() {
-		return this._frameCount;
+	loadBytes(onLoad, range) {
+		this.request("GET", (xhr) => {
+			if (this.tail === 0 && this.head > 0) return;
+			const bytes = xhr.response;
+			if (xhr.status === 200) {
+				this.buffer = bytes;
+				this.head = bytes.byteLength;
+				this.tail = 0;
+			} else {
+				if (xhr.status !== 206 || !range) throw new Error(`Unexpected Ugoira ZIP status ${xhr.status}`);
+				const [offset, length] = range;
+				if (bytes.byteLength !== length) throw new Error("Unexpected Ugoira ZIP range length");
+				new Uint8Array(this.buffer).set(new Uint8Array(bytes), offset);
+			}
+			onLoad();
+		}, range);
 	}
-	hasError() {
-		return this._failed;
+	loadDirectory() {
+		const buffer = this.buffer;
+		const end = new DataView(buffer, buffer.byteLength - 22, 22);
+		if (end.getUint32(0, true) !== 101010256) throw new Error("End of ZIP central directory not found");
+		const count = end.getUint16(10, true);
+		const size = end.getUint32(12, true);
+		const offset = end.getUint32(16, true);
+		if (offset < this.tail) this.loadBytes(() => {
+			if (this.tail !== 0) this.tail = offset;
+			this.readDirectory(offset, size, count);
+		}, [offset, this.tail - offset]);
+		else this.readDirectory(offset, size, count);
+	}
+	readDirectory(offset, size, count) {
+		const buffer = this.buffer;
+		const directory = new DataView(buffer, offset, size);
+		const decoder = new TextDecoder();
+		let position = 0;
+		for (let i = 0; i < count; i++) {
+			if (directory.getUint32(position, true) !== 33639248) throw new Error("Invalid ZIP central directory signature");
+			if (directory.getUint16(position + 10, true) !== 0) throw new Error("Unsupported ZIP compression method");
+			const length = directory.getUint32(position + 24, true);
+			const nameLength = directory.getUint16(position + 28, true);
+			const extraLength = directory.getUint16(position + 30, true);
+			const commentLength = directory.getUint16(position + 32, true);
+			const entryOffset = directory.getUint32(position + 42, true);
+			position += 46;
+			const name = decoder.decode(new Uint8Array(buffer, offset + position, nameLength));
+			position += nameLength + extraLength + commentLength;
+			this.files.set(name, {
+				offset: entryOffset,
+				size: length
+			});
+		}
+		if (this.tail === 0) {
+			this.head = buffer.byteLength;
+			this.loadNextFrame();
+		} else {
+			this.loadNextChunk();
+			this.loadNextChunk();
+		}
+	}
+	loadNextChunk() {
+		const offset = this.nextOffset;
+		if (offset >= this.tail) return;
+		const length = Math.min(this.options.chunkSize, this.tail - offset);
+		this.nextOffset += length;
+		this.loadBytes(() => {
+			if (this.tail === 0) {
+				this.loadNextFrame();
+				return;
+			}
+			if (offset === this.head) {
+				this.head = this.nextHead || offset + length;
+				this.nextHead = 0;
+				if (this.head >= this.tail) this.head = this.buffer.byteLength;
+				this.loadNextFrame();
+			} else this.nextHead = offset + length;
+			this.loadNextChunk();
+		}, [offset, length]);
+	}
+	readFrame(file) {
+		const entry = this.files.get(file);
+		if (!entry) throw new Error(`File ${file} not found in Ugoira ZIP`);
+		if (this.head < entry.offset + 30) return;
+		const buffer = this.buffer;
+		const header = new DataView(buffer, entry.offset, 30);
+		const start = entry.offset + 30 + header.getUint16(26, true) + header.getUint16(28, true);
+		const end = start + entry.size;
+		if (this.head < end) return;
+		return new Blob([buffer.slice(start, end)], { type: this.options.metadata.mime_type ?? "image/png" });
+	}
+	loadNextFrame() {
+		if (this.stopped || this.decoding) return;
+		const index = this.nextFrame;
+		const metadata = this.options.metadata.frames[index];
+		if (!metadata) return;
+		const cached = this.options.cachedFrames;
+		const blob = cached ? cached[index] : this.readFrame(metadata.file);
+		if (!blob) return;
+		if (!cached) this.options.onFrameDecoded?.({
+			...metadata,
+			index,
+			blob
+		});
+		this.nextFrame++;
+		this.decoding = true;
+		const image = new Image();
+		const url = URL.createObjectURL(blob);
+		image.src = url;
+		image.decode().then(() => {
+			if (this.stopped) return;
+			this.images[index] = image;
+			this.decoding = false;
+			if (this.timer === void 0) this.drawFrame();
+			if (index === 0) this.options.onFirstFrame(image.naturalWidth, image.naturalHeight);
+			if (this.nextFrame === this.options.metadata.frames.length) this.buffer = void 0;
+			else this.loadNextFrame();
+		}).catch((error) => this.fail(error)).finally(() => URL.revokeObjectURL(url));
+	}
+	drawFrame() {
+		const image = this.images[this.frame];
+		if (!image) return;
+		const { canvas } = this.options;
+		const { naturalWidth: width, naturalHeight: height } = image;
+		if (canvas.width !== width || canvas.height !== height) {
+			canvas.width = width;
+			canvas.height = height;
+		}
+		this.context.clearRect(0, 0, width, height);
+		this.context.drawImage(image, 0, 0);
+		const { frames } = this.options.metadata;
+		this.timer = setTimeout(() => {
+			this.timer = void 0;
+			this.frame = (this.frame + 1) % frames.length;
+			this.drawFrame();
+		}, frames[this.frame].delay);
 	}
 };
 
@@ -7059,7 +6966,6 @@ function renderPixivUgoira({ galleryId, container, signal, onReady, onError }) {
 		if (disposed) return;
 		disposed = true;
 		if (player) {
-			player.off("frameLoaded");
 			player.stop();
 			player = void 0;
 		}
@@ -7096,21 +7002,17 @@ function renderPixivUgoira({ galleryId, container, signal, onReady, onError }) {
 			let decodedFrameCount = 0;
 			const hasCachedFrames = cached?.frames.length === metadata.frames.length;
 			const { ugoiraChunkBytes, ugoiraTrailerBytes } = getSettings();
-			const instance = new ZipImagePlayer({
+			player = new ZipImagePlayer({
 				canvas,
-				autosize: true,
 				chunkSize: ugoiraChunkBytes,
 				trailerBytes: ugoiraTrailerBytes,
-				loop: true,
-				autoStart: true,
-				debug: false,
 				onError: fail,
 				source: metadata.src,
 				metadata: {
 					mime_type: metadata.mime_type,
 					frames: metadata.frames
 				},
-				cachedFrames: hasCachedFrames ? cached.frames.map((frame) => frame.blob) : null,
+				cachedFrames: hasCachedFrames ? cached.frames.map((frame) => frame.blob) : void 0,
 				onFrameDecoded: ({ index, file, delay, blob }) => {
 					decodedFrames[index] = {
 						file,
@@ -7120,16 +7022,12 @@ function renderPixivUgoira({ galleryId, container, signal, onReady, onError }) {
 					decodedFrameCount += 1;
 					if (decodedFrameCount < metadata.frames.length) return;
 					cacheUgoiraFrames(galleryId, decodedFrames);
+				},
+				onFirstFrame: (width, height) => {
+					if (disposed || signal.aborted) return;
+					container.replaceChildren(canvas);
+					onReady(width, height);
 				}
-			});
-			player = instance;
-			instance.on("frameLoaded", (frame) => {
-				if (frame !== 0 || disposed || signal.aborted) return;
-				const firstImage = instance.getLoadedFrameImages()[0];
-				const width = firstImage?.width || canvas.width || 1;
-				const height = firstImage?.height || canvas.height || 1;
-				container.replaceChildren(canvas);
-				onReady(width, height);
 			});
 		} catch (error) {
 			fail(error);
@@ -7317,7 +7215,7 @@ function getBookmarkColor(count) {
 	if (count > 1e3) return "rgb(21, 128, 61)";
 	return "rgb(71, 85, 105)";
 }
-function buildItems(illustId, pages, directory) {
+function buildItems(illustId, pages) {
 	return pages.regularUrls.map((previewUrl, index) => {
 		const originalUrl = pages.originalUrls[index] ?? previewUrl;
 		const rawName = new URL(originalUrl).pathname.split("/").pop() || "";
@@ -7325,7 +7223,6 @@ function buildItems(illustId, pages, directory) {
 			previewUrl,
 			originalUrl,
 			filename: sanitizeIllustFilename(rawName || `${illustId}_p${index}.jpg`),
-			directory,
 			recordLink: `https://www.pixiv.net/artworks/${illustId}#${index + 1}`
 		};
 	});
@@ -7410,11 +7307,10 @@ pixiv-icon[name="24/Play"] {
 					items: []
 				};
 			}
-			const directory = getDownloadDirectory(detailsCache.get(illustId)?.tags ?? []);
 			const memoryCached = pagesCache.get(illustId);
 			if (memoryCached) return {
 				id: illustId,
-				items: buildItems(illustId, memoryCached, directory),
+				items: buildItems(illustId, memoryCached),
 				explicitIndex
 			};
 			return (async () => {
@@ -7424,7 +7320,7 @@ pixiv-icon[name="24/Play"] {
 					pagesCache.set(illustId, persisted);
 					return {
 						id: illustId,
-						items: buildItems(illustId, persisted, directory),
+						items: buildItems(illustId, persisted),
 						explicitIndex
 					};
 				}
@@ -7447,7 +7343,7 @@ pixiv-icon[name="24/Play"] {
 				if (signal.aborted) return null;
 				return {
 					id: illustId,
-					items: buildItems(illustId, pages, directory),
+					items: buildItems(illustId, pages),
 					explicitIndex
 				};
 			})().catch((error) => {
@@ -7478,9 +7374,9 @@ pixiv-icon[name="24/Play"] {
 		settings: getSettings,
 		subscribeSettings: (listener) => subscribeSettings(() => listener()),
 		preloadCount: () => getSettings().previewPreloadCount,
-		download(input, onProgress) {
-			const id = input.recordLink?.match(/\/artworks\/(\d+)/)?.[1] ?? input.filename.match(/^(\d+)/)?.[1];
-			const directory = input.directory ?? (id ? getDownloadDirectory(detailsCache.get(id)?.tags ?? []) : void 0);
+		async download(input, onProgress, gallerySignal) {
+			const details = await detailRequests.get(gallerySignal);
+			const directory = getDownloadDirectory(details?.tags ?? []);
 			return downloadManager.start({
 				...input,
 				directory
@@ -8324,8 +8220,12 @@ const loadLocalTags = () => {
 		mountEntries();
 	});
 	onRemoteLocalTagsUpdate = refresh;
-	const onPageHide = () => flushLocalTagState();
+	const onPageHide = () => void flushLocalTagState();
+	const onVisibilityChange = () => {
+		if (document.visibilityState === "hidden") onPageHide();
+	};
 	window.addEventListener("pagehide", onPageHide);
+	document.addEventListener("visibilitychange", onVisibilityChange);
 	const debouncedObserver = debounce(() => {
 		if (disposed) return;
 		if (activeLink && !$.contains($("html").get(0), activeLink)) hidePopover();
@@ -8363,6 +8263,7 @@ const loadLocalTags = () => {
 		$(document).off(".ppLocalTags");
 		$(window).off(".ppLocalTags");
 		window.removeEventListener("pagehide", onPageHide);
+		document.removeEventListener("visibilitychange", onVisibilityChange);
 		onRemoteLocalTagsUpdate = null;
 		if (manager.prop("open")) manager.get(0).close();
 		popover.remove();
@@ -8760,10 +8661,14 @@ const loadIllustSort = (setButtonsVisible, sortButton) => {
 				illustrationAuthor.target = "_blank";
 				illustrationAuthor.rel = "external";
 				illustrationAuthor.style = "display: flex; align-items: center; margin-top: 4px;";
-				illustrationAuthor.innerHTML = `
-          <img src="${profileImageUrl}" alt="${userName}" style="object-fit: cover; object-position: center top; width: 24px; height: 24px; border-radius: 50%; margin-right: 4px;">
-          <span style="min-width: 0px; line-height: 22px; font-size: 14px; color: rgb(214, 214, 214); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; overflow: hidden;">${userName}</span>
-        `;
+				const avatar = document.createElement("img");
+				avatar.src = profileImageUrl;
+				avatar.alt = userName;
+				avatar.style.cssText = "object-fit: cover; object-position: center top; width: 24px; height: 24px; border-radius: 50%; margin-right: 4px;";
+				const authorName = document.createElement("span");
+				authorName.textContent = userName;
+				authorName.style.cssText = "min-width: 0px; line-height: 22px; font-size: 14px; color: rgb(214, 214, 214); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; overflow: hidden;";
+				illustrationAuthor.append(avatar, authorName);
 				illustrationImageWrapper.appendChild(illustrationImage);
 				if (isUgoira) illustrationImageWrapper.appendChild(ugoriaSvg);
 				illustrationAnchor.appendChild(illustrationImageWrapper);
@@ -8947,6 +8852,7 @@ function getSortOptionsFromUrl(url) {
 	let type;
 	let api;
 	let defaultSearchParams;
+	let searchWord;
 	let match;
 	if (match = pathname.match(/^\/tags\/([^/]+)\/(artworks|illustrations|manga)$/)) {
 		const tagName = match[1];
@@ -8967,18 +8873,19 @@ function getSortOptionsFromUrl(url) {
 				defaultSearchParams = `word=${tagName}&order=date_d&mode=all&p=1&csw=0&s_mode=s_tag_full&type=manga&lang=zh`;
 		}
 	} else if (pathname === "/search") {
-		const tagName = searchParams.get("q")?.trim();
-		if (!tagName) return;
+		searchWord = searchParams.get("q")?.trim();
+		if (!searchWord) return;
+		const tagName = encodeURIComponent(searchWord);
 		switch (searchParams.get("type")) {
 			case "illust_ugoira":
 				type = 3;
 				api = `/ajax/search/illustrations/${tagName}`;
-				defaultSearchParams = `word=${tagName}&order=date_d&mode=all&p=1&csw=0&s_mode=s_tag_full&type=illust_and_ugoira&lang=zh`;
+				defaultSearchParams = "order=date_d&mode=all&p=1&csw=0&s_mode=s_tag_full&type=illust_and_ugoira&lang=zh";
 				break;
 			case "manga":
 				type = 4;
 				api = `/ajax/search/manga/${tagName}`;
-				defaultSearchParams = `word=${tagName}&order=date_d&mode=all&p=1&csw=0&s_mode=s_tag_full&type=manga&lang=zh`;
+				defaultSearchParams = "order=date_d&mode=all&p=1&csw=0&s_mode=s_tag_full&type=manga&lang=zh";
 		}
 	} else if (match = pathname.match(/^\/bookmark_new_illust(_r18)?\.php$/)) {
 		const isR18 = !!match[1];
@@ -9009,10 +8916,12 @@ function getSortOptionsFromUrl(url) {
 		}
 	}
 	if (type === void 0 || api === void 0 || defaultSearchParams === void 0) return;
+	const params = new URLSearchParams(defaultSearchParams);
+	if (searchWord !== void 0) params.set("word", searchWord);
 	return {
 		type,
 		api,
-		searchParams: new URLSearchParams(defaultSearchParams)
+		searchParams: params
 	};
 }
 function getArtworkPageFromResponse(type, response) {
@@ -9236,82 +9145,7 @@ var next_page_default = "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  viewBox
 var sort_default = "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M4 6h16M4 12h10M4 18h4m9-4 3 3 3-3m-3-5v8\" />\n</svg>";
 
 // src/index.ts
-let g_pageType;
 let g_settings;
-const Pages = {
-	[0]: {
-		PageTypeString: "SearchPage",
-		CheckUrl: function(url) {
-			return /^https?:\/\/www.pixiv.net(\/en)?\/tags\/.+\/(artworks|illustrations|manga)/.test(url) || /^https?:\/\/www.pixiv.net(\/en)?\/search/.test(url);
-		}
-	},
-	[1]: {
-		PageTypeString: "BookMarkNewPage",
-		CheckUrl: function(url) {
-			return /^https:\/\/www.pixiv.net(\/en)?\/bookmark_new_illust(_r18)?.php.*/.test(url);
-		}
-	},
-	[2]: {
-		PageTypeString: "DiscoveryPage",
-		CheckUrl: function(url) {
-			return /^https?:\/\/www.pixiv.net(\/en)?\/discovery.*/.test(url);
-		}
-	},
-	[3]: {
-		PageTypeString: "MemberPage/MemberIllustPage/MemberBookMark",
-		CheckUrl: function(url) {
-			return /^https?:\/\/www.pixiv.net(\/en)?\/users\/\d+/.test(url);
-		}
-	},
-	[4]: {
-		PageTypeString: "HomePage",
-		CheckUrl: function(url) {
-			return /https?:\/\/www.pixiv.net(\/en)?\/?$/.test(url) || /https?:\/\/www.pixiv.net(\/en)?\/illustration\/?$/.test(url) || /https?:\/\/www.pixiv.net(\/en)?\/manga\/?$/.test(url) || /https?:\/\/www.pixiv.net(\/en)?\/cate_r18\.php$/.test(url);
-		}
-	},
-	[5]: {
-		PageTypeString: "RankingPage",
-		CheckUrl: function(url) {
-			return /^https?:\/\/www.pixiv.net(\/en)?\/ranking.php.*/.test(url);
-		}
-	},
-	[6]: {
-		PageTypeString: "NewIllustPage",
-		CheckUrl: function(url) {
-			return /^https?:\/\/www.pixiv.net(\/en)?\/new_illust.php.*/.test(url);
-		}
-	},
-	[7]: {
-		PageTypeString: "R18Page",
-		CheckUrl: function(url) {
-			return /^https?:\/\/www.pixiv.net(\/en)?\/cate_r18.php.*/.test(url);
-		}
-	},
-	[8]: {
-		PageTypeString: "StaccPage",
-		CheckUrl: function(url) {
-			return /^https:\/\/www.pixiv.net(\/en)?\/stacc.*/.test(url);
-		}
-	},
-	[9]: {
-		PageTypeString: "ArtworkPage",
-		CheckUrl: function(url) {
-			return /^https:\/\/www.pixiv.net(\/en)?\/artworks\/.*/.test(url);
-		}
-	},
-	[10]: {
-		PageTypeString: "NovelSearchPage",
-		CheckUrl: function(url) {
-			return /^https:\/\/www.pixiv.net(\/en)?\/tags\/.*\/novels/.test(url);
-		}
-	},
-	[11]: {
-		PageTypeString: "SearchTopPage",
-		CheckUrl: function(url) {
-			return /^https?:\/\/www.pixiv.net(\/en)?\/tags\/[^/*]/.test(url);
-		}
-	}
-};
 function showSearchLinksForDeletedArtworks() {
 	const searchEngines = [
 		{
@@ -9371,12 +9205,9 @@ const registerSettingsMenu = (openSettings) => {
 		GM_registerMenuCommand(`📊 ${Texts.cache_usage}`, openCacheUsage, { id: cacheUsageMenuId });
 	});
 };
-/** 匹配当前页面类型。仅依赖 URL，可在 `document-start` 执行 */
-const matchPageType = () => {
-	for (const key of Object.keys(Pages)) {
-		const pageType = Number(key);
-		if (Pages[pageType].CheckUrl(location.href)) return pageType;
-	}
+const invalidateArtworkDetails = () => {
+	const artworkId = location.pathname.match(/^\/(?:en\/)?artworks\/(\d+)\/?$/)?.[1];
+	if (artworkId) deleteCachedIllustrationDetails([artworkId]);
 };
 /**
 * 初始化不依赖 DOM 的功能。
@@ -9392,15 +9223,8 @@ const initializeEarly = () => {
 			if (source !== "local") return;
 			if (next.illustrationCacheMaxEntries < prev.illustrationCacheMaxEntries || next.illustPagesCacheMaxEntries < prev.illustPagesCacheMaxEntries || next.ugoiraCacheMaxEntries < prev.ugoiraCacheMaxEntries || next.ugoiraCacheMaxBytes < prev.ugoiraCacheMaxBytes || next.tagTranslationCacheMaxEntries < prev.tagTranslationCacheMaxEntries || next.illustrationStaticCacheTtlMs < prev.illustrationStaticCacheTtlMs || next.illustPagesCacheTtlMs < prev.illustPagesCacheTtlMs || next.ugoiraCacheTtlMs < prev.ugoiraCacheTtlMs || next.tagTranslationCacheTtlMs < prev.tagTranslationCacheTtlMs) scheduleCachePrune();
 		});
-		g_pageType = matchPageType();
-		if (g_pageType === void 0) DoLog(3, "Unsupported page.");
-		else {
-			DoLog(3, "Current page is " + Pages[g_pageType].PageTypeString);
-			if (g_pageType === 9) {
-				const artworkId = location.pathname.match(/\/artworks\/(\d+)/)?.[1];
-				if (artworkId) deleteCachedIllustrationDetails([artworkId]);
-			}
-		}
+		invalidateArtworkDetails();
+		window.addEventListener("urlchange", invalidateArtworkDetails);
 	} catch (e) {
 		DoLog(1, "An error occurred while initializing:", e);
 	}
@@ -9447,7 +9271,14 @@ const initializeDom = () => {
 			else unloadLocalTags();
 		});
 		if (getStoredVersion() !== "2.0.0") showUpgradeNotice(host, pixivI18n, g_version, () => setStoredVersion(g_version));
-		if (matchPageType() === 3) waitFor(() => matchPageType() === 3 && document.querySelector("span[to]"), () => showSearchLinksForDeletedArtworks());
+		let cancelDeletedArtworkProbe;
+		const refreshDeletedArtworkLinks = () => {
+			cancelDeletedArtworkProbe?.();
+			const { pathname } = location;
+			cancelDeletedArtworkProbe = /^\/(?:en\/)?users\/\d+(?:\/|$)/.test(pathname) ? waitFor(() => location.pathname === pathname && document.querySelector("span[to^=\"/artworks/\"]"), showSearchLinksForDeletedArtworks) : void 0;
+		};
+		refreshDeletedArtworkLinks();
+		window.addEventListener("urlchange", refreshDeletedArtworkLinks);
 		loadIllustSort((visible) => {
 			sortButton.hidden = !visible;
 			nextPageButton.hidden = !visible;

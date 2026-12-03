@@ -1,5 +1,6 @@
 import { getSettings, subscribeSettings } from "../adapters/settings";
 import type { TagDetails } from "../services/tags";
+import { iLog } from "./logger";
 import { createReadThroughCache } from "./utils";
 
 export const LOCAL_TAGS_KEY = "PIXIV_PREVIEWER_L_LOCAL_TAGS";
@@ -36,13 +37,18 @@ interface TagTranslationState {
 
 const emptyLocalTagState = (): LocalTagState => ({ tags: [], autoSort: false });
 
-/**
- * 本地标签状态在内存中只保留一份，避免 `MutationObserver` 触发的
- * 高频读取反复反序列化全部标签。
- */
-const localTagState = createReadThroughCache<LocalTagState>(
-  () => GM_getValues({ [LOCAL_TAGS_KEY]: emptyLocalTagState() })[LOCAL_TAGS_KEY]
-);
+type LocalTagEdit = (state: LocalTagState) => boolean;
+const pendingEdits: LocalTagEdit[] = [];
+
+const readLocalTagState = (): LocalTagState =>
+  GM_getValues({ [LOCAL_TAGS_KEY]: emptyLocalTagState() })[LOCAL_TAGS_KEY];
+
+// 缓存供界面即时读取的状态，远端更新后重新应用尚未提交的本地操作。
+const localTagState = createReadThroughCache(() => {
+  const state = readLocalTagState();
+  for (const edit of pendingEdits) edit(state);
+  return state;
+});
 
 const tagTranslationState = createReadThroughCache<TagTranslationState>(
   () =>
@@ -63,7 +69,7 @@ const ensurePersistSettingsListener = () => {
       persistTimer !== null
     ) {
       if (next.localTagPersistDelayMs === 0) {
-        flushLocalTagState();
+        void flushLocalTagState();
       } else {
         clearTimeout(persistTimer);
         persistTimer = null;
@@ -83,19 +89,43 @@ const schedulePersist = () => {
   );
 };
 
-/** 立即落盘 pending 的修改，用于标签页隐藏等场景 */
-export const flushLocalTagState = () => {
-  if (persistTimer === null) return;
-  clearTimeout(persistTimer);
-  persistTimer = null;
-  // 写入副本，避免存储引用继续被后续修改
-  GM_setValues({ [LOCAL_TAGS_KEY]: structuredClone(localTagState.peek()) });
+/** 在浏览器锁内把待提交操作应用到最新的存储状态。 */
+export const flushLocalTagState = async () => {
+  if (persistTimer !== null) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  if (!pendingEdits.length) return;
+  try {
+    await navigator.locks.request(LOCAL_TAGS_KEY, () => {
+      if (!pendingEdits.length) return;
+      const state = readLocalTagState();
+      let changed = false;
+      for (const edit of pendingEdits) {
+        if (edit(state)) changed = true;
+      }
+      if (changed) GM_setValues({ [LOCAL_TAGS_KEY]: state });
+      pendingEdits.length = 0;
+      localTagState.invalidate();
+    });
+  } catch (error) {
+    iLog.e("Failed to save local tags:", error);
+  }
 };
 
-/** 其他标签页修改了标签状态时，先落盘本地改动，再使内存缓存失效 */
-export const invalidateLocalTagState = () => {
-  flushLocalTagState();
-  localTagState.invalidate();
+export const invalidateLocalTagState = () => localTagState.invalidate();
+
+const editLocalTags = (edit: LocalTagEdit) => {
+  if (!edit(getLocalTagState())) return;
+  pendingEdits.push(edit);
+  schedulePersist();
+};
+
+const editLocalTag = (tag: string, edit: (item: LocalTag) => boolean) => {
+  editLocalTags(({ tags }) => {
+    const item = tags.find((entry) => entry.tag === tag);
+    return item ? edit(item) : false;
+  });
 };
 
 export const getLocalTagState = (): LocalTagState => localTagState.get();
@@ -108,27 +138,34 @@ export const hasLocalTag = (tag: string) =>
 
 export const recordLocalTagTotal = (tag: string, total: number) => {
   if (!Number.isFinite(total) || total < 0) return;
-  const item = getLocalTag(tag);
-  if (!item || item.lastTotal === total) return;
-  item.lastTotal = total;
-  schedulePersist();
+  editLocalTag(tag, (item) => {
+    if (item.lastTotal === total) return false;
+    item.lastTotal = total;
+    return true;
+  });
 };
 
 export const getCachedLocalTagDetails = (tag: string) => {
-  const item = getLocalTag(tag);
-  if (!item?.metadata) return;
-  const age = Date.now() - item.metadata.cachedAt;
+  const metadata = getLocalTag(tag)?.metadata;
+  if (!metadata) return;
+  const age = Date.now() - metadata.cachedAt;
   if (age >= 0 && age < getSettings().localTagMetadataCacheTtlMs)
-    return item.metadata.details;
-  delete item.metadata;
-  schedulePersist();
+    return metadata.details;
+  editLocalTag(tag, (item) => {
+    if (item.metadata?.cachedAt !== metadata.cachedAt) return false;
+    delete item.metadata;
+    return true;
+  });
 };
 
 export const cacheLocalTagDetails = (tag: string, details: TagDetails) => {
-  const item = getLocalTag(tag);
-  if (!item) return;
-  item.metadata = { details, cachedAt: Date.now() };
-  schedulePersist();
+  const metadata = { details, cachedAt: Date.now() };
+  editLocalTag(tag, (item) => {
+    if (item.metadata && item.metadata.cachedAt > metadata.cachedAt)
+      return false;
+    item.metadata = metadata;
+    return true;
+  });
 };
 
 export const getSortedLocalTags = () => {
@@ -137,52 +174,58 @@ export const getSortedLocalTags = () => {
 };
 
 export const addLocalTag = (tag: string, label: string) => {
-  const state = getLocalTagState();
-  if (state.tags.some((item) => item.tag === tag)) return;
-  state.tags.push({ tag, label: label.trim(), visits: 0 });
-  schedulePersist();
+  editLocalTags(({ tags }) => {
+    if (tags.some((item) => item.tag === tag)) return false;
+    tags.push({ tag, label: label.trim(), visits: 0 });
+    return true;
+  });
 };
 
 export const removeLocalTag = (tag: string) => {
-  const state = getLocalTagState();
-  state.tags = state.tags.filter((item) => item.tag !== tag);
-  schedulePersist();
+  editLocalTags(({ tags }) => {
+    const index = tags.findIndex((item) => item.tag === tag);
+    if (index < 0) return false;
+    tags.splice(index, 1);
+    return true;
+  });
 };
 
 export const renameLocalTag = (tag: string, label: string) => {
-  const item = getLocalTag(tag);
-  if (!item) return;
-  item.label = label.trim();
-  schedulePersist();
+  const trimmed = label.trim();
+  editLocalTag(tag, (item) => {
+    if (item.label === trimmed) return false;
+    item.label = trimmed;
+    return true;
+  });
 };
 
 export const moveLocalTag = (tag: string, target: number) => {
-  const state = getLocalTagState();
-  if (state.autoSort) return;
-  const index = state.tags.findIndex((item) => item.tag === tag);
-  if (
-    index < 0 ||
-    !Number.isInteger(target) ||
-    target < 0 ||
-    target >= state.tags.length ||
-    index === target
-  )
-    return;
-  const [item] = state.tags.splice(index, 1);
-  state.tags.splice(target, 0, item);
-  schedulePersist();
+  const targetTag = getLocalTagState().tags[target]?.tag;
+  if (targetTag === undefined || targetTag === tag) return;
+  editLocalTags(({ tags, autoSort }) => {
+    if (autoSort) return false;
+    const from = tags.findIndex((item) => item.tag === tag);
+    const to = tags.findIndex((item) => item.tag === targetTag);
+    if (from < 0 || to < 0) return false;
+    const [item] = tags.splice(from, 1);
+    tags.splice(to, 0, item);
+    return true;
+  });
 };
 
 export const setLocalTagAutoSort = (autoSort: boolean) => {
-  getLocalTagState().autoSort = autoSort;
-  schedulePersist();
+  editLocalTags((state) => {
+    if (state.autoSort === autoSort) return false;
+    state.autoSort = autoSort;
+    return true;
+  });
 };
 
 export const recordLocalTagVisit = (tag: string) => {
-  const item = getLocalTag(tag);
-  if (!item) return;
-  item.visits++;
-  schedulePersist();
+  editLocalTag(tag, (item) => {
+    item.visits++;
+    return true;
+  });
 };
 
 /** 读取标签中文翻译缓存 */
@@ -257,11 +300,8 @@ export const getTagFromPath = (pathname: string): string | null => {
 
 /** 供“清除缓存”使用：丢弃标签状态与翻译的内存缓存 */
 export const clearLocalTagCaches = () => {
-  if (persistTimer !== null) {
-    clearTimeout(persistTimer);
-    persistTimer = null;
-  }
   localTagState.invalidate();
   tagTranslationState.invalidate();
   GM_deleteValues([LOCAL_TAG_TRANSLATIONS_KEY]);
+  return flushLocalTagState();
 };
