@@ -1004,3 +1004,157 @@ test("known image dimensions size the preview before the image resolves", async 
     restore();
   }
 });
+
+test("known dimensions reveal the page controls before the image resolves", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (element) => (element === target ? target : null),
+        getTargetId: () => "sized",
+        resolveGallery: () => ({
+          id: "sized",
+          items: [
+            {
+              originalUrl: "https://example.com/one.png",
+              width: 640,
+              height: 360,
+              loadImage: () => new Promise(() => {}),
+            },
+            {
+              originalUrl: "https://example.com/two.png",
+              width: 640,
+              height: 360,
+              loadImage: () => new Promise(() => {}),
+            },
+          ],
+        }),
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          overlayDelay: 0,
+        }),
+        subscribeSettings() {},
+        download: async () => {},
+      }
+    );
+
+    const move = new Event("pointermove");
+    Object.assign(move, { pointerType: "mouse", clientX: 100, clientY: 100 });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const panel = host.root.children[0];
+    const header = panel.children[3];
+    const [, counter, download] = header.children;
+    assert.equal(header.hidden, false);
+    assert.equal(counter.hidden, false);
+    assert.equal(counter.firstElementChild.textContent, "1/2");
+    assert.equal(download.hidden, false);
+  } finally {
+    restore();
+  }
+});
+
+test("a page turn keeps the displayed image's ratio until the next image loads", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    const first = Object.assign(new FakeElement("img"), {
+      naturalWidth: 360,
+      naturalHeight: 480,
+    });
+    const second = Object.assign(new FakeElement("img"), {
+      naturalWidth: 550,
+      naturalHeight: 300,
+    });
+    let finishSecond;
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (element) => (element === target ? target : null),
+        getTargetId: () => "sized",
+        resolveGallery: () => ({
+          id: "sized",
+          items: [
+            {
+              originalUrl: "https://example.com/first.png",
+              width: 360,
+              height: 480,
+              loadImage: async () => first,
+            },
+            {
+              originalUrl: "https://example.com/second.png",
+              width: 550,
+              height: 300,
+              loadImage: () =>
+                new Promise((resolve) => {
+                  finishSecond = resolve;
+                }),
+            },
+          ],
+        }),
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          overlayDelay: 0,
+        }),
+        subscribeSettings() {},
+      }
+    );
+
+    const move = new Event("pointermove");
+    Object.assign(move, { pointerType: "mouse", clientX: 100, clientY: 100 });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const panel = host.root.children[0];
+    const [stage, , , header] = panel.children;
+    const [, counter] = header.children;
+    const firstBounds = calculatePosition(100, 100, 360, 480, 1280, 800);
+    assert.equal(
+      panel.style.getPropertyValue("width"),
+      firstBounds.width + "px"
+    );
+    assert.equal(
+      panel.style.getPropertyValue("height"),
+      firstBounds.height + "px"
+    );
+
+    counter.dispatchEvent(new Event("click"));
+    assert.equal(stage.firstElementChild, first);
+    assert.equal(
+      panel.style.getPropertyValue("width"),
+      firstBounds.width + "px"
+    );
+    assert.equal(
+      panel.style.getPropertyValue("height"),
+      firstBounds.height + "px"
+    );
+
+    finishSecond(second);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const secondBounds = calculatePosition(100, 100, 550, 300, 1280, 800);
+    assert.equal(stage.firstElementChild, second);
+    assert.equal(
+      panel.style.getPropertyValue("width"),
+      secondBounds.width + "px"
+    );
+    assert.equal(
+      panel.style.getPropertyValue("height"),
+      secondBounds.height + "px"
+    );
+  } finally {
+    restore();
+  }
+});

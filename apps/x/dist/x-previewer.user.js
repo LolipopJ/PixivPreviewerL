@@ -1782,9 +1782,10 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			return;
 		}
 		imageLoading = true;
-		if (item.width !== void 0 && item.height !== void 0 && item.width > 0 && item.height > 0 && Number.isFinite(item.width) && Number.isFinite(item.height)) {
+		if (!hasImage && item.width !== void 0 && item.height !== void 0 && item.width > 0 && item.height > 0 && Number.isFinite(item.width) && Number.isFinite(item.height)) {
 			fit(item.width, item.height);
-			if (!hasImage) showLoading("preload");
+			header.hidden = false;
+			showLoading("preload");
 		}
 		pageNumber.textContent = requestedIndex + 1 + "/" + gallery.items.length;
 		if (gallery.items.length > 1 && options.rememberLastPage?.()) visitedPages.set(gallery.id, requestedIndex);

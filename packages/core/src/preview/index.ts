@@ -126,7 +126,7 @@ export interface PreviewGalleryItem {
   previewUrl?: string;
   filename?: string;
   recordLink?: string;
-  /** Known source dimensions, used to size the window before the image loads. */
+  /** Known source dimensions, used to size the window before the first image loads. */
   width?: number;
   height?: number;
   loadImage?: (signal: AbortSignal) => Promise<HTMLImageElement | undefined>;
@@ -742,7 +742,10 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     }
 
     imageLoading = true;
+    // The previous image stays on stage until the next one decodes, so resizing
+    // to known dimensions here would stretch it; size on load instead.
     if (
+      !hasImage &&
       item.width !== undefined &&
       item.height !== undefined &&
       item.width > 0 &&
@@ -751,7 +754,10 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       Number.isFinite(item.height)
     ) {
       fit(item.width, item.height);
-      if (!hasImage) showLoading("preload");
+      // The final ratio is settled, so show the page controls without
+      // waiting for the image to decode.
+      header.hidden = false;
+      showLoading("preload");
     }
     pageNumber.textContent = requestedIndex + 1 + "/" + gallery.items.length;
     if (gallery.items.length > 1 && options.rememberLastPage?.())

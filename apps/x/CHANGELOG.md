@@ -15,6 +15,7 @@
 
 ### Changed
 
+- Show the page counter and original download button as soon as pre-fetched dimensions size the hover preview, instead of waiting for the image to decode.
 - Hide post hashtag rows in the hover preview for now.
 - Run up to five downloads at a time, including when retrying all failed downloads.
 - Reuse the shared preview gallery context and URL navigation helpers from `@previewer/core`.
@@ -24,6 +25,7 @@
 
 ### Fixed
 
+- Keep the previous page's aspect ratio in the hover preview until the next page decodes, instead of stretching it to pre-fetched dimensions.
 - Place the loading preview on the side with the most space instead of always right of the cursor, so it expands toward the final preview.
 - Keep preview movement smooth during image loading by removing backdrop blur and coalescing layout updates.
 - Capture Ctrl/Meta wheel events over the whole page while a preview is open, and keep ordinary wheel scrolling available outside one-handed mode.

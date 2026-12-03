@@ -29,8 +29,8 @@ X 适配器 SHALL 从推文链接 DOM、React Fiber Redux 状态及内存推文�
 - **THEN** 预览窗口 SHALL 回到上次查看的页码；在时间线等其他页面 SHALL 以悬停图片对应页码打开
 
 #### Scenario: Pre-size preview from post media dimensions
-- **WHEN** 推文 GraphQL 数据或缩略图已提供图片原始宽高，而原图尚未下载完成
-- **THEN** 预览窗口 SHALL 先按该比例渲染尺寸，原图解码完成后再显示图像
+- **WHEN** 推文 GraphQL 数据或缩略图已提供图片原始宽高，原图尚未下载完成，且预览窗口尚未显示图像
+- **THEN** 预览窗口 SHALL 先按该比例渲染尺寸，原图解码完成后再显示图像；翻页时 SHALL 在新图就绪前保持当前图像的比例
 
 ### Requirement: In-memory GraphQL indexing and top-left like metadata
 X 适配器 SHALL 被动解析拦截到的 GraphQL 响应中的推文节点，在带容量上限的内存 LRU 索引中记录推文的 `favorited`（是否已爱心）、`favoriteCount`（爱心数）与媒体列表；悬浮预览时通过异步 `loadMeta` 从内存索引（及 React Fiber 兜底）读取并在左上角展示爱心数与自己爱心状态，且爱心数受配置面板开关控制；点击爱心徽章 SHALL 调用 X 的 `FavoriteTweet` 或 `UnfavoriteTweet` 操作并更新内存索引与徽章状态。

@@ -17,6 +17,7 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ### Changed
 
+- Show the page counter and original download button as soon as pre-fetched dimensions size the hover preview, instead of waiting for the image to decode.
 - Hide artwork tag rows in the hover preview for now and keep rating, Ugoira, AI, and bookmark badges.
 - Limit original-image downloads, including **Retry failed**, to five concurrent transfers.
 - Store artwork page dimensions in the IndexedDB page cache and recreate the cache with schema version 3.
@@ -36,6 +37,7 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ### Fixed
 
+- Keep the previous page's aspect ratio in the hover preview until the next page decodes, instead of stretching it to pre-fetched dimensions.
 - Place the loading preview on the side with the most space instead of always right of the cursor, so it expands toward the final preview.
 - Keep preview movement smooth during image loading by removing backdrop blur and coalescing layout updates.
 - Keep the current image, page number, and preview size when a gallery page fails to load, and show a retry button for that page.
