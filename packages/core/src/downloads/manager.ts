@@ -6,13 +6,21 @@ export interface DownloadInput {
   filename: string;
   directory?: string;
   recordLink?: string;
+  /**
+   * 在下载开始和保存前调用，用于补上实现方当时还无法确定的目录。
+   * 返回 `undefined` 时沿用 `directory` 或默认下载目录。
+   */
+  resolveDirectory?: () => string | undefined;
 }
 
 export type DownloadStatus =
   "downloading" | "completed" | "failed" | "interrupted" | "cancelled";
 type TerminalStatus = Exclude<DownloadStatus, "downloading">;
 
-export interface DownloadRecord extends DownloadInput {
+export interface DownloadRecord extends Omit<
+  DownloadInput,
+  "resolveDirectory"
+> {
   id: string;
   attempt: string;
   status: DownloadStatus;
@@ -193,6 +201,7 @@ export function createDownloadManager(options: Options) {
 
   function transfer(
     record: DownloadRecord,
+    resolveDirectory: DownloadInput["resolveDirectory"],
     progress?: (record: DownloadRecord) => void
   ) {
     return new Promise<TerminalStatus>((resolve) => {
@@ -281,7 +290,9 @@ export function createDownloadManager(options: Options) {
             }
             clearTimeout(timer);
             record.loaded = record.total = blob.size;
-            if (record.directory) {
+            const directory = record.directory ?? resolveDirectory?.();
+            if (directory) {
+              record.directory = directory;
               // The record's lock stays held while Tampermonkey writes to disk.
               record.expiresAt = null;
               write(record);
@@ -357,10 +368,14 @@ export function createDownloadManager(options: Options) {
         )
           return;
         const photo = input ?? previous!;
+        const resolveDirectory = input?.resolveDirectory;
         const now = Date.now();
         const pending = transfer(
           {
-            ...photo,
+            url: photo.url,
+            filename: photo.filename,
+            recordLink: photo.recordLink,
+            directory: photo.directory ?? resolveDirectory?.(),
             id,
             status: "downloading",
             attempt: crypto.randomUUID(),
@@ -371,6 +386,7 @@ export function createDownloadManager(options: Options) {
             total: null,
             error: undefined,
           },
+          resolveDirectory,
           progress
         );
         void trimHistory();

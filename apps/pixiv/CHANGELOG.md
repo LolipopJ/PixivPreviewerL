@@ -38,7 +38,7 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 - Merge local tag edits across tabs when saving.
 - Preserve literal author names on sorted cards and encode search terms in sorting requests.
 - Download the selected gallery page while its preview image is loading or unavailable.
-- Wait for artwork details before choosing the rating-based download subdirectory.
+- Start original-image downloads immediately and only apply the rating-based subdirectory when artwork details have already arrived, so a pending details request no longer holds up the download.
 - Retry failed downloads in batches of five.
 - Apply artwork cache invalidation and deleted-artwork links after in-site navigation.
 - Cancel outstanding ZIP requests when an Ugoira preview closes.

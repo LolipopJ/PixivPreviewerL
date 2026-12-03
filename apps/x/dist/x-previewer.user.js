@@ -156,7 +156,7 @@ function createDownloadManager(options) {
 	GM_addValueChangeListener(changed, (_key, _old, _new, remote) => {
 		if (remote) update();
 	});
-	function transfer(record, progress) {
+	function transfer(record, resolveDirectory, progress) {
 		return new Promise((resolve) => {
 			let timer;
 			let request;
@@ -221,7 +221,9 @@ function createDownloadManager(options) {
 					}
 					clearTimeout(timer);
 					record.loaded = record.total = blob.size;
-					if (record.directory) {
+					const directory = record.directory ?? resolveDirectory?.();
+					if (directory) {
+						record.directory = directory;
 						record.expiresAt = null;
 						write(record);
 					}
@@ -257,9 +259,13 @@ function createDownloadManager(options) {
 			const previous = stored && withStatus(stored);
 			if (previous?.status === "downloading" || !input && (!previous || !isRetryable(previous))) return;
 			const photo = input ?? previous;
+			const resolveDirectory = input?.resolveDirectory;
 			const now = Date.now();
 			const pending = transfer({
-				...photo,
+				url: photo.url,
+				filename: photo.filename,
+				recordLink: photo.recordLink,
+				directory: photo.directory ?? resolveDirectory?.(),
 				id,
 				status: "downloading",
 				attempt: crypto.randomUUID(),
@@ -269,7 +275,7 @@ function createDownloadManager(options) {
 				loaded: 0,
 				total: null,
 				error: void 0
-			}, progress);
+			}, resolveDirectory, progress);
 			trimHistory();
 			return pending;
 		});

@@ -147,6 +147,41 @@ test("another tab sees a slow directory write as active until its lock is releas
   assert.equal((await observer.records())[0].status, "completed");
 });
 
+test("a directory resolved after the download starts is applied when saving", async () => {
+  const { pending, item } = arrange();
+  const names = [];
+  globalThis.GM_download = ({ name, onload }) => {
+    names.push(name);
+    onload();
+    return { abort() {} };
+  };
+  try {
+    let directory;
+    const manager = createDownloadManager({ namespace: "late" });
+    const resolved = manager.start({
+      ...item("late"),
+      resolveDirectory: () => directory,
+    });
+    assert.equal(pending.length, 1);
+    directory = "r18";
+    pending[0].complete();
+    assert.equal(await resolved, "completed");
+    assert.deepEqual(names, ["r18/late.png"]);
+    assert.equal((await manager.records())[0].directory, "r18");
+
+    const unresolved = manager.start({
+      ...item("unknown"),
+      resolveDirectory: () => undefined,
+    });
+    assert.equal(pending.length, 2);
+    pending[1].complete();
+    assert.equal(await unresolved, "completed");
+    assert.deepEqual(names, ["r18/late.png"]);
+  } finally {
+    delete globalThis.GM_download;
+  }
+});
+
 test("supports dynamic stall timeout, dynamic limits, completedAt, empty MIME, and directory fallback", async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
   const { pending, item } = arrange();

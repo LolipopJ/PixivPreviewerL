@@ -316,10 +316,18 @@ pixiv-icon[name="24/Play"] {
     settings: getSettings,
     subscribeSettings: (listener) => subscribeSettings(() => listener()),
     preloadCount: () => getSettings().previewPreloadCount,
-    async download(input, onProgress, _gallerySignal, context) {
-      const details = await context?.details;
-      const directory = getDownloadDirectory(details?.tags ?? []);
-      return downloadManager.start({ ...input, directory }, onProgress);
+    download(input, onProgress, _gallerySignal, context) {
+      let tags: string[] | undefined;
+      void context?.details.then((details) => {
+        tags = details?.tags ?? [];
+      });
+      return downloadManager.start(
+        {
+          ...input,
+          resolveDirectory: () => getDownloadDirectory(tags ?? []),
+        },
+        onProgress
+      );
     },
   });
 

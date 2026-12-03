@@ -1333,7 +1333,7 @@ function createDownloadManager(options) {
 	GM_addValueChangeListener(changed, (_key, _old, _new, remote) => {
 		if (remote) update();
 	});
-	function transfer(record, progress) {
+	function transfer(record, resolveDirectory, progress) {
 		return new Promise((resolve) => {
 			let timer;
 			let request;
@@ -1398,7 +1398,9 @@ function createDownloadManager(options) {
 					}
 					clearTimeout(timer);
 					record.loaded = record.total = blob.size;
-					if (record.directory) {
+					const directory = record.directory ?? resolveDirectory?.();
+					if (directory) {
+						record.directory = directory;
 						record.expiresAt = null;
 						write(record);
 					}
@@ -1434,9 +1436,13 @@ function createDownloadManager(options) {
 			const previous = stored && withStatus(stored);
 			if (previous?.status === "downloading" || !input && (!previous || !isRetryable(previous))) return;
 			const photo = input ?? previous;
+			const resolveDirectory = input?.resolveDirectory;
 			const now = Date.now();
 			const pending = transfer({
-				...photo,
+				url: photo.url,
+				filename: photo.filename,
+				recordLink: photo.recordLink,
+				directory: photo.directory ?? resolveDirectory?.(),
 				id,
 				status: "downloading",
 				attempt: crypto.randomUUID(),
@@ -1446,7 +1452,7 @@ function createDownloadManager(options) {
 				loaded: 0,
 				total: null,
 				error: void 0
-			}, progress);
+			}, resolveDirectory, progress);
 			trimHistory();
 			return pending;
 		});
@@ -7432,12 +7438,14 @@ pixiv-icon[name="24/Play"] {
 		settings: getSettings,
 		subscribeSettings: (listener) => subscribeSettings(() => listener()),
 		preloadCount: () => getSettings().previewPreloadCount,
-		async download(input, onProgress, _gallerySignal, context) {
-			const details = await context?.details;
-			const directory = getDownloadDirectory(details?.tags ?? []);
+		download(input, onProgress, _gallerySignal, context) {
+			let tags;
+			context?.details.then((details) => {
+				tags = details?.tags ?? [];
+			});
 			return downloadManager.start({
 				...input,
-				directory
+				resolveDirectory: () => getDownloadDirectory(tags ?? [])
 			}, onProgress);
 		}
 	});
