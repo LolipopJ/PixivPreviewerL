@@ -49,6 +49,7 @@ export default {
   sort_filtering: "작품 필터링 중…",
   sort_sorting: "필터링된 작품을 정렬 중…",
   preview_original: "원본",
+  preview_tags: "태그",
   preview_ugoira: "우고이라",
   preview_previous: "이전 이미지",
   preview_next: "다음 이미지",

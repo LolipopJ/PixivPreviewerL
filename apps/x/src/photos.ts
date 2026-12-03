@@ -29,6 +29,7 @@ interface MediaEntity {
 interface Tweet {
   favorited?: boolean;
   favorite_count?: number;
+  entities?: { hashtags?: { text?: string }[] };
   extended_entities?: { media?: MediaEntity[] };
 }
 

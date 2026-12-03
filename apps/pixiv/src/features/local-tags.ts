@@ -1,5 +1,7 @@
 import { trashIcon } from "@previewer/core/host/icons";
 import debounce from "@previewer/core/infra/debounce";
+import { injectStyle } from "@previewer/core/infra/dom";
+import { onUrlChange } from "@previewer/core/infra/navigation";
 import { interceptNetwork } from "@previewer/core/infra/network-interceptor";
 
 import { getSettings, subscribeSettings } from "../adapters/settings";
@@ -12,7 +14,6 @@ import {
   getTagTranslation,
   recordTagTotal,
 } from "../services/tags";
-import { injectStyle } from "../utils/dom";
 import { iLog } from "../utils/logger";
 import { getLocalTagColor } from "../utils/tag-colors";
 import {
@@ -170,9 +171,7 @@ const ensureLocalTagGmListener = () => {
 const ensureLocalTagVisitUrlWatcher = () => {
   if (visitUrlWatcherRegistered) return;
   visitUrlWatcherRegistered = true;
-  $(window).on("urlchange.ppLocalTagsVisit", () => {
-    resetLocalTagVisitTrackingOnPath(location.pathname);
-  });
+  onUrlChange(() => resetLocalTagVisitTrackingOnPath(location.pathname));
 };
 
 export const unloadLocalTags = () => {
@@ -793,7 +792,7 @@ export const loadLocalTags = () => {
       refresh();
     }
   };
-  $(window).on("urlchange.ppLocalTags", () => {
+  const stopUrlChange = onUrlChange(() => {
     if (disposed) return;
     hidePopover();
     if (manager.prop("open")) manager.get(0)!.close();
@@ -853,6 +852,7 @@ export const loadLocalTags = () => {
     scrollParents = $<HTMLElement>();
     $(document).off(".ppLocalTags");
     $(window).off(".ppLocalTags");
+    stopUrlChange();
     window.removeEventListener("pagehide", onPageHide);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     onRemoteLocalTagsUpdate = null;

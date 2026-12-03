@@ -1,7 +1,8 @@
+import { createReadThroughCache } from "@previewer/core/infra/cache";
+
 import { getSettings, subscribeSettings } from "../adapters/settings";
 import type { TagDetails } from "../services/tags";
 import { iLog } from "./logger";
-import { createReadThroughCache } from "./utils";
 
 export const LOCAL_TAGS_KEY = "PIXIV_PREVIEWER_L_LOCAL_TAGS";
 export const LOCAL_TAG_TRANSLATIONS_KEY = "PIXIV_PREVIEWER_L_TAG_TRANSLATIONS";

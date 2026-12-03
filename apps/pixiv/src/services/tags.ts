@@ -1,5 +1,6 @@
+import { createPendingPromiseCache } from "@previewer/core/infra/async";
+
 import { getSettings } from "../adapters/settings";
-import { createPendingPromiseCache } from "../utils/promise";
 import {
   cacheLocalTagDetails,
   cacheTagTranslation,

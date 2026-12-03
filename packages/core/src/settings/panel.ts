@@ -727,7 +727,7 @@ export function mountSettingsPanel<Fields extends readonly SettingField[]>(
       firstError?.focus();
     } catch (error) {
       if (session === draft) showStatus("error", () => i18n.t("saveFailed"));
-      log("warn", i18n.t("saveFailed"), error);
+      log.w(i18n.t("saveFailed"), error);
     } finally {
       fields.inert = false;
       reset.disabled = save.disabled = false;

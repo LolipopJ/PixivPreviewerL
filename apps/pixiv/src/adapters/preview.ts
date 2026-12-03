@@ -1,5 +1,6 @@
 import type { DownloadManager } from "@previewer/core/downloads";
 import type { UiHost } from "@previewer/core/host";
+import { injectStyle } from "@previewer/core/infra/dom";
 import { createLru } from "@previewer/core/infra/lru";
 import {
   createPreviewEngine,
@@ -25,7 +26,6 @@ import {
   getArtworkAnchor,
   syncArtworkLinksBlank,
 } from "../utils/artwork-link";
-import { injectStyle } from "../utils/dom";
 import {
   checkIsAiAssisted,
   checkIsAiGenerated,
@@ -100,6 +100,11 @@ function isUgoiraArtwork({ type, tags }: IllustrationDetails) {
   return checkIsUgoira(type) || checkIsUgoiraUsingTags(tags);
 }
 
+interface PixivGalleryContext {
+  details: Promise<IllustrationDetails | null>;
+  resolved?: IllustrationDetails;
+}
+
 function buildMeta(details: IllustrationDetails): PreviewMeta {
   const { aiType, bookmarkId, bookmarkUserTotal, tags } = details;
   const badges: NonNullable<PreviewMeta["badges"]> = [];
@@ -139,6 +144,10 @@ function buildMeta(details: IllustrationDetails): PreviewMeta {
       background: getBookmarkColor(bookmarkUserTotal),
     },
     badges,
+    tags: tags.map((tag) => ({
+      name: tag,
+      href: `/tags/${encodeURIComponent(tag)}`,
+    })),
   };
 }
 
@@ -162,13 +171,7 @@ pixiv-icon[name="24/Play"] {
     regularUrls: string[];
     originalUrls: string[];
   }>(initialCacheMax);
-  const detailsCache = createLru<IllustrationDetails>(initialCacheMax);
   setUgoiraMetaCacheMaxEntries(initialCacheMax);
-
-  const detailRequests = new WeakMap<
-    AbortSignal,
-    Promise<IllustrationDetails | null>
-  >();
 
   document.addEventListener(
     "pointermove",
@@ -189,7 +192,7 @@ pixiv-icon[name="24/Play"] {
     { capture: true, passive: true }
   );
 
-  const adapter: PreviewAdapter<HTMLAnchorElement> = {
+  const adapter: PreviewAdapter<HTMLAnchorElement, PixivGalleryContext> = {
     findTarget(eventTarget) {
       return getArtworkAnchor(eventTarget);
     },
@@ -204,9 +207,8 @@ pixiv-icon[name="24/Play"] {
       const directUgoira = isDirectUgoiraAnchor(target);
       if (directUgoira && !getSettings().enableAnimePreview) return null;
 
-      detailRequests.set(
-        signal,
-        getIllustrationDetailsWithCache(illustId, {
+      const context: PixivGalleryContext = {
+        details: getIllustrationDetailsWithCache(illustId, {
           maxStale: getSettings().previewDetailsMaxStaleMs,
         }).catch((error) => {
           iLog.e(
@@ -214,12 +216,12 @@ pixiv-icon[name="24/Play"] {
             error
           );
           return null;
-        })
-      );
+        }),
+      };
 
       if (directUgoira) {
         disableUgoiraPlayOverlay(target);
-        return { id: illustId, items: [] };
+        return { id: illustId, items: [], context };
       }
 
       const memoryCached = pagesCache.get(illustId);
@@ -228,6 +230,7 @@ pixiv-icon[name="24/Play"] {
           id: illustId,
           items: buildItems(illustId, memoryCached),
           explicitIndex,
+          context,
         };
       }
 
@@ -242,6 +245,7 @@ pixiv-icon[name="24/Play"] {
             id: illustId,
             items: buildItems(illustId, persisted),
             explicitIndex,
+            context,
           };
         }
 
@@ -271,6 +275,7 @@ pixiv-icon[name="24/Play"] {
           id: illustId,
           items: buildItems(illustId, pages),
           explicitIndex,
+          context,
         };
       })().catch((error) => {
         if (!signal.aborted) {
@@ -282,18 +287,19 @@ pixiv-icon[name="24/Play"] {
         return null;
       });
     },
-    async loadMeta(target, galleryId, signal) {
-      const details = await detailRequests.get(signal);
+    async loadMeta(target, _galleryId, signal, context) {
+      if (!context) return null;
+      const details = await context.details;
       if (signal.aborted || !details) return null;
-      detailsCache.set(galleryId, details);
+      context.resolved = details;
       if (isUgoiraArtwork(details) && getSettings().enableAnimePreview) {
         disableUgoiraPlayOverlay(target);
       }
       return buildMeta(details);
     },
-    renderCustomMedia({ gallery, container, meta, signal, onReady, onError }) {
+    renderCustomMedia({ gallery, container, signal, onReady, onError }) {
       if (!getSettings().enableAnimePreview) return false;
-      const details = meta && detailsCache.get(gallery.id);
+      const details = gallery.context?.resolved;
       if (gallery.items.length && (!details || !isUgoiraArtwork(details)))
         return false;
       return renderPixivUgoira({
@@ -310,8 +316,8 @@ pixiv-icon[name="24/Play"] {
     settings: getSettings,
     subscribeSettings: (listener) => subscribeSettings(() => listener()),
     preloadCount: () => getSettings().previewPreloadCount,
-    async download(input, onProgress, gallerySignal) {
-      const details = await detailRequests.get(gallerySignal);
+    async download(input, onProgress, _gallerySignal, context) {
+      const details = await context?.details;
       const directory = getDownloadDirectory(details?.tags ?? []);
       return downloadManager.start({ ...input, directory }, onProgress);
     },
@@ -320,7 +326,6 @@ pixiv-icon[name="24/Play"] {
   subscribeSettings((next, prev) => {
     if (next.previewCacheMaxEntries !== prev.previewCacheMaxEntries) {
       pagesCache.setMaxSize(next.previewCacheMaxEntries);
-      detailsCache.setMaxSize(next.previewCacheMaxEntries);
       setUgoiraMetaCacheMaxEntries(next.previewCacheMaxEntries);
     }
     if (next.linkBlank !== prev.linkBlank) {

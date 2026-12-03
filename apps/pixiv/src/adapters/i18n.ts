@@ -24,6 +24,7 @@ function buildCatalog(m: Messages): Record<string, string> {
     overlayDelay: m.settings_field_previewLoadingOverlayDelayMs_label,
     downloadNoticeMs: m.settings_field_previewDownloadNoticeMs_label,
     favorite: m.preview_favorite,
+    tags: m.preview_tags,
     showFavoriteCount: m.settings_field_showFavoriteCount_label,
     hideFavorited: m.label_hideFav,
     downloads: m.download_title,

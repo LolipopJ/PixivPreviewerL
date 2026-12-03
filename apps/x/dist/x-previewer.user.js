@@ -308,8 +308,8 @@ function createDownloadManager(options) {
 }
 
 // ../../packages/core/src/infra/dom.ts
-function onDomReady(callback) {
-	if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", callback, { once: true });
+function onDomReady(callback, doc = document) {
+	if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", callback, { once: true });
 	else callback();
 }
 function addShadowStyle(root, css) {
@@ -511,6 +511,13 @@ const undoIcon = `<svg
   <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
 </svg>`;
 
+// ../../packages/core/src/infra/format.ts
+function formatBytes(bytes) {
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
+	return `${(bytes / 1048576).toFixed(1)} MB`;
+}
+
 // ../../packages/core/src/downloads/panel.ts
 const css$1 = `
   #pp-downloads-button svg { width: 20px; height: 20px; }
@@ -591,9 +598,6 @@ const css$1 = `
       --pp-download-danger: #ff6b6b; --pp-download-danger-hover: rgba(255, 107, 107, .16); }
   }
 `;
-function formatBytes(bytes) {
-	return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`;
-}
 function failedDownload(record) {
 	return record.status === "failed" || record.status === "cancelled";
 }
@@ -862,6 +866,47 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 	translate();
 }
 
+// ../../packages/core/src/infra/navigation.ts
+const listenersByPage = /* @__PURE__ */ new WeakMap();
+const installedPages = /* @__PURE__ */ new WeakSet();
+function install$1(page, listeners) {
+	if (installedPages.has(page)) return;
+	installedPages.add(page);
+	let previous = page.location.href;
+	const notify = () => {
+		const current = page.location.href;
+		if (current === previous) return;
+		previous = current;
+		for (const listener of [...listeners]) try {
+			listener();
+		} catch (error) {
+			console.error("[Previewer] URL change listener failed:", error);
+		}
+	};
+	for (const method of ["pushState", "replaceState"]) {
+		const original = page.history[method];
+		page.history[method] = function(...args) {
+			original.apply(this, args);
+			notify();
+		};
+	}
+	page.addEventListener("popstate", notify);
+	page.addEventListener("urlchange", notify);
+}
+/** 监听 SPA 路由变化：History API、popstate 与 Tampermonkey 的 urlchange。 */
+function onUrlChange(callback, page = window) {
+	let listeners = listenersByPage.get(page);
+	if (!listeners) {
+		listeners = /* @__PURE__ */ new Set();
+		listenersByPage.set(page, listeners);
+	}
+	install$1(page, listeners);
+	listeners.add(callback);
+	return () => {
+		listeners.delete(callback);
+	};
+}
+
 // ../../packages/core/src/fav-filter/index.ts
 function createFavoriteFilter(host, i18n, adapter, page = window) {
 	const button = host.addDockButton(i18n.t("hideFavorited"), hideFavoritesIcon);
@@ -872,21 +917,14 @@ function createFavoriteFilter(host, i18n, adapter, page = window) {
 		previous = url;
 		button.hidden = !adapter.isSupportedPage(new URL(url));
 	};
-	for (const method of ["pushState", "replaceState"]) {
-		const original = page.history[method];
-		page.history[method] = function(...args) {
-			original.apply(this, args);
-			refresh();
-		};
-	}
-	page.addEventListener("popstate", refresh);
-	page.addEventListener("urlchange", refresh);
+	const stopUrlChange = onUrlChange(refresh, page);
 	button.addEventListener("click", () => {
 		refresh();
 		if (!button.hidden) adapter.hideFavoritedItems();
 	});
 	i18n.subscribe(() => labelButton(button, i18n.t("hideFavorited")));
 	refresh();
+	return stopUrlChange;
 }
 
 // ../../packages/core/src/i18n/index.ts
@@ -905,6 +943,7 @@ const messages = {
 		downloadNoticeMs: "Download message duration",
 		favorite: "Favorite",
 		showFavoriteCount: "Show favorite count",
+		tags: "Tags",
 		hideFavorited: "Hide favorites",
 		downloads: "Downloads",
 		download: "Download original",
@@ -977,6 +1016,7 @@ const messages = {
 		downloadNoticeMs: "下载提示时长",
 		favorite: "收藏",
 		showFavoriteCount: "显示收藏数",
+		tags: "标签",
 		hideFavorited: "过滤已收藏",
 		downloads: "下载管理",
 		download: "下载原图",
@@ -1048,6 +1088,9 @@ function resolveLanguage(choice, page, supported = Object.keys(messages)) {
 	}
 	return supported.find((language) => language.toLowerCase() === requested) ?? supported.find((language) => language.toLowerCase().split("-")[0] === primary) ?? "en";
 }
+function formatMessage(message, ...values) {
+	return message.replace(/%(\d+)/g, (placeholder, index) => String(values[Number(index) - 1] ?? placeholder));
+}
 function createI18n(initial, overrides = {}, getPageLanguage = () => document.documentElement.lang) {
 	let choice = initial;
 	const supported = [.../* @__PURE__ */ new Set([...Object.keys(messages), ...Object.keys(overrides)])];
@@ -1065,7 +1108,7 @@ function createI18n(initial, overrides = {}, getPageLanguage = () => document.do
 	return {
 		t: translate,
 		format(key, ...values) {
-			return translate(key).replace(/%(\d+)/g, (placeholder, index) => String(values[Number(index) - 1] ?? placeholder));
+			return formatMessage(translate(key), ...values);
 		},
 		get locale() {
 			return locale;
@@ -1215,6 +1258,42 @@ const previewStyle = `
     pointer-events: none;
     background-image: linear-gradient(to right, rgba(0, 150, 250, 0.28), rgba(0, 150, 250, 0.28));
     background-repeat: no-repeat;
+  }
+  .preview-tags {
+    display: flex;
+    min-width: 0;
+    max-width: 50%;
+    margin-right: 5px;
+  }
+  .preview-tag-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    max-height: 52px;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    list-style: none;
+  }
+  .preview-tag-list li {
+    max-width: 160px;
+    overflow: hidden;
+    padding: 0 8px;
+    border-radius: 12px;
+    background: rgba(0, 0, 0, 0.32);
+    color: rgb(245, 245, 245);
+    font-size: 12px;
+    font-weight: bold;
+    line-height: 24px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .preview-tag-list a {
+    color: inherit;
+    text-decoration: none;
+  }
+  .preview-tag-list a:hover {
+    text-decoration: underline;
   }
   .preview-press-ring {
     position: fixed;
@@ -1493,6 +1572,8 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		target = targetId = null;
 		stage.replaceChildren();
 		meta.replaceChildren();
+		tags.replaceChildren();
+		tags.hidden = true;
 		pinned = false;
 		width = height = 0;
 		header.hidden = true;
@@ -1525,6 +1606,29 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			const { count, favorited, background } = data.favorite;
 			add((favorited ? "❤️ " : "❤ ") + count, background, i18n.t("favorite") + " " + count);
 		}
+		tags.replaceChildren();
+		const tagItems = data?.tags ?? [];
+		tags.hidden = tagItems.length === 0;
+		if (!tagItems.length) return;
+		const tagList = doc.createElement("ul");
+		tagList.className = "preview-tag-list";
+		tagList.setAttribute("aria-label", i18n.t("tags"));
+		for (const tag of tagItems) {
+			const item = doc.createElement("li");
+			item.title = tag.name;
+			if (tag.background) item.style.background = tag.background;
+			const label = tag.label || tag.name;
+			if (tag.href) {
+				const anchor = doc.createElement("a");
+				anchor.setAttribute("href", tag.href);
+				anchor.setAttribute("target", "_blank");
+				anchor.setAttribute("rel", "noopener noreferrer");
+				anchor.textContent = label;
+				item.append(anchor);
+			} else item.textContent = label;
+			tagList.append(item);
+		}
+		tags.append(tagList);
 	}
 	function load(item, current) {
 		const key = item.previewUrl ?? item.originalUrl;
@@ -1676,7 +1780,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			panel.hidden = false;
 			position();
 			showPage();
-			Promise.resolve().then(() => adapter.loadMeta?.(candidate, gallery.id, current.signal)).then((data) => {
+			Promise.resolve().then(() => adapter.loadMeta?.(candidate, gallery.id, current.signal, gallery.context)).then((data) => {
 				if (!current.signal.aborted && session?.gallery === gallery) {
 					session.meta = data;
 					updateMeta();
@@ -1733,7 +1837,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				if (signal.aborted || record.status !== "downloading") return;
 				const percent = record.total ? Math.min(100, Math.round(record.loaded / record.total * 100)) : 0;
 				download.style.setProperty("background-size", percent + "% 100%");
-			}, current.signal);
+			}, current.signal, current.gallery.context);
 			if (signal.aborted) return;
 			if (status === "completed") {
 				downloadState = "downloaded";
@@ -1862,8 +1966,24 @@ function createPreviewEngine(host, adapter, i18n, options) {
 
 // ../../packages/core/src/infra/logger.ts
 function createLogger(name) {
-	return (level, message, error) => {
-		console[level]("[" + name + "] " + message, error ?? "");
+	const prefix = "%c " + name;
+	const base = "color:#333 ;background-color: #fff";
+	return {
+		v(...values) {
+			console.log(prefix + " [VERBOSE] ", base, ...values);
+		},
+		i(...values) {
+			console.info(prefix + " [INFO] ", base + ";", ...values);
+		},
+		w(...values) {
+			console.warn(prefix + " [WARNING] ", "color:#111 ;background-color:#ffa500;", ...values);
+		},
+		e(...values) {
+			console.error(prefix + " [ERROR] ", "color:#111 ;background-color:#ff0000;", ...values);
+		},
+		d(...values) {
+			console.log(prefix + " [DATA] ", base, ...values);
+		}
 	};
 }
 
@@ -2704,7 +2824,7 @@ function mountSettingsPanel(host, store, i18n) {
 			firstError?.focus();
 		} catch (error) {
 			if (session === draft) showStatus("error", () => i18n.t("saveFailed"));
-			log("warn", i18n.t("saveFailed"), error);
+			log.w(i18n.t("saveFailed"), error);
 		} finally {
 			fields.inert = false;
 			reset.disabled = save.disabled = false;
@@ -3038,10 +3158,12 @@ function item(photo, status) {
 }
 function readLikeState(target, id) {
 	const current = readPostTweet(target, id);
-	const captured = current?.favorited === void 0 || current.favorite_count === void 0 ? tweets?.get(id) : void 0;
+	const captured = tweets?.get(id);
+	const currentHashtags = current?.entities?.hashtags?.flatMap((entry) => typeof entry.text === "string" ? [entry.text] : []);
 	return {
 		count: current?.favorite_count ?? captured?.favoriteCount,
-		favorited: current?.favorited ?? captured?.favorited
+		favorited: current?.favorited ?? captured?.favorited,
+		hashtags: currentHashtags?.length ? currentHashtags : captured?.hashtags
 	};
 }
 const preview = {
@@ -3071,11 +3193,19 @@ const preview = {
 	},
 	async loadMeta(target, id) {
 		if (!(target instanceof HTMLAnchorElement)) return null;
-		const { count, favorited } = readLikeState(target, id);
-		return count !== void 0 && favorited !== void 0 ? { favorite: {
-			count,
-			favorited
-		} } : null;
+		const { count, favorited, hashtags } = readLikeState(target, id);
+		const tags = hashtags?.map((name) => ({
+			name,
+			href: location.origin + "/hashtag/" + encodeURIComponent(name)
+		}));
+		if (count !== void 0 && favorited !== void 0) return {
+			favorite: {
+				count,
+				favorited
+			},
+			tags
+		};
+		return tags?.length ? { tags } : null;
 	}
 };
 function hideLikedTiles() {
@@ -3096,12 +3226,14 @@ onDomReady(() => {
 		en: {
 			favorite: "Like",
 			hideFavorited: "Hide liked posts",
-			showFavoriteCount: "Show like count"
+			showFavoriteCount: "Show like count",
+			tags: "Hashtags"
 		},
 		"zh-CN": {
 			favorite: "爱心",
 			hideFavorited: "过滤已爱心",
-			showFavoriteCount: "显示爱心数"
+			showFavoriteCount: "显示爱心数",
+			tags: "话题"
 		}
 	});
 	settings.subscribe(() => i18n.setLanguage(settings.value.language));

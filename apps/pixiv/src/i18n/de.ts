@@ -52,6 +52,7 @@ export default {
   sort_filtering: "Werke werden gefiltert…",
   sort_sorting: "Ergebnisse werden sortiert…",
   preview_original: "Original",
+  preview_tags: "Tags",
   preview_ugoira: "Ugoira",
   preview_previous: "Vorheriges Bild",
   preview_next: "Nächstes Bild",

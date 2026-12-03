@@ -1,7 +1,8 @@
 // https://wiki.greasespot.net/GM.xmlHttpRequest
 
+import { pause } from "@previewer/core/infra/async";
+
 import { getSettings } from "../adapters/settings";
-import { pause } from "../utils/utils";
 
 export interface PixivStandardResponse<data> {
   error: boolean;

@@ -58,13 +58,24 @@
 - **WHEN** 当前预览的作品仅包含 1 张图片
 - **THEN** 右上角页码指示器 SHALL 保持隐藏，仅展示原图下载按钮
 
-### Requirement: Asynchronous top-left metadata and reserved extension hooks
-预览引擎 SHALL 允许平台提供异步非阻塞元信息加载能力，在图片先就绪的情况下随后向左上角补渲染收藏/点赞数与当前用户已收藏状态及可选自定义徽章，并通过配置控制收藏数显隐；引擎 SHALL 在元信息数据结构与顶栏中预留标签字段与扩展插槽但阶段 1 暂不渲染正文标签，同时提供可选自定义媒体渲染替换钩子以供后续接入动态媒体。
+### Requirement: Asynchronous top-left metadata, tags, and extension hooks
+预览引擎 SHALL 允许平台提供异步非阻塞元信息加载能力，在图片先就绪的情况下随后向左上角补渲染收藏/点赞数与当前用户已收藏状态及可选自定义徽章，并通过配置控制收藏数显隐；引擎 SHALL 在元信息返回后渲染平台提供的标签/话题条（支持名称、显示文本、链接与背景色），并在切换作品或收起预览时清空；同时提供可选自定义媒体渲染替换钩子以供接入动态媒体。
 
 #### Scenario: Non-blocking metadata arrives after image display
 - **WHEN** 图片链接已就绪而元信息接口仍在请求或异步读取中
-- **THEN** 预览窗口 SHALL 先展示图像而不阻塞，待元信息返回且仍处于同一作品时再更新左上角收藏数或自定义徽章
+- **THEN** 预览窗口 SHALL 先展示图像而不阻塞，待元信息返回且仍处于同一作品时再更新左上角收藏数、标签或自定义徽章
+
+#### Scenario: Platform tags render as links
+- **WHEN** 平台在元信息中返回带链接的标签或话题
+- **THEN** 预览窗口 SHALL 在顶栏渲染可换行的标签条，并在新标签页打开标签链接
 
 #### Scenario: Metadata hidden by user setting
 - **WHEN** 用户在配置面板关闭显示收藏/点赞数并保存
-- **THEN** 后续预览窗口左上角 SHALL NOT 渲染收藏数徽章，但不影响自定义徽章或图片预览本身
+- **THEN** 后续预览窗口左上角 SHALL NOT 渲染收藏数徽章，但不影响自定义徽章、标签或图片预览本身
+
+### Requirement: Gallery context shared with adapter callbacks
+`PreviewAdapter.resolveGallery` MAY 返回平台上下文；预览引擎 SHALL 将同一上下文传给 `loadMeta`、`renderCustomMedia` 与下载回调，使适配器无需在回调之间另建按 `AbortSignal` 或 gallery id 索引的旁路缓存。
+
+#### Scenario: Adapter reuses resolved details across callbacks
+- **WHEN** 平台在解析画廊时得到作品详情 Promise 并将其放入 `context`
+- **THEN** `loadMeta`、自定义媒体渲染与下载回调 SHALL 收到同一上下文，并可共享已解析的详情

@@ -14,6 +14,7 @@ const messages: Record<string, Messages> = {
     downloadNoticeMs: "Download message duration",
     favorite: "Favorite",
     showFavoriteCount: "Show favorite count",
+    tags: "Tags",
     hideFavorited: "Hide favorites",
     downloads: "Downloads",
     download: "Download original",
@@ -86,6 +87,7 @@ const messages: Record<string, Messages> = {
     downloadNoticeMs: "下载提示时长",
     favorite: "收藏",
     showFavoriteCount: "显示收藏数",
+    tags: "标签",
     hideFavorited: "过滤已收藏",
     downloads: "下载管理",
     download: "下载原图",
@@ -180,6 +182,12 @@ export function resolveLanguage(
   );
 }
 
+export function formatMessage(message: string, ...values: (string | number)[]) {
+  return message.replace(/%(\d+)/g, (placeholder: string, index: string) =>
+    String(values[Number(index) - 1] ?? placeholder)
+  );
+}
+
 export function createI18n(
   initial: string,
   overrides: Record<string, Messages> = {},
@@ -212,11 +220,7 @@ export function createI18n(
   return {
     t: translate,
     format(key: string, ...values: (string | number)[]) {
-      return translate(key).replace(
-        /%(\d+)/g,
-        (placeholder: string, index: string) =>
-          String(values[Number(index) - 1] ?? placeholder)
-      );
+      return formatMessage(translate(key), ...values);
     },
     get locale() {
       return locale;

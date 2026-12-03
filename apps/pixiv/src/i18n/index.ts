@@ -1,3 +1,5 @@
+import { formatMessage } from "@previewer/core/i18n";
+
 import { pixivI18n, setLocale } from "../adapters/i18n";
 import type { Messages } from "./zh";
 
@@ -10,10 +12,7 @@ const Texts = new Proxy({} as Messages, {
   },
 });
 
-export const formatText = (message: string, ...values: (string | number)[]) =>
-  message.replace(/%(\d+)/g, (placeholder: string, index: string) =>
-    String(values[Number(index) - 1] ?? placeholder)
-  );
+export const formatText = formatMessage;
 
 export { pixivI18n, setLocale };
 export default Texts;

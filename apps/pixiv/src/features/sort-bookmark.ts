@@ -1,9 +1,10 @@
+import { injectStyle } from "@previewer/core/infra/dom";
+
 import { deleteCachedIllustrationDetails } from "../databases";
 import Texts from "../i18n";
 import heartIcon from "../icons/heart.svg";
 import heartFilledIcon from "../icons/heart-filled.svg";
 import { addBookmark, deleteBookmark } from "../services/bookmark";
-import { injectStyle } from "../utils/dom";
 import { iLog } from "../utils/logger";
 import { showSortError } from "./sort-notice";
 

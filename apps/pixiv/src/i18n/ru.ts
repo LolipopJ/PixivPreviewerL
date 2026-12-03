@@ -48,6 +48,7 @@ export default {
   sort_filtering: "Фильтрация работ…",
   sort_sorting: "Сортировка результатов…",
   preview_original: "Оригинал",
+  preview_tags: "Теги",
   preview_ugoira: "Угоира",
   preview_previous: "Предыдущее изображение",
   preview_next: "Следующее изображение",

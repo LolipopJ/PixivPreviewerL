@@ -42,6 +42,7 @@ const zh = {
   sort_filtering: "正在过滤作品…",
   sort_sorting: "正在对筛选结果排序…",
   preview_original: "原图",
+  preview_tags: "标签",
   preview_ugoira: "动图",
   preview_previous: "上一张",
   preview_next: "下一张",

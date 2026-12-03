@@ -49,6 +49,7 @@ export default {
   sort_filtering: "Filtering artworks…",
   sort_sorting: "Sorting results…",
   preview_original: "Original",
+  preview_tags: "Tags",
   preview_ugoira: "Ugoira",
   preview_previous: "Previous image",
   preview_next: "Next image",

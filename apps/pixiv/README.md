@@ -37,7 +37,7 @@ As a moderate Pixiv digital hoarder, Ocrosoft/PixivPreviewer has been a huge pro
 
 🤗 In addition, I added the following features for my own workflow:
 
-- **Metadata in the preview window.** Displays bookmark counts, ratings, Ugoira, and AI badges at the top of the preview window.
+- **Metadata in the preview window.** Displays bookmark counts, ratings, Ugoira, AI badges, and artwork tags at the top of the preview window.
   ![Artwork preview with metadata](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/preview-meta.png)
 - **One-handed preview mode.** Long-press the mouse button while a preview window is open to enter one-handed mode—equivalent to holding `Ctrl`/`Command`—keeping the preview open after releasing the mouse. Press `Esc` or click outside the preview window to exit.
 - **Download history panel for original images.** Click the "Download history" button in the bottom-right toolbar to track original-image download progress and quickly retry downloads interrupted by network drops or closed tabs. Download state is shared across all open Pixiv tabs. The preview downloads the selected page, and **Retry failed** works through five downloads at a time.

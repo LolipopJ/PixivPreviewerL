@@ -1,6 +1,8 @@
 import { labelButton } from "@previewer/core/host";
 import { pageIcon } from "@previewer/core/host/icons";
+import { execLimitConcurrentPromises } from "@previewer/core/infra/async";
 import debounce from "@previewer/core/infra/debounce";
+import { onUrlChange } from "@previewer/core/infra/navigation";
 
 import { getSettings } from "../adapters/settings";
 import {
@@ -28,7 +30,6 @@ import {
   checkIsUgoira,
 } from "../utils/illustration";
 import { iLog } from "../utils/logger";
-import { execLimitConcurrentPromises } from "../utils/promise";
 import { createSortBookmarkButton } from "./sort-bookmark";
 import {
   showSortError,
@@ -697,7 +698,7 @@ export const loadIllustSort = (
     }
   });
 
-  window.addEventListener("urlchange", refreshSortPage);
+  onUrlChange(refreshSortPage);
   refreshSortPage();
 
   isInitialized = true;

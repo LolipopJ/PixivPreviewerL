@@ -58,13 +58,14 @@ function item(photo: Photo, status?: string): PreviewGalleryItem {
 
 function readLikeState(target: HTMLAnchorElement, id: string) {
   const current = readPostTweet(target, id);
-  const captured =
-    current?.favorited === undefined || current.favorite_count === undefined
-      ? tweets?.get(id)
-      : undefined;
+  const captured = tweets?.get(id);
+  const currentHashtags = current?.entities?.hashtags?.flatMap((entry) =>
+    typeof entry.text === "string" ? [entry.text] : []
+  );
   return {
     count: current?.favorite_count ?? captured?.favoriteCount,
     favorited: current?.favorited ?? captured?.favorited,
+    hashtags: currentHashtags?.length ? currentHashtags : captured?.hashtags,
   };
 }
 
@@ -97,10 +98,15 @@ const preview: PreviewAdapter<HTMLAnchorElement | HTMLImageElement> = {
   },
   async loadMeta(target, id) {
     if (!(target instanceof HTMLAnchorElement)) return null;
-    const { count, favorited } = readLikeState(target, id);
-    return count !== undefined && favorited !== undefined
-      ? { favorite: { count, favorited } }
-      : null;
+    const { count, favorited, hashtags } = readLikeState(target, id);
+    const tags = hashtags?.map((name) => ({
+      name,
+      href: location.origin + "/hashtag/" + encodeURIComponent(name),
+    }));
+    if (count !== undefined && favorited !== undefined) {
+      return { favorite: { count, favorited }, tags };
+    }
+    return tags?.length ? { tags } : null;
   },
 };
 
@@ -126,11 +132,13 @@ onDomReady(() => {
       favorite: "Like",
       hideFavorited: "Hide liked posts",
       showFavoriteCount: "Show like count",
+      tags: "Hashtags",
     },
     "zh-CN": {
       favorite: "爱心",
       hideFavorited: "过滤已爱心",
       showFavoriteCount: "显示爱心数",
+      tags: "话题",
     },
   });
   settings.subscribe(() => i18n.setLanguage(settings.value.language));

@@ -90,6 +90,42 @@ export const previewStyle = `
     background-image: linear-gradient(to right, rgba(0, 150, 250, 0.28), rgba(0, 150, 250, 0.28));
     background-repeat: no-repeat;
   }
+  .preview-tags {
+    display: flex;
+    min-width: 0;
+    max-width: 50%;
+    margin-right: 5px;
+  }
+  .preview-tag-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    max-height: 52px;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    list-style: none;
+  }
+  .preview-tag-list li {
+    max-width: 160px;
+    overflow: hidden;
+    padding: 0 8px;
+    border-radius: 12px;
+    background: rgba(0, 0, 0, 0.32);
+    color: rgb(245, 245, 245);
+    font-size: 12px;
+    font-weight: bold;
+    line-height: 24px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .preview-tag-list a {
+    color: inherit;
+    text-decoration: none;
+  }
+  .preview-tag-list a:hover {
+    text-decoration: underline;
+  }
   .preview-press-ring {
     position: fixed;
     width: 32px;

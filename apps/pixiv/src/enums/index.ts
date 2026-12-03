@@ -1,11 +1,3 @@
-export enum LogLevel {
-  None = 0,
-  Error = 1,
-  Warning = 2,
-  Info = 3,
-  Elements = 4,
-}
-
 export enum IllustType {
   /** 插画 */
   ILLUST = 0,

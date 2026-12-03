@@ -44,9 +44,32 @@
 // @run-at              document-start
 // ==/UserScript==
 // ../../packages/core/src/infra/dom.ts
-function onDomReady(callback) {
-	if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", callback, { once: true });
+function onDomReady(callback, doc = document) {
+	if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", callback, { once: true });
 	else callback();
+}
+/**
+* 注入页面级样式。
+* `document-start` 阶段 `<head>` 可能尚未创建，此时推迟到 DOM 就绪再注入。
+* 传入 `id` 时重复调用只会注入一次。
+*/
+function injectStyle(css, id, doc = document) {
+	const insert = () => {
+		const container = doc.head;
+		if (!container) return false;
+		const style = doc.createElement("style");
+		style.type = "text/css";
+		if (id) style.id = id;
+		style.textContent = css;
+		container.appendChild(style);
+		return true;
+	};
+	if (id && doc.getElementById(id)) return;
+	if (insert()) return;
+	onDomReady(() => {
+		if (id && doc.getElementById(id)) return;
+		insert();
+	}, doc);
 }
 function addShadowStyle(root, css) {
 	const sheet = new CSSStyleSheet();
@@ -130,6 +153,54 @@ function createUiHost(doc = document, options = {}) {
 	};
 	hosts.set(doc, host);
 	return host;
+}
+
+// ../../packages/core/src/infra/format.ts
+function formatBytes(bytes) {
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
+	return `${(bytes / 1048576).toFixed(1)} MB`;
+}
+
+// ../../packages/core/src/infra/navigation.ts
+const listenersByPage = /* @__PURE__ */ new WeakMap();
+const installedPages = /* @__PURE__ */ new WeakSet();
+function install$1(page, listeners) {
+	if (installedPages.has(page)) return;
+	installedPages.add(page);
+	let previous = page.location.href;
+	const notify = () => {
+		const current = page.location.href;
+		if (current === previous) return;
+		previous = current;
+		for (const listener of [...listeners]) try {
+			listener();
+		} catch (error) {
+			console.error("[Previewer] URL change listener failed:", error);
+		}
+	};
+	for (const method of ["pushState", "replaceState"]) {
+		const original = page.history[method];
+		page.history[method] = function(...args) {
+			original.apply(this, args);
+			notify();
+		};
+	}
+	page.addEventListener("popstate", notify);
+	page.addEventListener("urlchange", notify);
+}
+/** 监听 SPA 路由变化：History API、popstate 与 Tampermonkey 的 urlchange。 */
+function onUrlChange(callback, page = window) {
+	let listeners = listenersByPage.get(page);
+	if (!listeners) {
+		listeners = /* @__PURE__ */ new Set();
+		listenersByPage.set(page, listeners);
+	}
+	install$1(page, listeners);
+	listeners.add(callback);
+	return () => {
+		listeners.delete(callback);
+	};
 }
 
 // ../../packages/core/src/host/icons.ts
@@ -249,8 +320,24 @@ const undoIcon = `<svg
 
 // ../../packages/core/src/infra/logger.ts
 function createLogger(name) {
-	return (level, message, error) => {
-		console[level]("[" + name + "] " + message, error ?? "");
+	const prefix = "%c " + name;
+	const base = "color:#333 ;background-color: #fff";
+	return {
+		v(...values) {
+			console.log(prefix + " [VERBOSE] ", base, ...values);
+		},
+		i(...values) {
+			console.info(prefix + " [INFO] ", base + ";", ...values);
+		},
+		w(...values) {
+			console.warn(prefix + " [WARNING] ", "color:#111 ;background-color:#ffa500;", ...values);
+		},
+		e(...values) {
+			console.error(prefix + " [ERROR] ", "color:#111 ;background-color:#ff0000;", ...values);
+		},
+		d(...values) {
+			console.log(prefix + " [DATA] ", base, ...values);
+		}
 	};
 }
 
@@ -1091,7 +1178,7 @@ function mountSettingsPanel(host, store, i18n) {
 			firstError?.focus();
 		} catch (error) {
 			if (session === draft) showStatus("error", () => i18n.t("saveFailed"));
-			log("warn", i18n.t("saveFailed"), error);
+			log.w(i18n.t("saveFailed"), error);
 		} finally {
 			fields.inert = false;
 			reset.disabled = save.disabled = false;
@@ -1477,9 +1564,6 @@ const css = `
       --pp-download-danger: #ff6b6b; --pp-download-danger-hover: rgba(255, 107, 107, .16); }
   }
 `;
-function formatBytes(bytes) {
-	return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`;
-}
 function failedDownload(record) {
 	return record.status === "failed" || record.status === "cancelled";
 }
@@ -1748,70 +1832,8 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 	translate();
 }
 
-// src/enums/index.ts
-/** 插画（漫画）作品排序类型 */
-let IllustSortType = /* @__PURE__ */ function(IllustSortType) {
-	/** @link https://www.pixiv.net/tags/%E5%A4%A9%E7%AB%A5%E3%82%A2%E3%83%AA%E3%82%B9/artworks */
-	IllustSortType[IllustSortType["TAG_ARTWORK"] = 0] = "TAG_ARTWORK";
-	/** @link https://www.pixiv.net/tags/%E5%A4%A9%E7%AB%A5%E3%82%A2%E3%83%AA%E3%82%B9/illustrations */
-	IllustSortType[IllustSortType["TAG_ILLUST"] = 1] = "TAG_ILLUST";
-	/** @link https://www.pixiv.net/tags/%E5%A4%A9%E7%AB%A5%E3%82%A2%E3%83%AA%E3%82%B9/manga */
-	IllustSortType[IllustSortType["TAG_MANGA"] = 2] = "TAG_MANGA";
-	/** @link https://www.pixiv.net/search?q=%E5%A4%A9%E7%AB%A5%E3%82%A2%E3%83%AA%E3%82%B9&s_mode=tag&type=illust_ugoira */
-	IllustSortType[IllustSortType["SEARCH_ILLUST"] = 3] = "SEARCH_ILLUST";
-	/** @link https://www.pixiv.net/search?q=%E5%A4%A9%E7%AB%A5%E3%82%A2%E3%83%AA%E3%82%B9&s_mode=tag&type=manga */
-	IllustSortType[IllustSortType["SEARCH_MANGA"] = 4] = "SEARCH_MANGA";
-	/** @link https://www.pixiv.net/bookmark_new_illust.php */
-	IllustSortType[IllustSortType["BOOKMARK_NEW"] = 5] = "BOOKMARK_NEW";
-	/** @link https://www.pixiv.net/bookmark_new_illust_r18.php */
-	IllustSortType[IllustSortType["BOOKMARK_NEW_R18"] = 6] = "BOOKMARK_NEW_R18";
-	/** @link https://www.pixiv.net/users/333556/artworks */
-	IllustSortType[IllustSortType["USER_ARTWORK"] = 7] = "USER_ARTWORK";
-	/** @link https://www.pixiv.net/users/333556/illustrations */
-	IllustSortType[IllustSortType["USER_ILLUST"] = 8] = "USER_ILLUST";
-	/** @link https://www.pixiv.net/users/49906039/manga */
-	IllustSortType[IllustSortType["USER_MANGA"] = 9] = "USER_MANGA";
-	/** @link https://www.pixiv.net/users/17435436/bookmarks/artworks */
-	IllustSortType[IllustSortType["USER_BOOKMARK"] = 10] = "USER_BOOKMARK";
-	return IllustSortType;
-}({});
-
 // src/utils/logger.ts
-var ILog = class {
-	prefix = "%c Pixiv Preview";
-	v(...values) {
-		console.log(this.prefix + " [VERBOSE] ", "color:#333 ;background-color: #fff", ...values);
-	}
-	i(...infos) {
-		console.info(this.prefix + " [INFO] ", "color:#333 ;background-color: #fff;", ...infos);
-	}
-	w(...warnings) {
-		console.warn(this.prefix + " [WARNING] ", "color:#111 ;background-color:#ffa500;", ...warnings);
-	}
-	e(...errors) {
-		console.error(this.prefix + " [ERROR] ", "color:#111 ;background-color:#ff0000;", ...errors);
-	}
-	d(...data) {
-		console.log(this.prefix + " [DATA] ", "color:#333 ;background-color: #fff;", ...data);
-	}
-};
-const iLog = new ILog();
-function DoLog(level = 3, ...msgOrElement) {
-	switch (level) {
-		case 1:
-			iLog.e(...msgOrElement);
-			break;
-		case 2:
-			iLog.w(...msgOrElement);
-			break;
-		case 3:
-			iLog.i(...msgOrElement);
-			break;
-		case 4:
-		case 0:
-		default: iLog.v(...msgOrElement);
-	}
-}
+const iLog = createLogger("Pixiv Preview");
 
 // ../../packages/core/src/i18n/index.ts
 const messages = {
@@ -1829,6 +1851,7 @@ const messages = {
 		downloadNoticeMs: "Download message duration",
 		favorite: "Favorite",
 		showFavoriteCount: "Show favorite count",
+		tags: "Tags",
 		hideFavorited: "Hide favorites",
 		downloads: "Downloads",
 		download: "Download original",
@@ -1901,6 +1924,7 @@ const messages = {
 		downloadNoticeMs: "下载提示时长",
 		favorite: "收藏",
 		showFavoriteCount: "显示收藏数",
+		tags: "标签",
 		hideFavorited: "过滤已收藏",
 		downloads: "下载管理",
 		download: "下载原图",
@@ -1972,6 +1996,9 @@ function resolveLanguage(choice, page, supported = Object.keys(messages)) {
 	}
 	return supported.find((language) => language.toLowerCase() === requested) ?? supported.find((language) => language.toLowerCase().split("-")[0] === primary) ?? "en";
 }
+function formatMessage(message, ...values) {
+	return message.replace(/%(\d+)/g, (placeholder, index) => String(values[Number(index) - 1] ?? placeholder));
+}
 function createI18n(initial, overrides = {}, getPageLanguage = () => document.documentElement.lang) {
 	let choice = initial;
 	const supported = [.../* @__PURE__ */ new Set([...Object.keys(messages), ...Object.keys(overrides)])];
@@ -1989,7 +2016,7 @@ function createI18n(initial, overrides = {}, getPageLanguage = () => document.do
 	return {
 		t: translate,
 		format(key, ...values) {
-			return translate(key).replace(/%(\d+)/g, (placeholder, index) => String(values[Number(index) - 1] ?? placeholder));
+			return formatMessage(translate(key), ...values);
 		},
 		get locale() {
 			return locale;
@@ -2049,6 +2076,7 @@ var de_default = {
 	sort_filtering: "Werke werden gefiltert…",
 	sort_sorting: "Ergebnisse werden sortiert…",
 	preview_original: "Original",
+	preview_tags: "Tags",
 	preview_ugoira: "Ugoira",
 	preview_previous: "Vorheriges Bild",
 	preview_next: "Nächstes Bild",
@@ -2305,6 +2333,7 @@ var en_default = {
 	sort_filtering: "Filtering artworks…",
 	sort_sorting: "Sorting results…",
 	preview_original: "Original",
+	preview_tags: "Tags",
 	preview_ugoira: "Ugoira",
 	preview_previous: "Previous image",
 	preview_next: "Next image",
@@ -2561,6 +2590,7 @@ var fr_default = {
 	sort_filtering: "Filtrage des œuvres…",
 	sort_sorting: "Tri des résultats…",
 	preview_original: "Original",
+	preview_tags: "Tags",
 	preview_ugoira: "Ugoira",
 	preview_previous: "Image précédente",
 	preview_next: "Image suivante",
@@ -2817,6 +2847,7 @@ var ja_default = {
 	sort_filtering: "作品を絞り込み中…",
 	sort_sorting: "絞り込んだ作品を並べ替え中…",
 	preview_original: "原寸画像",
+	preview_tags: "タグ",
 	preview_ugoira: "うごイラ",
 	preview_previous: "前の画像",
 	preview_next: "次の画像",
@@ -3073,6 +3104,7 @@ var ko_default = {
 	sort_filtering: "작품 필터링 중…",
 	sort_sorting: "필터링된 작품을 정렬 중…",
 	preview_original: "원본",
+	preview_tags: "태그",
 	preview_ugoira: "우고이라",
 	preview_previous: "이전 이미지",
 	preview_next: "다음 이미지",
@@ -3329,6 +3361,7 @@ var ru_default = {
 	sort_filtering: "Фильтрация работ…",
 	sort_sorting: "Сортировка результатов…",
 	preview_original: "Оригинал",
+	preview_tags: "Теги",
 	preview_ugoira: "Угоира",
 	preview_previous: "Предыдущее изображение",
 	preview_next: "Следующее изображение",
@@ -3585,6 +3618,7 @@ const zh = {
 	sort_filtering: "正在过滤作品…",
 	sort_sorting: "正在对筛选结果排序…",
 	preview_original: "原图",
+	preview_tags: "标签",
 	preview_ugoira: "动图",
 	preview_previous: "上一张",
 	preview_next: "下一张",
@@ -3841,6 +3875,7 @@ var zh_tw_default = {
 	sort_filtering: "正在過濾作品…",
 	sort_sorting: "正在為篩選結果排序…",
 	preview_original: "原圖",
+	preview_tags: "標籤",
 	preview_ugoira: "動圖",
 	preview_previous: "上一張",
 	preview_next: "下一張",
@@ -4072,6 +4107,7 @@ function buildCatalog(m) {
 		overlayDelay: m.settings_field_previewLoadingOverlayDelayMs_label,
 		downloadNoticeMs: m.settings_field_previewDownloadNoticeMs_label,
 		favorite: m.preview_favorite,
+		tags: m.preview_tags,
 		showFavoriteCount: m.settings_field_showFavoriteCount_label,
 		hideFavorited: m.label_hideFav,
 		downloads: m.download_title,
@@ -4276,6 +4312,42 @@ const previewStyle = `
     pointer-events: none;
     background-image: linear-gradient(to right, rgba(0, 150, 250, 0.28), rgba(0, 150, 250, 0.28));
     background-repeat: no-repeat;
+  }
+  .preview-tags {
+    display: flex;
+    min-width: 0;
+    max-width: 50%;
+    margin-right: 5px;
+  }
+  .preview-tag-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    max-height: 52px;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    list-style: none;
+  }
+  .preview-tag-list li {
+    max-width: 160px;
+    overflow: hidden;
+    padding: 0 8px;
+    border-radius: 12px;
+    background: rgba(0, 0, 0, 0.32);
+    color: rgb(245, 245, 245);
+    font-size: 12px;
+    font-weight: bold;
+    line-height: 24px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .preview-tag-list a {
+    color: inherit;
+    text-decoration: none;
+  }
+  .preview-tag-list a:hover {
+    text-decoration: underline;
   }
   .preview-press-ring {
     position: fixed;
@@ -4554,6 +4626,8 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		target = targetId = null;
 		stage.replaceChildren();
 		meta.replaceChildren();
+		tags.replaceChildren();
+		tags.hidden = true;
 		pinned = false;
 		width = height = 0;
 		header.hidden = true;
@@ -4586,6 +4660,29 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			const { count, favorited, background } = data.favorite;
 			add((favorited ? "❤️ " : "❤ ") + count, background, i18n.t("favorite") + " " + count);
 		}
+		tags.replaceChildren();
+		const tagItems = data?.tags ?? [];
+		tags.hidden = tagItems.length === 0;
+		if (!tagItems.length) return;
+		const tagList = doc.createElement("ul");
+		tagList.className = "preview-tag-list";
+		tagList.setAttribute("aria-label", i18n.t("tags"));
+		for (const tag of tagItems) {
+			const item = doc.createElement("li");
+			item.title = tag.name;
+			if (tag.background) item.style.background = tag.background;
+			const label = tag.label || tag.name;
+			if (tag.href) {
+				const anchor = doc.createElement("a");
+				anchor.setAttribute("href", tag.href);
+				anchor.setAttribute("target", "_blank");
+				anchor.setAttribute("rel", "noopener noreferrer");
+				anchor.textContent = label;
+				item.append(anchor);
+			} else item.textContent = label;
+			tagList.append(item);
+		}
+		tags.append(tagList);
 	}
 	function load(item, current) {
 		const key = item.previewUrl ?? item.originalUrl;
@@ -4737,7 +4834,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			panel.hidden = false;
 			position();
 			showPage();
-			Promise.resolve().then(() => adapter.loadMeta?.(candidate, gallery.id, current.signal)).then((data) => {
+			Promise.resolve().then(() => adapter.loadMeta?.(candidate, gallery.id, current.signal, gallery.context)).then((data) => {
 				if (!current.signal.aborted && session?.gallery === gallery) {
 					session.meta = data;
 					updateMeta();
@@ -4794,7 +4891,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				if (signal.aborted || record.status !== "downloading") return;
 				const percent = record.total ? Math.min(100, Math.round(record.loaded / record.total * 100)) : 0;
 				download.style.setProperty("background-size", percent + "% 100%");
-			}, current.signal);
+			}, current.signal, current.gallery.context);
 			if (signal.aborted) return;
 			if (status === "completed") {
 				downloadState = "downloaded";
@@ -4920,6 +5017,34 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		}
 	};
 }
+
+// src/enums/index.ts
+/** 插画（漫画）作品排序类型 */
+let IllustSortType = /* @__PURE__ */ function(IllustSortType) {
+	/** @link https://www.pixiv.net/tags/%E5%A4%A9%E7%AB%A5%E3%82%A2%E3%83%AA%E3%82%B9/artworks */
+	IllustSortType[IllustSortType["TAG_ARTWORK"] = 0] = "TAG_ARTWORK";
+	/** @link https://www.pixiv.net/tags/%E5%A4%A9%E7%AB%A5%E3%82%A2%E3%83%AA%E3%82%B9/illustrations */
+	IllustSortType[IllustSortType["TAG_ILLUST"] = 1] = "TAG_ILLUST";
+	/** @link https://www.pixiv.net/tags/%E5%A4%A9%E7%AB%A5%E3%82%A2%E3%83%AA%E3%82%B9/manga */
+	IllustSortType[IllustSortType["TAG_MANGA"] = 2] = "TAG_MANGA";
+	/** @link https://www.pixiv.net/search?q=%E5%A4%A9%E7%AB%A5%E3%82%A2%E3%83%AA%E3%82%B9&s_mode=tag&type=illust_ugoira */
+	IllustSortType[IllustSortType["SEARCH_ILLUST"] = 3] = "SEARCH_ILLUST";
+	/** @link https://www.pixiv.net/search?q=%E5%A4%A9%E7%AB%A5%E3%82%A2%E3%83%AA%E3%82%B9&s_mode=tag&type=manga */
+	IllustSortType[IllustSortType["SEARCH_MANGA"] = 4] = "SEARCH_MANGA";
+	/** @link https://www.pixiv.net/bookmark_new_illust.php */
+	IllustSortType[IllustSortType["BOOKMARK_NEW"] = 5] = "BOOKMARK_NEW";
+	/** @link https://www.pixiv.net/bookmark_new_illust_r18.php */
+	IllustSortType[IllustSortType["BOOKMARK_NEW_R18"] = 6] = "BOOKMARK_NEW_R18";
+	/** @link https://www.pixiv.net/users/333556/artworks */
+	IllustSortType[IllustSortType["USER_ARTWORK"] = 7] = "USER_ARTWORK";
+	/** @link https://www.pixiv.net/users/333556/illustrations */
+	IllustSortType[IllustSortType["USER_ILLUST"] = 8] = "USER_ILLUST";
+	/** @link https://www.pixiv.net/users/49906039/manga */
+	IllustSortType[IllustSortType["USER_MANGA"] = 9] = "USER_MANGA";
+	/** @link https://www.pixiv.net/users/17435436/bookmarks/artworks */
+	IllustSortType[IllustSortType["USER_BOOKMARK"] = 10] = "USER_BOOKMARK";
+	return IllustSortType;
+}({});
 
 // src/adapters/settings.ts
 const PIXIV_SETTINGS_NAMESPACE = "pixiv-previewer-l";
@@ -5593,21 +5718,14 @@ function createFavoriteFilter(host, i18n, adapter, page = window) {
 		previous = url;
 		button.hidden = !adapter.isSupportedPage(new URL(url));
 	};
-	for (const method of ["pushState", "replaceState"]) {
-		const original = page.history[method];
-		page.history[method] = function(...args) {
-			original.apply(this, args);
-			refresh();
-		};
-	}
-	page.addEventListener("popstate", refresh);
-	page.addEventListener("urlchange", refresh);
+	const stopUrlChange = onUrlChange(refresh, page);
 	button.addEventListener("click", () => {
 		refresh();
 		if (!button.hidden) adapter.hideFavoritedItems();
 	});
 	i18n.subscribe(() => labelButton(button, i18n.t("hideFavorited")));
 	refresh();
+	return stopUrlChange;
 }
 
 // src/adapters/fav-filter.ts
@@ -6104,34 +6222,7 @@ const getUgoiraFrameCacheStats = async () => {
 	});
 };
 
-// src/utils/utils.ts
-const pause = (ms, signal) => new Promise((resolve, reject) => {
-	signal?.throwIfAborted();
-	const abort = () => {
-		clearTimeout(timer);
-		reject(signal?.reason);
-	};
-	const timer = setTimeout(() => {
-		signal?.removeEventListener("abort", abort);
-		resolve();
-	}, ms);
-	signal?.addEventListener("abort", abort, { once: true });
-});
-const convertObjectKeysFromSnakeToCamel = (obj) => {
-	function snakeToCamel(snake) {
-		return snake.replace(/_([a-z])/g, (result) => result[1].toUpperCase());
-	}
-	const newResponse = {};
-	for (const key in obj) newResponse[snakeToCamel(key)] = obj[key];
-	return newResponse;
-};
-/**
-* 将 Pixiv 原图链接中形如 `123456-abcdef_p0.png` 的文件名规范化为 `123456_p0.png`
-* （部分作品原图链接文件名中会插入一段哈希值，与 Pixiv 网页端展示的文件名不一致）
-*/
-const sanitizeIllustFilename = (filename) => {
-	return filename.replace(/^(\d+)-[0-9a-zA-Z]+(_.*)$/, "$1$2");
-};
+// ../../packages/core/src/infra/cache.ts
 /**
 * 为 `GM_getValues` 一类全量反序列化的读取提供内存缓存。
 * 调用 `invalidate()` 后下次读取会重新从存储加载。
@@ -6374,24 +6465,34 @@ const clearLocalTagCaches = () => {
 	return flushLocalTagState();
 };
 
-// src/utils/promise.ts
-const execLimitConcurrentPromises = async (promises, limit = 48) => {
+// ../../packages/core/src/infra/async.ts
+const pause = (ms, signal) => new Promise((resolve, reject) => {
+	signal?.throwIfAborted();
+	const abort = () => {
+		clearTimeout(timer);
+		reject(signal?.reason);
+	};
+	const timer = setTimeout(() => {
+		signal?.removeEventListener("abort", abort);
+		resolve();
+	}, ms);
+	signal?.addEventListener("abort", abort, { once: true });
+});
+const execLimitConcurrentPromises = async (tasks, limit = 48) => {
 	const results = [];
+	const workerCount = Math.max(1, Math.floor(limit));
 	let index = 0;
 	const executeNext = async () => {
-		if (index >= promises.length) return Promise.resolve();
+		if (index >= tasks.length) return;
 		const currentIndex = index++;
-		const result = await promises[currentIndex]();
-		results[currentIndex] = result;
-		return await executeNext();
+		results[currentIndex] = await tasks[currentIndex]();
+		await executeNext();
 	};
-	const initialPromises = Array.from({ length: Math.min(limit, promises.length) }, () => executeNext());
-	await Promise.all(initialPromises);
+	await Promise.all(Array.from({ length: Math.min(workerCount, tasks.length) }, executeNext));
 	return results;
 };
 /**
 * 合并同一 key 的并发请求：在 `task` 完成前重复调用会复用同一个 Promise。
-* 用于避免同一作品的详情被同时请求多次。
 */
 const createPendingPromiseCache = () => {
 	const pending = /* @__PURE__ */ new Map();
@@ -6404,6 +6505,16 @@ const createPendingPromiseCache = () => {
 		pending.set(key, promise);
 		return promise;
 	} };
+};
+
+// ../../packages/core/src/infra/object.ts
+const convertObjectKeysFromSnakeToCamel = (obj) => {
+	function snakeToCamel(snake) {
+		return snake.replace(/_([a-z])/g, (result) => result[1].toUpperCase());
+	}
+	const newResponse = {};
+	for (const key in obj) newResponse[snakeToCamel(key)] = obj[key];
+	return newResponse;
 };
 
 // src/services/request.ts
@@ -6661,11 +6772,6 @@ const clearAllLocalCaches = async () => {
 	const cleared = await clearCacheTables(CACHE_TABLE_KEYS);
 	if (!cleared) iLog.w("Failed to clear some IndexedDB caches.");
 	return cleared;
-};
-const formatCacheBytes = (bytes) => {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
-	return `${(bytes / 1048576).toFixed(1)} MB`;
 };
 
 // src/services/preview.ts
@@ -7093,70 +7199,6 @@ const syncArtworkLinksBlank = (enabled) => {
 	document.querySelectorAll(`a[${SORT_ARTWORK_ATTR}="1"]`).forEach(applyArtworkLinkBlank);
 };
 
-// src/utils/dom.ts
-/**
-* 注入全局样式。
-* `document-start` 阶段 `<head>` 可能尚未创建，此时推迟到 DOM 就绪再注入，
-* 避免在 `<head>` 之前往 `<html>` 上插入节点影响页面解析。
-* 传入 `id` 时重复调用只会注入一次。
-*/
-const injectStyle = (css, id) => {
-	const insert = () => {
-		const container = document.head;
-		if (!container) return false;
-		const style = document.createElement("style");
-		style.type = "text/css";
-		if (id) style.id = id;
-		style.textContent = css;
-		container.appendChild(style);
-		return true;
-	};
-	if (id && document.getElementById(id)) return;
-	if (insert()) return;
-	onDomReady(() => {
-		if (id && document.getElementById(id)) return;
-		insert();
-	});
-};
-/**
-* 等待条件成立后取一次值并执行操作。
-* Pixiv 的部分节点由前端异步渲染，`DOMContentLoaded` 时未必存在，
-* 因此需要有限次重试；用尽后通过 `onGiveUp` 告知调用方。
-*/
-const waitFor = (probe, action, { interval, maxAttempts, onGiveUp } = {}) => {
-	const settings = getSettings();
-	const probeInterval = interval ?? settings.domProbeIntervalMs;
-	const probeMaxAttempts = maxAttempts ?? settings.domProbeMaxAttempts;
-	let attempt = 1;
-	let timer;
-	const step = () => {
-		const value = probe();
-		if (value) {
-			action(value);
-			return;
-		}
-		if (attempt >= probeMaxAttempts) {
-			onGiveUp?.();
-			return;
-		}
-		attempt += 1;
-		timer = setTimeout(deferredStep, probeInterval);
-	};
-	/**
-	* 后续尝试在定时器中执行，异常无法传播回调用方，只能就地记录并停止。
-	* 首次尝试不经过这里，其异常会照常抛给调用方的 `try/catch`。
-	*/
-	const deferredStep = () => {
-		try {
-			step();
-		} catch (error) {
-			iLog.e("Failed to wait for a condition:", error);
-		}
-	};
-	step();
-	return () => clearTimeout(timer);
-};
-
 // src/utils/illustration.ts
 const checkUsingTags = (tags, targetTags) => {
 	for (const tag of tags) if (targetTags.includes(tag.toLowerCase())) return true;
@@ -7187,6 +7229,15 @@ const checkIsAiGenerated = (aiType) => {
 };
 const checkIsAiAssisted = (tags) => {
 	return checkUsingTags(tags, AI_ASSISTED_TAGS);
+};
+
+// src/utils/utils.ts
+/**
+* 将 Pixiv 原图链接中形如 `123456-abcdef_p0.png` 的文件名规范化为 `123456_p0.png`
+* （部分作品原图链接文件名中会插入一段哈希值，与 Pixiv 网页端展示的文件名不一致）
+*/
+const sanitizeIllustFilename = (filename) => {
+	return filename.replace(/^(\d+)-[0-9a-zA-Z]+(_.*)$/, "$1$2");
 };
 
 // src/adapters/preview.ts
@@ -7259,7 +7310,11 @@ function buildMeta(details) {
 			favorited: Boolean(bookmarkId),
 			background: getBookmarkColor(bookmarkUserTotal)
 		},
-		badges
+		badges,
+		tags: tags.map((tag) => ({
+			name: tag,
+			href: `/tags/${encodeURIComponent(tag)}`
+		}))
 	};
 }
 function createPixivPreview(host, downloadManager) {
@@ -7272,9 +7327,7 @@ pixiv-icon[name="24/Play"] {
 }`, PREVIEW_STYLE_ID);
 	const initialCacheMax = getSettings().previewCacheMaxEntries;
 	const pagesCache = createLru(initialCacheMax);
-	const detailsCache = createLru(initialCacheMax);
 	setUgoiraMetaCacheMaxEntries(initialCacheMax);
-	const detailRequests = /* @__PURE__ */ new WeakMap();
 	document.addEventListener("pointermove", (event) => {
 		if (event.ctrlKey || event.metaKey || event.target === host.root.host || !getSettings().linkBlank) return;
 		const anchor = getArtworkAnchor(event.target);
@@ -7296,22 +7349,24 @@ pixiv-icon[name="24/Play"] {
 			const { illustId, explicitIndex } = parsed;
 			const directUgoira = isDirectUgoiraAnchor(target);
 			if (directUgoira && !getSettings().enableAnimePreview) return null;
-			detailRequests.set(signal, getIllustrationDetailsWithCache(illustId, { maxStale: getSettings().previewDetailsMaxStaleMs }).catch((error) => {
+			const context = { details: getIllustrationDetailsWithCache(illustId, { maxStale: getSettings().previewDetailsMaxStaleMs }).catch((error) => {
 				iLog.e(`An error occurred while fetching illustration details of ${illustId}:`, error);
 				return null;
-			}));
+			}) };
 			if (directUgoira) {
 				disableUgoiraPlayOverlay(target);
 				return {
 					id: illustId,
-					items: []
+					items: [],
+					context
 				};
 			}
 			const memoryCached = pagesCache.get(illustId);
 			if (memoryCached) return {
 				id: illustId,
 				items: buildItems(illustId, memoryCached),
-				explicitIndex
+				explicitIndex,
+				context
 			};
 			return (async () => {
 				const persisted = await getCachedIllustPages(illustId).catch(() => null);
@@ -7321,7 +7376,8 @@ pixiv-icon[name="24/Play"] {
 					return {
 						id: illustId,
 						items: buildItems(illustId, persisted),
-						explicitIndex
+						explicitIndex,
+						context
 					};
 				}
 				const response = await fetch(getIllustPagesRequestUrl(illustId), {
@@ -7344,23 +7400,25 @@ pixiv-icon[name="24/Play"] {
 				return {
 					id: illustId,
 					items: buildItems(illustId, pages),
-					explicitIndex
+					explicitIndex,
+					context
 				};
 			})().catch((error) => {
 				if (!signal.aborted) iLog.e(`An error occurred while requesting preview urls of illust ${illustId}:`, error);
 				return null;
 			});
 		},
-		async loadMeta(target, galleryId, signal) {
-			const details = await detailRequests.get(signal);
+		async loadMeta(target, _galleryId, signal, context) {
+			if (!context) return null;
+			const details = await context.details;
 			if (signal.aborted || !details) return null;
-			detailsCache.set(galleryId, details);
+			context.resolved = details;
 			if (isUgoiraArtwork(details) && getSettings().enableAnimePreview) disableUgoiraPlayOverlay(target);
 			return buildMeta(details);
 		},
-		renderCustomMedia({ gallery, container, meta, signal, onReady, onError }) {
+		renderCustomMedia({ gallery, container, signal, onReady, onError }) {
 			if (!getSettings().enableAnimePreview) return false;
-			const details = meta && detailsCache.get(gallery.id);
+			const details = gallery.context?.resolved;
 			if (gallery.items.length && (!details || !isUgoiraArtwork(details))) return false;
 			return renderPixivUgoira({
 				galleryId: gallery.id,
@@ -7374,8 +7432,8 @@ pixiv-icon[name="24/Play"] {
 		settings: getSettings,
 		subscribeSettings: (listener) => subscribeSettings(() => listener()),
 		preloadCount: () => getSettings().previewPreloadCount,
-		async download(input, onProgress, gallerySignal) {
-			const details = await detailRequests.get(gallerySignal);
+		async download(input, onProgress, _gallerySignal, context) {
+			const details = await context?.details;
 			const directory = getDownloadDirectory(details?.tags ?? []);
 			return downloadManager.start({
 				...input,
@@ -7386,7 +7444,6 @@ pixiv-icon[name="24/Play"] {
 	subscribeSettings((next, prev) => {
 		if (next.previewCacheMaxEntries !== prev.previewCacheMaxEntries) {
 			pagesCache.setMaxSize(next.previewCacheMaxEntries);
-			detailsCache.setMaxSize(next.previewCacheMaxEntries);
 			setUgoiraMetaCacheMaxEntries(next.previewCacheMaxEntries);
 		}
 		if (next.linkBlank !== prev.linkBlank) syncArtworkLinksBlank(next.linkBlank);
@@ -7495,7 +7552,7 @@ const Texts = new Proxy({}, { get(_target, prop) {
 	if (typeof prop !== "string") return void 0;
 	return pixivI18n.t(prop);
 } });
-const formatText = (message, ...values) => message.replace(/%(\d+)/g, (placeholder, index) => String(values[Number(index) - 1] ?? placeholder));
+const formatText = formatMessage;
 
 // src/icons/settings.svg
 var settings_default = "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n  aria-hidden=\"true\"\n  focusable=\"false\"\n>\n  <path\n    d=\"m9.2 4.6.8-2.6h4l.8 2.6 2.1 1.2 2.6-.6 2 3.5-1.8 2v2.5l1.8 2-2 3.5-2.6-.6-2.1 1.2L14 22h-4l-.8-2.6-2.1-1.2-2.6.6-2-3.5 1.8-2v-2.5l-1.8-2 2-3.5 2.6.6Z\"\n  />\n  <circle cx=\"12\" cy=\"12\" r=\"3\" />\n</svg>";
@@ -7741,9 +7798,7 @@ const ensureLocalTagGmListener = () => {
 const ensureLocalTagVisitUrlWatcher = () => {
 	if (visitUrlWatcherRegistered) return;
 	visitUrlWatcherRegistered = true;
-	$(window).on("urlchange.ppLocalTagsVisit", () => {
-		resetLocalTagVisitTrackingOnPath(location.pathname);
-	});
+	onUrlChange(() => resetLocalTagVisitTrackingOnPath(location.pathname));
 };
 const unloadLocalTags = () => {
 	if (!activeLocalTagsTeardown) return;
@@ -8211,7 +8266,7 @@ const loadLocalTags = () => {
 		if (disposed) return;
 		if (syncLocalTagVisitForPath(location.pathname)) refresh();
 	};
-	$(window).on("urlchange.ppLocalTags", () => {
+	const stopUrlChange = onUrlChange(() => {
 		if (disposed) return;
 		hidePopover();
 		if (manager.prop("open")) manager.get(0).close();
@@ -8262,6 +8317,7 @@ const loadLocalTags = () => {
 		scrollParents = $();
 		$(document).off(".ppLocalTags");
 		$(window).off(".ppLocalTags");
+		stopUrlChange();
 		window.removeEventListener("pagehide", onPageHide);
 		document.removeEventListener("visibilitychange", onVisibilityChange);
 		onRemoteLocalTagsUpdate = null;
@@ -8276,6 +8332,46 @@ const loadLocalTags = () => {
 
 // src/icons/play.svg
 var play_default = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg viewBox=\"0 0 24 24\"\n     style=\"width: 48px; height: 48px; stroke: none; line-height: 0; font-size: 0px; vertical-align: middle;\">\n    <circle cx=\"12\"\n            cy=\"12\"\n            r=\"10\"\n            style=\"fill: rgba(0, 0, 0, 0.32);\" />\n    <path d=\"M9,8.74841664 L9,15.2515834 C9,15.8038681 9.44771525,16.2515834 10,16.2515834&#xA;C10.1782928,16.2515834 10.3533435,16.2039156 10.5070201,16.1135176 L16.0347118,12.8619342&#xA;C16.510745,12.5819147 16.6696454,11.969013 16.3896259,11.4929799&#xA;C16.3034179,11.3464262 16.1812655,11.2242738 16.0347118,11.1380658 L10.5070201,7.88648243&#xA;C10.030987,7.60646294 9.41808527,7.76536339 9.13806578,8.24139652&#xA;C9.04766776,8.39507316 9,8.57012386 9,8.74841664 Z\"\n          style=\"fill: rgb(245, 245, 245);\" />\n</svg>";
+
+// src/utils/dom.ts
+/**
+* 等待条件成立后取一次值并执行操作。
+* Pixiv 的部分节点由前端异步渲染，`DOMContentLoaded` 时未必存在，
+* 因此需要有限次重试；用尽后通过 `onGiveUp` 告知调用方。
+*/
+const waitFor = (probe, action, { interval, maxAttempts, onGiveUp } = {}) => {
+	const settings = getSettings();
+	const probeInterval = interval ?? settings.domProbeIntervalMs;
+	const probeMaxAttempts = maxAttempts ?? settings.domProbeMaxAttempts;
+	let attempt = 1;
+	let timer;
+	const step = () => {
+		const value = probe();
+		if (value) {
+			action(value);
+			return;
+		}
+		if (attempt >= probeMaxAttempts) {
+			onGiveUp?.();
+			return;
+		}
+		attempt += 1;
+		timer = setTimeout(deferredStep, probeInterval);
+	};
+	/**
+	* 后续尝试在定时器中执行，异常无法传播回调用方，只能就地记录并停止。
+	* 首次尝试不经过这里，其异常会照常抛给调用方的 `try/catch`。
+	*/
+	const deferredStep = () => {
+		try {
+			step();
+		} catch (error) {
+			iLog.e("Failed to wait for a condition:", error);
+		}
+	};
+	step();
+	return () => clearTimeout(timer);
+};
 
 // src/icons/heart.svg
 var heart_default = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg viewBox=\"0 0 32 32\"\n     width=\"32\"\n     height=\"32\">\n    <path d=\"&#xA;M21,5.5 C24.8659932,5.5 28,8.63400675 28,12.5 C28,18.2694439 24.2975093,23.1517313 17.2206059,27.1100183&#xA;C16.4622493,27.5342993 15.5379984,27.5343235 14.779626,27.110148 C7.70250208,23.1517462 4,18.2694529 4,12.5&#xA;C4,8.63400691 7.13400681,5.5 11,5.5 C12.829814,5.5 14.6210123,6.4144028 16,7.8282366&#xA;C17.3789877,6.4144028 19.170186,5.5 21,5.5 Z\" />\n    <path d=\"M16,11.3317089 C15.0857201,9.28334665 13.0491506,7.5 11,7.5&#xA;C8.23857625,7.5 6,9.73857647 6,12.5 C6,17.4386065 9.2519779,21.7268174 15.7559337,25.3646328&#xA;C15.9076021,25.4494645 16.092439,25.4494644 16.2441073,25.3646326 C22.7480325,21.7268037 26,17.4385986 26,12.5&#xA;C26,9.73857625 23.7614237,7.5 21,7.5 C18.9508494,7.5 16.9142799,9.28334665 16,11.3317089 Z\"\n          style=\"fill: #fafafa;\" />\n</svg>";
@@ -8816,7 +8912,7 @@ const loadIllustSort = (setButtonsVisible, sortButton) => {
 			showSortError(error);
 		}
 	});
-	window.addEventListener("urlchange", refreshSortPage);
+	onUrlChange(refreshSortPage);
 	refreshSortPage();
 	isInitialized = true;
 };
@@ -9193,7 +9289,7 @@ const registerSettingsMenu = (openSettings) => {
 	};
 	const openCacheUsage = () => {
 		getCacheUsage().then((usage) => {
-			alert(formatText(Texts.cache_usageHelp, usage.illustrationDetails, usage.illustPages, usage.ugoiraFrames, formatCacheBytes(usage.ugoiraBytes), usage.tagTranslations));
+			alert(formatText(Texts.cache_usageHelp, usage.illustrationDetails, usage.illustPages, usage.ugoiraFrames, formatBytes(usage.ugoiraBytes), usage.tagTranslations));
 		});
 	};
 	const settingsMenuId = GM_registerMenuCommand(`⚙️ ${Texts.settings_title}`, openSettings);
@@ -9224,9 +9320,9 @@ const initializeEarly = () => {
 			if (next.illustrationCacheMaxEntries < prev.illustrationCacheMaxEntries || next.illustPagesCacheMaxEntries < prev.illustPagesCacheMaxEntries || next.ugoiraCacheMaxEntries < prev.ugoiraCacheMaxEntries || next.ugoiraCacheMaxBytes < prev.ugoiraCacheMaxBytes || next.tagTranslationCacheMaxEntries < prev.tagTranslationCacheMaxEntries || next.illustrationStaticCacheTtlMs < prev.illustrationStaticCacheTtlMs || next.illustPagesCacheTtlMs < prev.illustPagesCacheTtlMs || next.ugoiraCacheTtlMs < prev.ugoiraCacheTtlMs || next.tagTranslationCacheTtlMs < prev.tagTranslationCacheTtlMs) scheduleCachePrune();
 		});
 		invalidateArtworkDetails();
-		window.addEventListener("urlchange", invalidateArtworkDetails);
+		onUrlChange(invalidateArtworkDetails);
 	} catch (e) {
-		DoLog(1, "An error occurred while initializing:", e);
+		iLog.e("An error occurred while initializing:", e);
 	}
 };
 /**
@@ -9278,13 +9374,13 @@ const initializeDom = () => {
 			cancelDeletedArtworkProbe = /^\/(?:en\/)?users\/\d+(?:\/|$)/.test(pathname) ? waitFor(() => location.pathname === pathname && document.querySelector("span[to^=\"/artworks/\"]"), showSearchLinksForDeletedArtworks) : void 0;
 		};
 		refreshDeletedArtworkLinks();
-		window.addEventListener("urlchange", refreshDeletedArtworkLinks);
+		onUrlChange(refreshDeletedArtworkLinks);
 		loadIllustSort((visible) => {
 			sortButton.hidden = !visible;
 			nextPageButton.hidden = !visible;
 		}, sortButton);
 	} catch (e) {
-		DoLog(1, "An error occurred while initializing:", e);
+		iLog.e("An error occurred while initializing:", e);
 	}
 };
 interceptTagSearchRequests();

@@ -8,6 +8,7 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ### Added
 
+- Show artwork tags in the hover preview header.
 - Build and publish Pixiv from the manual GitHub Actions workflow using its own version, update URL, and pixiv-prefixed release tag.
 - Add the **Show bookmark count** (`showFavoriteCount`) setting to control bookmark count badges in hover previews while keeping `R-18`/`R-18G`, Ugoira, and AI badges visible.
 - Isolate script version metadata under the dedicated storage key `pixiv-previewer-l.internal.version`.
@@ -15,6 +16,8 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ### Changed
 
+- Reuse shared async, DOM, formatting, logging, navigation, and object utilities from `@previewer/core`, and remove unused Pixiv helper modules.
+- Pass resolved artwork details through the preview engine's gallery context instead of adapter-side caches.
 - Migrate Pixiv UI host, vertical dock, settings storage/panel, 8-locale i18n, original-image download manager/panel, on-demand favorite filter, hover preview engine (including direct and late-detected Ugoira custom rendering and full-span 4-direction positioning), and `/ajax/search/top/<tag>` network interception to `@previewer/core`.
 - Render the Shadow DOM vertical dock (`right: 28px`, `bottom: 96px`), settings panel, and upgrade notice without jQuery across all matched `www.pixiv.net` pages; hide-favorites now operates one-way per click on every matched page.
 - Replace `downloadHeartbeatMs` and `downloadOwnerTimeoutMs` with `downloadStallTimeoutMs` (default `30s`), keeping `downloadProgressPersistMs <= downloadStallTimeoutMs`.

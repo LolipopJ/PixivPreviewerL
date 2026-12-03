@@ -1,4 +1,7 @@
 import { createUiHost, labelButton } from "@previewer/core/host";
+import { onDomReady } from "@previewer/core/infra/dom";
+import { formatBytes } from "@previewer/core/infra/format";
+import { onUrlChange } from "@previewer/core/infra/navigation";
 import { mountSettingsPanel } from "@previewer/core/settings";
 
 import { createPixivDownloads } from "./adapters/downloads";
@@ -17,7 +20,6 @@ import {
   SORT_NEXT_PAGE_EVENT_NAME,
 } from "./constants";
 import { deleteCachedIllustrationDetails } from "./databases";
-import { LogLevel } from "./enums";
 import {
   interceptTagSearchRequests,
   loadLocalTags,
@@ -30,15 +32,14 @@ import nextPageIcon from "./icons/next-page.svg";
 import sortIcon from "./icons/sort.svg";
 import {
   clearAllLocalCaches,
-  formatCacheBytes,
   getCacheUsage,
   pruneCachesOnStartup,
   scheduleCachePrune,
   warmUpCacheDatabase,
 } from "./services/cache";
 import type { GlobalSettings } from "./types";
-import { onDomReady, waitFor } from "./utils/dom";
-import { DoLog, iLog } from "./utils/logger";
+import { waitFor } from "./utils/dom";
+import { iLog } from "./utils/logger";
 
 // 设置
 let g_settings: GlobalSettings;
@@ -110,7 +111,7 @@ const registerSettingsMenu = (openSettings: () => void) => {
           usage.illustrationDetails,
           usage.illustPages,
           usage.ugoiraFrames,
-          formatCacheBytes(usage.ugoiraBytes),
+          formatBytes(usage.ugoiraBytes),
           usage.tagTranslations
         )
       );
@@ -190,9 +191,9 @@ const initializeEarly = () => {
     });
 
     invalidateArtworkDetails();
-    window.addEventListener("urlchange", invalidateArtworkDetails);
+    onUrlChange(invalidateArtworkDetails);
   } catch (e) {
-    DoLog(LogLevel.Error, "An error occurred while initializing:", e);
+    iLog.e("An error occurred while initializing:", e);
   }
 };
 
@@ -293,14 +294,14 @@ const initializeDom = () => {
         : undefined;
     };
     refreshDeletedArtworkLinks();
-    window.addEventListener("urlchange", refreshDeletedArtworkLinks);
+    onUrlChange(refreshDeletedArtworkLinks);
 
     loadIllustSort((visible) => {
       sortButton.hidden = !visible;
       nextPageButton.hidden = !visible;
     }, sortButton);
   } catch (e) {
-    DoLog(LogLevel.Error, "An error occurred while initializing:", e);
+    iLog.e("An error occurred while initializing:", e);
   }
 };
 

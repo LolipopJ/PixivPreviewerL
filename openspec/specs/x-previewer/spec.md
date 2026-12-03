@@ -25,15 +25,19 @@ X 适配器 SHALL 从推文链接 DOM、React Fiber Redux 状态及内存推文�
 - **THEN** 预览引擎 SHALL 展示完整的多图画廊并支持翻页浏览该推文下的所有图片原图
 
 ### Requirement: In-memory GraphQL indexing and top-left like metadata
-X 适配器 SHALL 被动解析拦截到的 GraphQL 响应中的推文节点，在带容量上限的内存 LRU 索引中记录推文的 `favorited`（是否已爱心）、`favoriteCount`（爱心数）、媒体列表及预留的正文标签字段；悬浮预览时通过异步 `loadMeta` 从内存索引（及 React Fiber 兜底）读取并在左上角展示爱心数与自己爱心状态，且受配置面板开关控制。
+X 适配器 SHALL 被动解析拦截到的 GraphQL 响应中的推文节点，在带容量上限的内存 LRU 索引中记录推文的 `favorited`（是否已爱心）、`favoriteCount`（爱心数）、媒体列表及话题标签（hashtags）；悬浮预览时通过异步 `loadMeta` 从内存索引（及 React Fiber 兜底）读取并在左上角展示爱心数、自己爱心状态与话题标签，且爱心数受配置面板开关控制。
 
 #### Scenario: Display like count and self-liked status on preview
 - **WHEN** 用户开启「显示爱心数」并悬停在一张自己已点过爱心的推文图片上
 - **THEN** 预览窗口左上角 SHALL 显示已填充爱心状态及推文爱心数量，且不阻塞图像加载
 
+#### Scenario: Display post hashtags on preview
+- **WHEN** 推文带有话题标签且用户悬停其图片
+- **THEN** 预览窗口顶栏 SHALL 渲染指向对应 X 话题页的标签链接
+
 #### Scenario: Disable like metadata via settings
 - **WHEN** 用户在配置面板关闭「显示爱心数」并保存
-- **THEN** 后续悬浮预览左上角 SHALL 不再渲染爱心数徽章
+- **THEN** 后续悬浮预览左上角 SHALL 不再渲染爱心数徽章，但仍保留话题标签
 
 ### Requirement: One-way on-demand hide-liked filtering on X media pages
 X 适配器 SHALL 仅在用户主页照片页（`/<handle>/media`）路由显示右下角过滤按钮；每次用户点击该按钮时，从内存推文索引（并以 React Fiber 状态兜底）核对当前页面渲染的媒体卡片是否已被自己爱心，对命中的卡片 DOM 执行一次单向隐藏，不做自动滚动隐藏监听。

@@ -1,36 +1,5 @@
-import { onDomReady } from "@previewer/core/infra/dom";
-
 import { getSettings } from "../adapters/settings";
 import { iLog } from "./logger";
-
-export { onDomReady };
-
-/**
- * 注入全局样式。
- * `document-start` 阶段 `<head>` 可能尚未创建，此时推迟到 DOM 就绪再注入，
- * 避免在 `<head>` 之前往 `<html>` 上插入节点影响页面解析。
- * 传入 `id` 时重复调用只会注入一次。
- */
-export const injectStyle = (css: string, id?: string) => {
-  const insert = () => {
-    const container = document.head;
-    if (!container) return false;
-    const style = document.createElement("style");
-    style.type = "text/css";
-    if (id) style.id = id;
-    style.textContent = css;
-    container.appendChild(style);
-    return true;
-  };
-
-  if (id && document.getElementById(id)) return;
-  if (insert()) return;
-
-  onDomReady(() => {
-    if (id && document.getElementById(id)) return;
-    insert();
-  });
-};
 
 /**
  * 等待条件成立后取一次值并执行操作。

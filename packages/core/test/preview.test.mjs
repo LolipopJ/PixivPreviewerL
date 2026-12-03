@@ -655,3 +655,83 @@ test("visible previews capture Ctrl/Meta wheel events away from the artwork", as
     restore();
   }
 });
+
+test("gallery context reaches loadMeta and download, and tags render as links", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    const context = { details: "resolved" };
+    let metaContext;
+    let downloadContext;
+    let downloadInput;
+
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (element) => (element === target ? target : null),
+        getTargetId: () => "tags",
+        resolveGallery: () => ({
+          id: "tags",
+          context,
+          items: [
+            {
+              originalUrl: "https://example.com/tag.png",
+              loadImage: async () =>
+                Object.assign(new FakeElement("img"), {
+                  naturalWidth: 320,
+                  naturalHeight: 240,
+                }),
+            },
+          ],
+        }),
+        loadMeta: (_target, _id, _signal, received) => {
+          metaContext = received;
+          return Promise.resolve({
+            tags: [{ name: "art", href: "/tags/art" }, { name: "solo" }],
+          });
+        },
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          overlayDelay: 0,
+          downloadNoticeMs: 0,
+          showFavoriteCount: true,
+        }),
+        subscribeSettings() {},
+        download: async (input, _onProgress, _signal, received) => {
+          downloadInput = input;
+          downloadContext = received;
+          return "completed";
+        },
+      }
+    );
+
+    const move = new Event("pointermove");
+    Object.assign(move, { pointerType: "mouse", clientX: 100, clientY: 100 });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const panel = host.root.children[0];
+    const header = panel.children[3];
+    const tags = header.children[1];
+    assert.equal(tags.hidden, false);
+    assert.equal(tags.firstElementChild.getAttribute("aria-label"), "tags");
+    assert.equal(tags.firstElementChild.children.length, 2);
+    const [linked, plain] = tags.firstElementChild.children;
+    assert.equal(linked.firstElementChild.getAttribute("href"), "/tags/art");
+    assert.equal(linked.firstElementChild.textContent, "art");
+    assert.equal(plain.textContent, "solo");
+    assert.equal(metaContext, context);
+
+    header.children[3].dispatchEvent(new Event("click"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(downloadContext, context);
+    assert.equal(downloadInput.url, "https://example.com/tag.png");
+  } finally {
+    restore();
+  }
+});

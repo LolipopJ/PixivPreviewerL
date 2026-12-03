@@ -8,6 +8,7 @@ import {
 } from "@previewer/core/host/icons";
 import type { I18n } from "@previewer/core/i18n";
 import { addShadowStyle } from "@previewer/core/infra/dom";
+import { formatBytes } from "@previewer/core/infra/format";
 
 import type { DownloadManager, DownloadRecord } from "#downloads-manager";
 import { isRetryable } from "#downloads-manager";
@@ -91,12 +92,6 @@ const css = `
       --pp-download-danger: #ff6b6b; --pp-download-danger-hover: rgba(255, 107, 107, .16); }
   }
 `;
-
-function formatBytes(bytes: number) {
-  return bytes >= 1024 * 1024
-    ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-    : `${Math.ceil(bytes / 1024)} KB`;
-}
 
 function failedDownload(record: DownloadRecord) {
   return record.status === "failed" || record.status === "cancelled";

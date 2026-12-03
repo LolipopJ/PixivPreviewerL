@@ -45,6 +45,7 @@ export default {
   sort_filtering: "正在過濾作品…",
   sort_sorting: "正在為篩選結果排序…",
   preview_original: "原圖",
+  preview_tags: "標籤",
   preview_ugoira: "動圖",
   preview_previous: "上一張",
   preview_next: "下一張",

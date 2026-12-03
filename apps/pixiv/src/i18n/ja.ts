@@ -51,6 +51,7 @@ export default {
   sort_filtering: "作品を絞り込み中…",
   sort_sorting: "絞り込んだ作品を並べ替え中…",
   preview_original: "原寸画像",
+  preview_tags: "タグ",
   preview_ugoira: "うごイラ",
   preview_previous: "前の画像",
   preview_next: "次の画像",

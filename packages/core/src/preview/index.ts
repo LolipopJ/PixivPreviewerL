@@ -129,33 +129,46 @@ export interface PreviewGalleryItem {
   loadImage?: (signal: AbortSignal) => Promise<HTMLImageElement | undefined>;
 }
 
-export interface PreviewGallery {
+export interface PreviewGallery<Context = unknown> {
   id: string;
   items: PreviewGalleryItem[];
   initialIndex?: number;
   explicitIndex?: number;
+  /** 平台上下文，会传给 loadMeta、renderCustomMedia 与下载回调。 */
+  context?: Context;
+}
+
+export interface PreviewTag {
+  name: string;
+  label?: string;
+  href?: string;
+  background?: string;
 }
 
 export interface PreviewMeta {
   favorite?: { count: number; favorited: boolean; background?: string };
   badges?: { text: string; background?: string }[];
-  tags?: { name: string; label?: string }[];
+  tags?: PreviewTag[];
 }
 
-export interface PreviewAdapter<Target extends Element = Element> {
+export interface PreviewAdapter<
+  Target extends Element = Element,
+  Context = unknown,
+> {
   findTarget(eventTarget: EventTarget | null): Target | null;
   getTargetId(target: Target): string | null;
   resolveGallery(
     target: Target,
     signal: AbortSignal
-  ): PreviewGallery | null | Promise<PreviewGallery | null>;
+  ): PreviewGallery<Context> | null | Promise<PreviewGallery<Context> | null>;
   loadMeta?(
     target: Target,
     galleryId: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    context: Context | undefined
   ): Promise<PreviewMeta | null>;
   renderCustomMedia?(context: {
-    gallery: PreviewGallery;
+    gallery: PreviewGallery<Context>;
     container: HTMLElement;
     meta?: PreviewMeta | null;
     signal: AbortSignal;
@@ -165,19 +178,20 @@ export interface PreviewAdapter<Target extends Element = Element> {
   onHoverTarget?(target: Target): void;
 }
 
-interface Options {
+interface Options<Context = unknown> {
   settings(): Readonly<PreviewSettings>;
   subscribeSettings(listener: () => void): void;
   download?(
     input: DownloadInput,
     onProgress: (record: DownloadRecord) => void,
-    gallerySignal: AbortSignal
+    gallerySignal: AbortSignal,
+    context: Context | undefined
   ): ReturnType<DownloadManager["start"]>;
   preloadCount?: () => number;
 }
 
-interface GallerySession {
-  gallery: PreviewGallery;
+interface GallerySession<Context> {
+  gallery: PreviewGallery<Context>;
   signal: AbortSignal;
   pending: Map<string, Promise<HTMLImageElement | undefined>>;
   requestedIndex: number;
@@ -243,11 +257,11 @@ export function calculatePosition(
   };
 }
 
-export function createPreviewEngine<Target extends Element>(
+export function createPreviewEngine<Target extends Element, Context = unknown>(
   host: UiHost,
-  adapter: PreviewAdapter<Target>,
+  adapter: PreviewAdapter<Target, Context>,
   i18n: I18n,
-  options: Options
+  options: Options<Context>
 ) {
   addShadowStyle(host.root, previewStyle);
   const doc = host.root.ownerDocument;
@@ -317,7 +331,7 @@ export function createPreviewEngine<Target extends Element>(
   let hover: AbortController | undefined;
   let page: AbortController | undefined;
   let disposeMedia: (() => void) | undefined;
-  let session: GallerySession | undefined;
+  let session: GallerySession<Context> | undefined;
   let hoverTimer: number | undefined;
   let overlayTimer: number | undefined;
   let holdTimer: number | undefined;
@@ -415,6 +429,8 @@ export function createPreviewEngine<Target extends Element>(
     target = targetId = null;
     stage.replaceChildren();
     meta.replaceChildren();
+    tags.replaceChildren();
+    tags.hidden = true;
     pinned = false;
     width = height = 0;
     header.hidden = true;
@@ -455,9 +471,35 @@ export function createPreviewEngine<Target extends Element>(
         i18n.t("favorite") + " " + count
       );
     }
+
+    tags.replaceChildren();
+    const tagItems = data?.tags ?? [];
+    tags.hidden = tagItems.length === 0;
+    if (!tagItems.length) return;
+    const tagList = doc.createElement("ul");
+    tagList.className = "preview-tag-list";
+    tagList.setAttribute("aria-label", i18n.t("tags"));
+    for (const tag of tagItems) {
+      const item = doc.createElement("li");
+      item.title = tag.name;
+      if (tag.background) item.style.background = tag.background;
+      const label = tag.label || tag.name;
+      if (tag.href) {
+        const anchor = doc.createElement("a");
+        anchor.setAttribute("href", tag.href);
+        anchor.setAttribute("target", "_blank");
+        anchor.setAttribute("rel", "noopener noreferrer");
+        anchor.textContent = label;
+        item.append(anchor);
+      } else {
+        item.textContent = label;
+      }
+      tagList.append(item);
+    }
+    tags.append(tagList);
   }
 
-  function load(item: PreviewGalleryItem, current: GallerySession) {
+  function load(item: PreviewGalleryItem, current: GallerySession<Context>) {
     const key = item.previewUrl ?? item.originalUrl;
     const cached = decoded.get(key);
     if (cached) return Promise.resolve(cached);
@@ -504,7 +546,10 @@ export function createPreviewEngine<Target extends Element>(
     updateMediaControls();
   }
 
-  function tryCustomMedia(current: GallerySession, signal: AbortSignal) {
+  function tryCustomMedia(
+    current: GallerySession<Context>,
+    signal: AbortSignal
+  ) {
     if (disposeMedia || !adapter.renderCustomMedia) return;
     let stopped = false;
     const cleanup = adapter.renderCustomMedia({
@@ -618,7 +663,7 @@ export function createPreviewEngine<Target extends Element>(
   async function open(candidate: Target, current: AbortController) {
     try {
       const maybeGallery = adapter.resolveGallery(candidate, current.signal);
-      let gallery: PreviewGallery | null;
+      let gallery: PreviewGallery<Context> | null;
       if (isPromiseLike(maybeGallery)) {
         header.hidden = true;
         showLoading(false);
@@ -650,7 +695,14 @@ export function createPreviewEngine<Target extends Element>(
       position();
       showPage();
       void Promise.resolve()
-        .then(() => adapter.loadMeta?.(candidate, gallery.id, current.signal))
+        .then(() =>
+          adapter.loadMeta?.(
+            candidate,
+            gallery.id,
+            current.signal,
+            gallery.context
+          )
+        )
         .then((data) => {
           if (!current.signal.aborted && session?.gallery === gallery) {
             session.meta = data;
@@ -734,7 +786,8 @@ export function createPreviewEngine<Target extends Element>(
             : 0;
           download.style.setProperty("background-size", percent + "% 100%");
         },
-        current.signal
+        current.signal,
+        current.gallery.context
       );
       if (signal.aborted) return;
       if (status === "completed") {

@@ -1,5 +1,6 @@
+import { injectStyle } from "@previewer/core/infra/dom";
+
 import Texts, { formatText } from "../i18n";
-import { injectStyle } from "../utils/dom";
 
 export const SORT_ERROR_PANEL_ID = "pp-sort-error";
 export const SORT_RATE_LIMIT_PANEL_ID = "pp-sort-rate-limit";
