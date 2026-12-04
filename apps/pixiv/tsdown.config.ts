@@ -78,7 +78,7 @@ export default defineConfig({
 // @require             https://code.jquery.com/jquery-migrate-4.0.2.min.js
 // @require             data:text/javascript,exports%3Dwindow.__pixivPreviewerGifenc%3D%7B%7D
 // @require             https://cdn.jsdelivr.net/npm/fflate@${packageJson.devDependencies.fflate}/umd/index.min.js
-// @require             https://cdn.jsdelivr.net/npm/gifenc@${packageJson.devDependencies["@bbrc-studios/gifenc"]}/dist/gifenc.esm.min.js
+// @require             https://cdn.jsdelivr.net/npm/gifenc@${packageJson.devDependencies["@bbrc-studios/gifenc"]}/dist/gifenc.min.js
 // @run-at              document-start
 // ==/UserScript==`,
   },

@@ -44,7 +44,7 @@
 // @require             https://code.jquery.com/jquery-migrate-4.0.2.min.js
 // @require             data:text/javascript,exports%3Dwindow.__pixivPreviewerGifenc%3D%7B%7D
 // @require             https://cdn.jsdelivr.net/npm/fflate@0.8.3/umd/index.min.js
-// @require             https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.min.js
+// @require             https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.min.js
 // @run-at              document-start
 // ==/UserScript==
 // ../../packages/core/src/infra/dom.ts
