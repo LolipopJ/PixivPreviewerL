@@ -26,7 +26,7 @@
 - Hide post hashtag rows in the hover preview for now.
 - Run up to five downloads at a time, including when retrying all failed downloads.
 - Reuse the shared preview gallery context and URL navigation helpers from `@previewer/core`.
-- Build XPreviewer from the pnpm workspace and release it with its own version, changelog, and update URL.
+- Build XPreviewer from the pnpm workspace with its own changelog and update URL.
 - Use the shared Pixiv 1.10.2 styling and controls for previews, the vertical dock, download history, and settings.
 - Use batch userscript storage APIs for settings and downloads.
 

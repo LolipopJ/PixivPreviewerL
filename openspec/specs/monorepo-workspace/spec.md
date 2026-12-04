@@ -2,7 +2,7 @@
 
 ## Purpose
 
-定义 pnpm workspace Monorepo 的仓库布局、各平台独立构建与发布流程，以及共享底座与用户脚本应用之间的类型和工具链隔离约定。
+定义 pnpm workspace Monorepo 的仓库布局、共享日历版本与统一发布流程，以及共享底座与用户脚本应用之间的类型和工具链隔离约定。
 
 ## Requirements
 
@@ -17,16 +17,16 @@
 - **WHEN** 完成 Phase 1 仓库改造并检查 Pixiv 应用目录
 - **THEN** 原 Pixiv 源码与产物 SHALL 位于 `apps/pixiv/` 下，且原有功能行为、类型检查与回归脚本保持通过
 
-#### Scenario: Build and release Weibo as a separate application
-- **WHEN** 通过工作区单独构建 Weibo，或通过发布工作流以 `weibo` 为目标准备版本
-- **THEN** 构建 SHALL 产出单个面向 Chrome 107 及更新版本的微博用户脚本。发布流程 SHALL 使用微博应用的版本、变更日志、产物和 `weibo-v<version>` 标签
+#### Scenario: Build and release Weibo with the workspace
+- **WHEN** 通过工作区构建 Weibo，或通过统一发布工作流准备版本
+- **THEN** 构建 SHALL 产出单个面向 Chrome 107 及更新版本的微博用户脚本。发布流程 SHALL 使用工作区共享版本、微博的变更日志与产物，并随全部用户脚本一起发布
 
-### Requirement: Independent per-app build, versioning, and release workflow
-每个平台应用 SHALL 维护独立的版本号、`CHANGELOG.md` 与 `apps/<app>/dist/<name>.user.js` 产物，并移除根目录旧的单包构建与 `dist/` 路径；发布脚本与工作流 SHALL 支持按应用名与版本号独立触发发布，使用 `<app>-v<version>` 标签并配置指向对应应用产物的更新地址。
+### Requirement: Shared version and unified release workflow
+工作区 SHALL 在根 `package.json` 中维护共享的日历版本 `YYYY.MDD.N`（Asia/Shanghai）；各平台应用 SHALL 维护自己的 `CHANGELOG.md` 与 `apps/<app>/dist/<name>.user.js` 产物，并移除根目录旧的单包构建与 `dist/` 路径；发布脚本与工作流 SHALL 一次更新根版本与全部应用变更日志、构建并验证全部用户脚本，使用单一的 `v<version>` 标签发布，并让每个应用的更新地址指向其自己的产物。
 
-#### Scenario: Release one platform app independently
-- **WHEN** 针对指定应用（如 `x` 或 `pixiv`）触发版本发布流程
-- **THEN** 仅更新该应用的 `package.json`、`CHANGELOG.md` 与 `apps/<app>/dist/` 产物并创建 `<app>-v<version>` 标签，不得修改其他应用的版本或触发其升级提示
+#### Scenario: Release all userscripts together
+- **WHEN** 从默认分支触发发布工作流
+- **THEN** 更新根 `package.json` 和全部应用的 `CHANGELOG.md`，重新构建并验证全部 `apps/<app>/dist/` 产物，并在同一个 GitHub Release 中以 `v<version>` 标签发布，不保留按应用独立的版本号或 `<app>-v<version>` 标签
 
 #### Scenario: Legacy root build path removed
 - **WHEN** 执行仓库构建或检查产物路径

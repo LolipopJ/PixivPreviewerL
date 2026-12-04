@@ -9,7 +9,7 @@ This pnpm workspace maintains Tampermonkey userscripts for Pixiv, X, and Weibo o
 - `apps/weibo/src/` contains desktop Weibo route and media parsing, passive JSON indexing, Live photo rendering, and the native floating-panel mount. The [Weibo README](apps/weibo/README.md) covers supported pages and behavior.
 - `packages/core/src/` contains shared Shadow DOM UI and Dock, preview, downloads, settings, localization, favorite filtering, and browser utilities. Keep Core free of runtime dependencies.
 - `apps/<app>/tsdown.config.ts` holds each userscript’s build config and metadata banner. Each app owns its `CHANGELOG.md` and `dist/` output. The root `package.json` owns the shared version.
-- `scripts/release.mjs` and `.github/workflows/release.yml` release all userscripts together. `docs/` holds Pixiv README images.
+- `scripts/release.mjs` and `.github/workflows/release.yml` release all userscripts together.
 
 ## Checks
 
@@ -22,7 +22,7 @@ pnpm test
 pnpm --filter pixiv-previewer-l verify:regression
 ```
 
-Run the relevant lint checks on touched files. Build any userscript with `pnpm --filter <package-name> run build --out-dir <temporary-directory>` during development. Follow the [Tampermonkey checklist](README.md#tampermonkey-acceptance) for live verification and report which browser checks were exercised.
+Run the relevant lint checks on touched files. Build any userscript with `pnpm --filter <package-name> run build --out-dir <temporary-directory>` during development. Verify the touched app in Chrome with Tampermonkey on the live site and report which browser checks were exercised.
 
 ## Build and release
 
