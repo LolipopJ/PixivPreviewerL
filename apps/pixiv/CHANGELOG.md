@@ -6,6 +6,8 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ## [Unreleased]
 
+## [2026.1204.0] - 2026-12-04
+
 ### Added
 
 - Show a thumbnail before each record in the download list and preview the larger image when hovering the thumbnail; Ugoira GIF records use the artwork's cover frame as the thumbnail.
@@ -109,7 +111,8 @@ This section covers the `1.10.0-20261119` userscript on Greasy Fork, including t
 
 - Fixed missing local tag controls on English, Japanese, and Korean Pixiv tag pages.
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/1.10.2...master
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1204.0...master
+[2026.1204.0]: https://github.com/LolipopJ/PixivPreviewerL/releases/tag/v2026.1204.0
 [1.10.2]: https://github.com/LolipopJ/PixivPreviewerL/compare/1.10.1...1.10.2
 [1.10.1]: https://github.com/LolipopJ/PixivPreviewerL/compare/1.10.0...1.10.1
 [1.10.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/1.9.0...1.10.0

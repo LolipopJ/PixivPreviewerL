@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2026.1204.0] - 2026-12-04
+
 ### Added
 
 - Translate the settings, preview, download, and dock UI, including the pinned userscript name and description, into Simplified Chinese, Traditional Chinese, Japanese, Korean, Russian, German, and French.
@@ -19,4 +21,5 @@
 
 - Open previews for animated GIF and Live tiles whose visible image is a custom poster instead of a static thumbnail, including GIFs that Weibo plays as a `gif_mp4` video, and keep a GIF's animated variant when the status payload provides one.
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/commits/master/apps/weibo
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1204.0...master
+[2026.1204.0]: https://github.com/LolipopJ/PixivPreviewerL/releases/tag/v2026.1204.0

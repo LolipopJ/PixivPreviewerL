@@ -8,7 +8,7 @@
 // @name:de             X Previewer
 // @name:fr             X Previewer
 // @namespace           https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/x
-// @version             0.1.0
+// @version             2026.1204.0
 // @description         Hover to preview and download original photos on X.
 // @description:zh-CN   悬浮预览并下载 X 推文原图。
 // @description:zh-TW   懸浮預覽並下載 X 推文原圖。

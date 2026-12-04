@@ -8,7 +8,7 @@
 // @name:de             Pixiv Previewer L
 // @name:fr             Pixiv Previewer L
 // @namespace           https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/pixiv
-// @version             2.0.0-20261204
+// @version             2026.1204.0
 // @description         Pixiv userscript to preview illustrations, manga, and Ugoira on hover. Supports sorting by bookmarks, original image downloads with progress tracking, hiding bookmarked artworks, and local tag management.
 // @description:zh-CN   Pixiv 油猴脚本。鼠标悬停即可预览插画、漫画和动图。支持按收藏数排序、原图下载与进度追踪、隐藏已收藏作品和本地标签管理。
 // @description:zh-TW   Pixiv 油猴腳本。滑鼠懸停即可預覽插畫、漫畫與動圖。支援依收藏數排序、原圖下載與進度追蹤、隱藏已收藏作品和本地標籤管理。
@@ -6759,7 +6759,7 @@ function mountPixivFavoriteFilter(host) {
 
 // src/constants/index.ts
 /** 版本号，发生改变时将会弹窗 */
-const g_version = "2.0.0";
+const g_version = "2026.1204.0";
 /** 默认设置 */
 const g_defaultSettings = pixivSettingsSchema.defaults;
 /** 加载中占位图片 */
@@ -10818,7 +10818,7 @@ const initializeDom = () => {
 			if (next.enableLocalTags) loadLocalTags();
 			else unloadLocalTags();
 		});
-		if (getStoredVersion() !== "2.0.0") showUpgradeNotice(host, pixivI18n, g_version, () => setStoredVersion(g_version));
+		if (getStoredVersion() !== "2026.1204.0") showUpgradeNotice(host, pixivI18n, g_version, () => setStoredVersion(g_version));
 		let cancelDeletedArtworkProbe;
 		const refreshDeletedArtworkLinks = () => {
 			cancelDeletedArtworkProbe?.();

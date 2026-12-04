@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2026.1204.0] - 2026-12-04
+
 ### Added
 
 - Translate the settings, preview, download, and dock UI, including the pinned userscript name and description, into Simplified Chinese, Traditional Chinese, Japanese, Korean, Russian, German, and French.
@@ -42,4 +44,5 @@
 - Give X's native like state priority once it changes from the state observed before a like or unlike made from the preview, including changes seen without a new timeline response.
 - Download and retry the same original URL candidates used by the preview, keeping the filename of the URL that succeeds and moving on when a candidate succeeds with a non-image body.
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/commits/master/apps/x
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1204.0...master
+[2026.1204.0]: https://github.com/LolipopJ/PixivPreviewerL/releases/tag/v2026.1204.0
