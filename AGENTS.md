@@ -1,11 +1,12 @@
 # AGENTS.md
 
-This pnpm workspace maintains Tampermonkey userscripts for Pixiv and X on Chrome 107 and newer. See the [workspace README](README.md) for platform scope and releases.
+This pnpm workspace maintains Tampermonkey userscripts for Pixiv, X, and Weibo on Chrome 107 and newer. See the [workspace README](README.md) for platform scope and releases.
 
 ## Repository layout
 
 - `apps/pixiv/src/` contains Pixiv platform adapters over `@previewer/core` plus Pixiv-specific jQuery features (`sort*.ts`, `local-tags.ts`, `ugoira-player.ts`), IndexedDB cache, and services. The [Pixiv README](apps/pixiv/README.md) covers scope, settings, and cache limits.
 - `apps/x/src/` contains X photo gallery adapters, GraphQL tweet indexing, and X-specific settings, filtering, and translations.
+- `apps/weibo/src/` contains desktop Weibo route and media parsing, passive JSON indexing, Live photo rendering, and the native floating-panel mount. The [Weibo README](apps/weibo/README.md) covers supported pages and behavior.
 - `packages/core/src/` contains shared Shadow DOM UI and Dock, preview, downloads, settings, localization, favorite filtering, and browser utilities. Keep Core free of runtime dependencies.
 - `apps/<app>/tsdown.config.ts` holds each userscript’s build config and metadata banner. Each app owns its version, `CHANGELOG.md`, and `dist/` output.
 - `scripts/release.mjs` and `.github/workflows/release.yml` release one app at a time. `docs/` holds Pixiv README images.
@@ -21,7 +22,7 @@ pnpm test
 pnpm --filter pixiv-previewer-l verify:regression
 ```
 
-Run the relevant lint checks on touched files. Build either userscript with `pnpm --filter <package-name> run build --out-dir <temporary-directory>` during development. Follow the [Tampermonkey checklist](README.md#tampermonkey-acceptance) for live verification and report which browser checks were exercised.
+Run the relevant lint checks on touched files. Build any userscript with `pnpm --filter <package-name> run build --out-dir <temporary-directory>` during development. Follow the [Tampermonkey checklist](README.md#tampermonkey-acceptance) for live verification and report which browser checks were exercised.
 
 ## Build and release
 
@@ -48,4 +49,4 @@ Run the relevant lint checks on touched files. Build either userscript with `pnp
 
 ## Docs
 
-Update English and Chinese app READMEs when a feature, setting, cache policy, or compatibility statement changes. Record each completed code change under `Unreleased` in its app changelog using the appropriate Keep a Changelog category. Use the root READMEs for shared workspace instructions and manual acceptance.
+Update English and Chinese app READMEs when a feature, setting, cache policy, or compatibility statement changes. Record each completed code change under `Unreleased` in its app changelog using the appropriate Keep a Changelog category. Use the root READMEs only for shared workspace instructions.

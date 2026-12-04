@@ -1,0 +1,33 @@
+{
+  "name": "weibo-previewer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "author": "LolipopJ",
+  "description": "Hover to preview and download original photos on Weibo.",
+  "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LolipopJ/PixivPreviewerL.git"
+  },
+  "bugs": {
+    "url": "https://github.com/LolipopJ/PixivPreviewerL/issues"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src test tsdown.config.ts",
+    "test": "node --test"
+  },
+  "imports": {
+    "#dom": "./src/dom.ts",
+    "#live-photo": "./src/live-photo.ts",
+    "#media": "./src/media.ts",
+    "#native-dock": "./src/native-dock.ts",
+    "#preview": "./src/preview.ts",
+    "#status-index": "./src/status-index.ts"
+  },
+  "dependencies": {
+    "@previewer/core": "workspace:*"
+  }
+}

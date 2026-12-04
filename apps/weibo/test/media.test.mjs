@@ -1,0 +1,182 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  collectStatuses,
+  normalizeImageUrl,
+  normalizeVideoUrl,
+  pictureFilename,
+  pictureId,
+  toLargeImageUrl,
+} from "../src/media.ts";
+
+test("a retweeted status uses the displayed media and keeps the outer like state", () => {
+  const records = collectStatuses({
+    data: {
+      list: [
+        {
+          mid: "500",
+          mblogid: "AbC123",
+          attitudes_status: 1,
+          attitudes_count: 9,
+          user: { idstr: "42" },
+          retweeted_status: {
+            mid: "400",
+            pic_ids: ["p1", "p2"],
+            pic_infos: {
+              p1: {
+                type: "livephoto",
+                largest: { url: "https://wx2.sinaimg.cn/orj360/a.jpg" },
+                video: "//f.video.weibocdn.com/live.mov?Expires=1",
+              },
+              p2: {
+                type: "pic",
+                largest: { url: "https://wx3.sinaimg.cn/mw690/b.png" },
+              },
+            },
+          },
+        },
+      ],
+    },
+  });
+  const outer = records.find((record) => record.id === "500");
+  assert.ok(outer);
+  assert.equal(outer.mid, "500");
+  assert.equal(outer.mblogid, "AbC123");
+  assert.equal(outer.uid, "42");
+  assert.equal(outer.link, "https://weibo.com/42/AbC123");
+  assert.equal(outer.liked, true);
+  assert.equal(outer.likeCount, 9);
+  assert.equal(outer.complete, true);
+  assert.deepEqual(
+    outer.pictures.map(({ id, url, animatedUrl }) => ({
+      id,
+      url,
+      animatedUrl,
+    })),
+    [
+      {
+        id: "p1",
+        url: "https://wx2.sinaimg.cn/large/a.jpg",
+        animatedUrl: "https://f.video.weibocdn.com/live.mov?Expires=1",
+      },
+      {
+        id: "p2",
+        url: "https://wx3.sinaimg.cn/large/b.png",
+        animatedUrl: undefined,
+      },
+    ]
+  );
+});
+
+test("an image-wall entry without metadata keeps pic order and marks itself incomplete", () => {
+  const [record] = collectStatuses({
+    data: { list: [{ mid: "600", pic_ids: ["p3", "p4"] }] },
+  });
+  assert.ok(record);
+  assert.equal(record.complete, false);
+  assert.equal(record.link, "https://weibo.com/detail/600");
+  assert.deepEqual(
+    record.pictures.map(({ id, url }) => ({ id, url })),
+    [
+      { id: "p3", url: "https://wx1.sinaimg.cn/large/p3.jpg" },
+      { id: "p4", url: "https://wx1.sinaimg.cn/large/p4.jpg" },
+    ]
+  );
+});
+
+test("mixed media keeps pictures and skips video items", () => {
+  const [record] = collectStatuses({
+    mid: "700",
+    mix_media_info: {
+      items: [
+        {
+          type: "pic",
+          data: {
+            largest: { url: "https://wx1.sinaimg.cn/large/cover.jpg" },
+            type: "pic",
+          },
+        },
+        {
+          type: "video",
+          data: { media_info: { stream_url: "https://video.weibo.com/a.mp4" } },
+        },
+      ],
+    },
+  });
+  assert.ok(record);
+  assert.equal(record.complete, true);
+  assert.deepEqual(
+    record.pictures.map((picture) => picture.id),
+    ["mix-1"]
+  );
+});
+
+test("a video-only status is marked so its cover does not open a photo gallery", () => {
+  const [record] = collectStatuses({
+    mid: "800",
+    page_info: {
+      type: 11,
+      page_pic: { url: "https://wx1.sinaimg.cn/large/v.jpg" },
+    },
+  });
+  assert.ok(record);
+  assert.equal(record.video, true);
+  assert.equal(record.pictures.length, 0);
+});
+
+test("a gif keeps its animated variant even when a static variant comes first", () => {
+  const [record] = collectStatuses({
+    mid: "900",
+    pic_ids: ["gif1"],
+    pic_infos: {
+      gif1: {
+        type: "gif",
+        largest: { url: "https://wx1.sinaimg.cn/large/gif1.jpg" },
+        large: { url: "https://wx1.sinaimg.cn/large/gif1.gif" },
+      },
+    },
+  });
+  assert.ok(record);
+  assert.equal(
+    record.pictures[0]?.url,
+    "https://wx1.sinaimg.cn/large/gif1.gif"
+  );
+});
+
+test("URL helpers reject avatars and normalize Weibo media sizes", () => {
+  assert.equal(
+    normalizeImageUrl("//wx1.sinaimg.cn/orj360/a.jpg"),
+    "https://wx1.sinaimg.cn/orj360/a.jpg"
+  );
+  assert.equal(
+    normalizeImageUrl("http://wx1.sinaimg.cn/large/a.jpg"),
+    "https://wx1.sinaimg.cn/large/a.jpg"
+  );
+  assert.equal(
+    normalizeImageUrl("https://tvax1.sinaimg.cn/crop.0.0.1.1.180/a.jpg"),
+    undefined
+  );
+  assert.equal(normalizeImageUrl("https://example.com/a.jpg"), undefined);
+  assert.equal(normalizeVideoUrl("javascript:void(0)"), undefined);
+  assert.equal(
+    normalizeVideoUrl("http://f.video.weibocdn.com/a.mov"),
+    "https://f.video.weibocdn.com/a.mov"
+  );
+  assert.equal(
+    toLargeImageUrl("https://wx1.sinaimg.cn/mw690/abc.jpg"),
+    "https://wx1.sinaimg.cn/large/abc.jpg"
+  );
+  assert.equal(
+    toLargeImageUrl("https://wx1.sinaimg.cn/large/abc.jpg"),
+    "https://wx1.sinaimg.cn/large/abc.jpg"
+  );
+  assert.equal(pictureId("https://wx1.sinaimg.cn/large/abc.jpg"), "abc");
+  assert.equal(
+    pictureFilename({
+      id: "abc",
+      url: "https://wx1.sinaimg.cn/large/abc.png",
+    }),
+    "abc.png"
+  );
+});

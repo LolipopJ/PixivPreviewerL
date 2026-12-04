@@ -1,0 +1,20 @@
+# Changelog
+
+## [Unreleased]
+
+### Added
+
+- Preview post photos on Weibo feed pages and a user’s album tab, opening each gallery at the hovered photo without page memory.
+- Preview feed photos that Weibo crops with a focus point instead of showing in its large viewer.
+- Detect feed pages from rendered posts, so group feeds such as `/mygroups?gid=...`, profile feeds, and detail pages work without a route allowlist.
+- Play Live photos as gallery pages with muted looping motion and the static photo as the fallback.
+- Download the static original of the current gallery page through the shared cross-tab download manager.
+- Place the download button above Weibo’s native back-to-top control, styled with the site’s floating-panel shell and `woo-font` icon.
+- Show the Weibo like count and your like state when the page data provides them, with Chinese and English settings text.
+- Build and release WeiboPreviewer as a separate workspace app.
+
+### Fixed
+
+- Open previews for animated GIF and Live tiles whose visible image is a custom poster instead of a static thumbnail, including GIFs that Weibo plays as a `gif_mp4` video, and keep a GIF's animated variant when the status payload provides one.
+
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/commits/master/apps/weibo

@@ -82,26 +82,9 @@ function addShadowStyle(root, css) {
 }
 
 // ../../packages/core/src/host/index.ts
-const hostStyle = `
-  :host {
-    all: initial !important;
-    display: block !important;
-    position: fixed !important;
-    inset: 0 !important;
-    z-index: 2147483647 !important;
-    pointer-events: none !important;
-    color-scheme: inherit !important;
-    font: inherit !important;
-  }
+const dockButtonStyle = `
   [hidden] { display: none !important; }
-  .dock {
-    position: fixed;
-    right: var(--dock-right, 28px);
-    bottom: var(--dock-bottom, 96px);
-    z-index: 10000;
-    display: flex;
-    flex-direction: var(--dock-direction, column);
-  }
+  .dock { display: flex; flex-direction: var(--dock-direction, column); }
   .dock-button {
     position: relative; box-sizing: border-box; display: flex;
     align-items: center; justify-content: center; width: 48px; height: 48px;
@@ -119,6 +102,35 @@ const hostStyle = `
   @media (prefers-reduced-motion: reduce) {
     .dock-button[aria-busy="true"] svg { animation: none; }
   }
+`;
+const pageHostStyle = `
+  :host {
+    all: initial !important;
+    display: block !important;
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 2147483647 !important;
+    pointer-events: none !important;
+    color-scheme: inherit !important;
+    font: inherit !important;
+  }
+  ${dockButtonStyle}
+  .dock {
+    position: fixed;
+    right: var(--dock-right, 28px);
+    bottom: var(--dock-bottom, 96px);
+    z-index: 10000;
+  }
+`;
+const inlineDockStyle = `
+  :host {
+    all: initial;
+    display: block;
+    color-scheme: inherit;
+    font: inherit;
+  }
+  ${dockButtonStyle}
+  .dock { position: relative; }
 `;
 function labelButton(button, label) {
 	button.title = label;
@@ -139,11 +151,17 @@ function createUiHost(doc = document, options = {}) {
 	}
 	if (options.dockOffset?.right !== void 0) element.style.setProperty("--dock-right", options.dockOffset.right + "px");
 	if (options.dockOffset?.bottom !== void 0) element.style.setProperty("--dock-bottom", options.dockOffset.bottom + "px");
-	addShadowStyle(root, hostStyle);
-	root.append(dock);
+	addShadowStyle(root, pageHostStyle);
+	let dockRoot = root;
+	if (options.dockMount) {
+		dockRoot = options.dockMount.shadowRoot ?? options.dockMount.attachShadow({ mode: "open" });
+		addShadowStyle(dockRoot, inlineDockStyle);
+		dockRoot.append(dock);
+	} else root.append(dock);
 	doc.body.append(element);
 	const host = {
 		root,
+		dockRoot,
 		addDockButton(label, icon) {
 			const button = doc.createElement("button");
 			button.type = "button";
@@ -569,7 +587,7 @@ function createSettingsStore(namespace, schema) {
 }
 
 // ../../packages/core/src/settings/panel.ts
-const css$1 = `
+const css = `
   #pp-settings-panel {
     --pp-settings-bg: #fff;
     --pp-settings-fg: #222;
@@ -848,7 +866,7 @@ const css$1 = `
   }
 `;
 function mountSettingsPanel(host, store, i18n) {
-	addShadowStyle(host.root, css$1);
+	addShadowStyle(host.root, css);
 	const doc = host.root.ownerDocument;
 	const form = doc.createElement("form");
 	form.id = "pp-settings-panel";
@@ -1616,7 +1634,7 @@ function createDownloadManager(options) {
 }
 
 // ../../packages/core/src/downloads/panel.ts
-const css = `
+const buttonCss = `
   #pp-downloads-button svg { width: 20px; height: 20px; }
   #pp-downloads-button[data-active="true"] svg { animation: pp-download-bounce 1s ease-in-out infinite; }
   #pp-downloads-button .pp-download-count {
@@ -1632,6 +1650,12 @@ const css = `
     width: 10px; height: 10px; border-radius: 50%; background: #e53935;
     border: 2px solid #fff;
   }
+  @keyframes pp-download-bounce { 0%, 100% { transform: translateY(-3px); } 50% { transform: translateY(3px); } }
+  @media (prefers-reduced-motion: reduce) {
+    #pp-downloads-button[data-active="true"] svg { animation: none; }
+  }
+`;
+const panelCss = `
   #pp-downloads-panel {
     --pp-download-bg: #fff; --pp-download-fg: #222; --pp-download-muted: #666;
     --pp-download-border: #ddd; --pp-download-action: #006eb8;
@@ -1695,10 +1719,6 @@ const css = `
   #pp-downloads-panel .pp-download-icon[hidden] { display: none; }
   #pp-downloads-panel .pp-download-abort, #pp-downloads-panel .pp-download-remove { color: var(--pp-download-danger); }
   #pp-downloads-panel .pp-download-abort:hover, #pp-downloads-panel .pp-download-remove:hover { background: var(--pp-download-danger-hover); }
-  @keyframes pp-download-bounce { 0%, 100% { transform: translateY(-3px); } 50% { transform: translateY(3px); } }
-  @media (prefers-reduced-motion: reduce) {
-    #pp-downloads-button[data-active="true"] svg { animation: none; }
-  }
   @media (prefers-color-scheme: dark) {
     #pp-downloads-panel { --pp-download-bg: #222; --pp-download-fg: #eee;
       --pp-download-muted: #bbb; --pp-download-border: #444; --pp-download-action: #72c5ff;
@@ -1710,10 +1730,11 @@ function failedDownload(record) {
 	return !record.generated && (record.status === "failed" || record.status === "cancelled");
 }
 function mountDownloadPanel(host, manager, i18n, options = {}) {
-	addShadowStyle(host.root, css);
+	addShadowStyle(host.dockRoot, buttonCss);
+	addShadowStyle(host.root, panelCss);
 	const doc = host.root.ownerDocument;
 	const win = doc.defaultView;
-	const toggle = host.addDockButton(i18n.t("downloads"), downloadIcon);
+	const toggle = host.addDockButton(i18n.t("downloads"), options.icon ?? "<svg aria-hidden=\"true\" focusable=\"false\" t=\"1742281193586\"\n     class=\"icon\"\n     viewBox=\"0 0 1024 1024\"\n     version=\"1.1\"\n     xmlns=\"http://www.w3.org/2000/svg\"\n     p-id=\"24408\"\n     width=\"10\"\n     height=\"10\">\n    <path d=\"M1024 896v128H0v-320h128v192h768v-192h128v192zM576 554.688L810.688 320 896 405.312l-384 384-384-384L213.312 320 448 554.688V0h128v554.688z\"\n          fill=\"#ffffff\"\n          p-id=\"24409\" />\n</svg>");
 	toggle.id = "pp-downloads-button";
 	toggle.setAttribute("aria-haspopup", "dialog");
 	toggle.setAttribute("aria-expanded", "false");
@@ -4509,7 +4530,7 @@ const previewStyle = `
   }
   .hover-preview.interactive { pointer-events: auto; }
   .preview-stage, .preview-custom { width: 100%; height: 100%; }
-  .preview-stage > img, .preview-custom > canvas {
+  .preview-stage > img, .preview-custom > canvas, .preview-custom > video {
     display: block;
     width: 100%;
     height: 100%;
@@ -5048,9 +5069,10 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		panel.classList.toggle("interactive", modifier || pinned);
 	}
 	function updateMediaControls() {
-		const hidden = !custom.hidden;
+		const customVisible = !custom.hidden;
+		const keepPaging = customVisible && session?.gallery.customMediaPaging === true;
 		const items = session?.gallery.items.length ?? 0;
-		counter.hidden = hidden || items < 2;
+		counter.hidden = customVisible && !keepPaging || items < 2;
 		download.hidden = !hasDownloadTarget();
 	}
 	function updateMeta() {
@@ -5155,6 +5177,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			gallery: current.gallery,
 			container: custom,
 			meta: current.meta,
+			pageIndex: current.requestedIndex,
 			signal,
 			setActions(actions) {
 				if (signal.aborted || stopped) return;
@@ -5236,7 +5259,8 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		tryCustomMedia(current, signal);
 	}
 	function turn(direction) {
-		if (!session || !custom.hidden || session.gallery.items.length < 2) return;
+		if (!session || session.gallery.items.length < 2) return;
+		if (!custom.hidden && !session.gallery.customMediaPaging) return;
 		const length = session.gallery.items.length;
 		session.requestedIndex = (session.requestedIndex + direction + length) % length;
 		showPage();

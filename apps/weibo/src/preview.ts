@@ -1,0 +1,222 @@
+import type {
+  PreviewAdapter,
+  PreviewGallery,
+  PreviewMeta,
+} from "@previewer/core/preview";
+
+import type { WeiboPictureTarget } from "#dom";
+import {
+  collectPostImages,
+  findAlbumImages,
+  findAlbumScope,
+  findPictureTarget,
+  findPostScope,
+  findStatusKey,
+  pictureImageSelector,
+  readTargetUrl,
+} from "#dom";
+import { renderLivePhoto } from "#live-photo";
+import type { WeiboPicture, WeiboStatusRecord } from "#media";
+import { pictureFilename, pictureId } from "#media";
+import type { StatusIndex } from "#status-index";
+
+export interface WeiboPreviewContext {
+  statusId?: string;
+  record?: WeiboStatusRecord;
+  pictures: WeiboPicture[];
+}
+
+interface AdapterOptions {
+  showFavoriteCount?: () => boolean;
+}
+
+function matchesPicture(picture: WeiboPicture, id: string | undefined) {
+  return Boolean(id && (picture.id === id || pictureId(picture.url) === id));
+}
+
+function readDomPicture(target: WeiboPictureTarget): WeiboPicture | undefined {
+  const url = readTargetUrl(target);
+  const id = url ? pictureId(url) : undefined;
+  return url && id ? { id, url } : undefined;
+}
+
+function buildGallery(
+  record: WeiboStatusRecord | undefined,
+  statusId: string | undefined,
+  target: WeiboPictureTarget,
+  album: boolean
+): PreviewGallery<WeiboPreviewContext> | null {
+  const hovered = readTargetUrl(target);
+  const hoveredId = hovered ? pictureId(hovered) : undefined;
+  if (!hovered || !hoveredId) return null;
+
+  const indexed = record?.pictures ?? [];
+  let pictures = indexed.length
+    ? indexed
+    : collectPostImages(target, album)
+        .map(readDomPicture)
+        .filter((picture): picture is WeiboPicture => Boolean(picture));
+
+  if (!pictures.some((picture) => matchesPicture(picture, hoveredId))) {
+    pictures = [{ id: hoveredId, url: hovered }, ...pictures];
+  }
+
+  const scope = album ? document : (findPostScope(target) ?? document);
+  const sizes = new Map<string, { width: number; height: number }>();
+  const candidates = album
+    ? findAlbumImages()
+    : scope.querySelectorAll<HTMLImageElement>(pictureImageSelector);
+  for (const candidate of candidates) {
+    if (!(candidate instanceof HTMLImageElement)) continue;
+    const url = readTargetUrl(candidate);
+    const id = url ? pictureId(url) : undefined;
+    if (
+      id &&
+      candidate.naturalWidth > 0 &&
+      candidate.naturalHeight > 0 &&
+      !sizes.has(id)
+    ) {
+      sizes.set(id, {
+        width: candidate.naturalWidth,
+        height: candidate.naturalHeight,
+      });
+    }
+  }
+
+  pictures = pictures.map((picture) => {
+    const size = sizes.get(picture.id);
+    return {
+      ...picture,
+      width: picture.width ?? size?.width,
+      height: picture.height ?? size?.height,
+    };
+  });
+
+  const initialIndex = Math.max(
+    0,
+    pictures.findIndex((picture) => matchesPicture(picture, hoveredId))
+  );
+  const id = statusId ?? record?.id ?? hoveredId;
+  return {
+    id,
+    items: pictures.map((picture) => ({
+      originalUrl: picture.url,
+      previewUrl: picture.url,
+      filename: pictureFilename(picture),
+      recordLink: record?.link,
+      width: picture.width,
+      height: picture.height,
+    })),
+    initialIndex,
+    context: { statusId: statusId ?? record?.id, record, pictures },
+    customMediaPaging: true,
+  };
+}
+
+export function createWeiboPreviewAdapter(
+  index: StatusIndex,
+  options: AdapterOptions = {}
+): PreviewAdapter<WeiboPictureTarget, WeiboPreviewContext> {
+  return {
+    findTarget(eventTarget) {
+      const target = findPictureTarget(eventTarget);
+      if (!target) return null;
+      const id = pictureId(readTargetUrl(target) ?? "");
+      if (index.byPicture(id)?.video) return null;
+      const album = findAlbumScope(target);
+      if (album) {
+        const position = findAlbumImages(album).findIndex(
+          (candidate) => candidate === target
+        );
+        const ordered =
+          position >= 0 ? index.get(index.albumStatusAt(position)) : undefined;
+        return ordered?.video ? null : target;
+      }
+      const key = findStatusKey(target);
+      if (key && index.get(key)?.video) return null;
+      return findPostScope(target) ? target : null;
+    },
+    getTargetId(target) {
+      const url = readTargetUrl(target);
+      const fallback =
+        target instanceof HTMLVideoElement
+          ? target.poster || target.src
+          : target.src;
+      return (url ? pictureId(url) : undefined) ?? (fallback || null);
+    },
+    async resolveGallery(target, signal) {
+      const url = readTargetUrl(target);
+      const id = url ? pictureId(url) : undefined;
+      if (!id) return null;
+
+      const key = findStatusKey(target);
+      const album = Boolean(findAlbumScope(target));
+      const position = album
+        ? findAlbumImages().findIndex((candidate) => candidate === target)
+        : -1;
+      const orderedKey =
+        position >= 0 ? index.albumStatusAt(position) : undefined;
+      const statusKey = album
+        ? (orderedKey ?? index.byPicture(id)?.id ?? key)
+        : (key ?? index.byPicture(id)?.id);
+      let record = index.get(statusKey) ?? index.byPicture(id);
+      if (statusKey && (!record || !record.complete)) {
+        record = (await index.resolve(statusKey, signal, true)) ?? record;
+      }
+      if (signal.aborted) return null;
+      if (record?.video) return null;
+
+      return buildGallery(record, record?.id ?? statusKey, target, album);
+    },
+    async loadMeta(_image, galleryId, signal, context) {
+      if (options.showFavoriteCount && !options.showFavoriteCount())
+        return null;
+      const statusId = context?.statusId ?? context?.record?.id ?? galleryId;
+      const record = context?.record ?? index.get(statusId);
+      if (
+        signal.aborted ||
+        !record ||
+        record.likeCount === undefined ||
+        record.liked === undefined
+      )
+        return null;
+      const meta: PreviewMeta = {
+        favorite: {
+          count: record.likeCount,
+          favorited: record.liked,
+        },
+      };
+      return meta;
+    },
+    subscribeFavorite(context, signal, onChange) {
+      if (options.showFavoriteCount && !options.showFavoriteCount()) return;
+      const statusId = context?.statusId ?? context?.record?.id;
+      if (!statusId) return;
+      const unsubscribe = index.subscribe((record) => {
+        if (
+          record.id !== statusId &&
+          record.mid !== statusId &&
+          record.mblogid !== statusId
+        )
+          return;
+        if (record.likeCount === undefined || record.liked === undefined)
+          return;
+        onChange({ count: record.likeCount, favorited: record.liked });
+      });
+      signal.addEventListener("abort", unsubscribe, { once: true });
+      if (signal.aborted) unsubscribe();
+    },
+    renderCustomMedia({
+      gallery,
+      container,
+      pageIndex,
+      signal,
+      onReady,
+      onError,
+    }) {
+      const picture = gallery.context?.pictures[pageIndex];
+      if (!picture?.animatedUrl) return false;
+      return renderLivePhoto(container, picture, signal, onReady, onError);
+    },
+  };
+}

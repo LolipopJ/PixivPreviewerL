@@ -67,6 +67,31 @@ function createFakeDocument() {
   return doc;
 }
 
+test("mounts dock buttons in an inline host shadow root", () => {
+  const OriginalCSSStyleSheet = globalThis.CSSStyleSheet;
+  globalThis.CSSStyleSheet = class {
+    replaceSync() {}
+  };
+  try {
+    const doc = createFakeDocument();
+    const mount = doc.createElement("div");
+    const host = createUiHost(doc, { dockMount: mount });
+
+    assert.equal(host.root.children.length, 0);
+    assert.equal(host.dockRoot, mount.shadowRoot);
+    const dock = mount.shadowRoot.children[0];
+    assert.equal(dock.className, "dock");
+    assert.ok(mount.shadowRoot.adoptedStyleSheets.length > 0);
+    assert.ok(host.root.adoptedStyleSheets.length > 0);
+
+    const button = host.addDockButton("Downloads", "↓");
+    assert.equal(dock.children[0], button);
+    assert.equal(button.getAttribute("aria-label"), "Downloads");
+  } finally {
+    globalThis.CSSStyleSheet = OriginalCSSStyleSheet;
+  }
+});
+
 test("supports vertical dock direction, custom offset, SVG icons, and glyph buttons", () => {
   const OriginalCSSStyleSheet = globalThis.CSSStyleSheet;
   globalThis.CSSStyleSheet = class {
@@ -82,6 +107,7 @@ test("supports vertical dock direction, custom offset, SVG icons, and glyph butt
     });
 
     assert.equal(host.root.host.dataset.dockDirection, "vertical");
+    assert.equal(host.dockRoot, host.root);
     assert.equal(host.root.host.style.getPropertyValue("--dock-right"), "28px");
     assert.equal(
       host.root.host.style.getPropertyValue("--dock-bottom"),

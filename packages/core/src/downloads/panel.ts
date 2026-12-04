@@ -1,4 +1,4 @@
-import type { UiHost } from "@previewer/core/host";
+import type { DockButtonIcon, UiHost } from "@previewer/core/host";
 import { labelButton } from "@previewer/core/host";
 import {
   downloadIcon,
@@ -13,7 +13,7 @@ import { formatBytes } from "@previewer/core/infra/format";
 import type { DownloadManager, DownloadRecord } from "#downloads-manager";
 import { isRetryable } from "#downloads-manager";
 
-const css = `
+const buttonCss = `
   #pp-downloads-button svg { width: 20px; height: 20px; }
   #pp-downloads-button[data-active="true"] svg { animation: pp-download-bounce 1s ease-in-out infinite; }
   #pp-downloads-button .pp-download-count {
@@ -29,6 +29,13 @@ const css = `
     width: 10px; height: 10px; border-radius: 50%; background: #e53935;
     border: 2px solid #fff;
   }
+  @keyframes pp-download-bounce { 0%, 100% { transform: translateY(-3px); } 50% { transform: translateY(3px); } }
+  @media (prefers-reduced-motion: reduce) {
+    #pp-downloads-button[data-active="true"] svg { animation: none; }
+  }
+`;
+
+const panelCss = `
   #pp-downloads-panel {
     --pp-download-bg: #fff; --pp-download-fg: #222; --pp-download-muted: #666;
     --pp-download-border: #ddd; --pp-download-action: #006eb8;
@@ -92,10 +99,6 @@ const css = `
   #pp-downloads-panel .pp-download-icon[hidden] { display: none; }
   #pp-downloads-panel .pp-download-abort, #pp-downloads-panel .pp-download-remove { color: var(--pp-download-danger); }
   #pp-downloads-panel .pp-download-abort:hover, #pp-downloads-panel .pp-download-remove:hover { background: var(--pp-download-danger-hover); }
-  @keyframes pp-download-bounce { 0%, 100% { transform: translateY(-3px); } 50% { transform: translateY(3px); } }
-  @media (prefers-reduced-motion: reduce) {
-    #pp-downloads-button[data-active="true"] svg { animation: none; }
-  }
   @media (prefers-color-scheme: dark) {
     #pp-downloads-panel { --pp-download-bg: #222; --pp-download-fg: #eee;
       --pp-download-muted: #bbb; --pp-download-border: #444; --pp-download-action: #72c5ff;
@@ -113,6 +116,8 @@ function failedDownload(record: DownloadRecord) {
 
 export interface DownloadPanelOptions {
   onOpen?: () => void;
+  /** 自定义浮动栏按钮的内容；不传时使用内置下载图标。 */
+  icon?: DockButtonIcon;
   /** 提供记录对应的缩略图与预览大图地址；提供后列表显示缩略图，悬浮时预览大图。 */
   recordImages?: (
     record: DownloadRecord
@@ -125,10 +130,14 @@ export function mountDownloadPanel(
   i18n: I18n,
   options: DownloadPanelOptions = {}
 ) {
-  addShadowStyle(host.root, css);
+  addShadowStyle(host.dockRoot, buttonCss);
+  addShadowStyle(host.root, panelCss);
   const doc = host.root.ownerDocument;
   const win = doc.defaultView!;
-  const toggle = host.addDockButton(i18n.t("downloads"), downloadIcon);
+  const toggle = host.addDockButton(
+    i18n.t("downloads"),
+    options.icon ?? downloadIcon
+  );
   toggle.id = "pp-downloads-button";
   toggle.setAttribute("aria-haspopup", "dialog");
   toggle.setAttribute("aria-expanded", "false");

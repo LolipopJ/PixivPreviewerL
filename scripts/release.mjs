@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 const artifacts = new Map([
   ["pixiv", "pixiv-previewer-l.user.js"],
   ["x", "x-previewer.user.js"],
+  ["weibo", "weibo-previewer.user.js"],
 ]);
 const { values } = parseArgs({
   options: {
@@ -17,7 +18,7 @@ const { values } = parseArgs({
 });
 const app = values.app;
 const artifact = artifacts.get(app);
-if (!artifact) throw new Error("Set --app to pixiv or x.");
+if (!artifact) throw new Error("Set --app to pixiv, x, or weibo.");
 
 const version = (values.version ?? "").trim().replace(/^v/i, "");
 const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;

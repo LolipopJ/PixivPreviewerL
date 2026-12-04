@@ -728,6 +728,97 @@ test("renderCustomMedia supports direct and delayed transitions with cleanup and
   }
 });
 
+test("customMediaPaging keeps the counter and paging while playing page media", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const settings = {
+      enablePreview: true,
+      hoverDelay: 0,
+      holdDelay: 300,
+      overlayDelay: 0,
+      downloadNoticeMs: 1000,
+      showFavoriteCount: true,
+    };
+    const target = new FakeElement("a");
+    target.dataset.id = "weibo";
+    const seenPages = [];
+    const cleaned = [];
+
+    const engine = createPreviewEngine(
+      host,
+      {
+        findTarget: (element) => (element === target ? target : null),
+        getTargetId: (element) => element.dataset.id ?? null,
+        resolveGallery: () => ({
+          id: "weibo",
+          customMediaPaging: true,
+          items: [1, 2].map((page) => ({
+            originalUrl: `https://example.com/${page}.jpg`,
+            loadImage: async () =>
+              Object.assign(new FakeElement("img"), {
+                naturalWidth: 400,
+                naturalHeight: 300,
+              }),
+          })),
+        }),
+        renderCustomMedia: ({ container, pageIndex, signal, onReady }) => {
+          seenPages.push(pageIndex);
+          container.append(new FakeElement("video"));
+          onReady(400, 300);
+          return () => {
+            cleaned.push(pageIndex);
+            assert.equal(signal.aborted, true);
+          };
+        },
+      },
+      i18n,
+      {
+        settings: () => settings,
+        subscribeSettings: () => {},
+        download: async () => "completed",
+      }
+    );
+
+    const panel = host.root.children[0];
+    const custom = panel.children[1];
+    const header = panel.children[3];
+    const [, counter, download] = header.children;
+    const pageNumber = counter.children[0];
+
+    const event = new Event("pointermove");
+    Object.assign(event, {
+      pointerType: "mouse",
+      clientX: 100,
+      clientY: 100,
+      ctrlKey: false,
+      metaKey: false,
+    });
+    Object.defineProperty(event, "target", { value: target });
+    doc.dispatchEvent(event);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    assert.deepEqual(seenPages, [0]);
+    assert.equal(custom.hidden, false);
+    assert.equal(counter.hidden, false);
+    assert.equal(download.hidden, false);
+    assert.equal(pageNumber.textContent, "1/2");
+
+    counter.dispatchEvent(new Event("click"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    assert.deepEqual(cleaned, [0]);
+    assert.deepEqual(seenPages, [0, 1]);
+    assert.equal(custom.hidden, false);
+    assert.equal(counter.hidden, false);
+    assert.equal(pageNumber.textContent, "2/2");
+
+    engine.dismiss();
+    assert.deepEqual(cleaned, [0, 1]);
+  } finally {
+    restore();
+  }
+});
+
 test("visible previews capture Ctrl/Meta wheel events away from the artwork", async () => {
   const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
   try {

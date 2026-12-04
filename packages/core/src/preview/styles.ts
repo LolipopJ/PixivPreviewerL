@@ -11,7 +11,7 @@ export const previewStyle = `
   }
   .hover-preview.interactive { pointer-events: auto; }
   .preview-stage, .preview-custom { width: 100%; height: 100%; }
-  .preview-stage > img, .preview-custom > canvas {
+  .preview-stage > img, .preview-custom > canvas, .preview-custom > video {
     display: block;
     width: 100%;
     height: 100%;

@@ -1,25 +1,8 @@
 import { addShadowStyle } from "@previewer/core/infra/dom";
 
-const hostStyle = `
-  :host {
-    all: initial !important;
-    display: block !important;
-    position: fixed !important;
-    inset: 0 !important;
-    z-index: 2147483647 !important;
-    pointer-events: none !important;
-    color-scheme: inherit !important;
-    font: inherit !important;
-  }
+const dockButtonStyle = `
   [hidden] { display: none !important; }
-  .dock {
-    position: fixed;
-    right: var(--dock-right, 28px);
-    bottom: var(--dock-bottom, 96px);
-    z-index: 10000;
-    display: flex;
-    flex-direction: var(--dock-direction, column);
-  }
+  .dock { display: flex; flex-direction: var(--dock-direction, column); }
   .dock-button {
     position: relative; box-sizing: border-box; display: flex;
     align-items: center; justify-content: center; width: 48px; height: 48px;
@@ -39,9 +22,42 @@ const hostStyle = `
   }
 `;
 
+const pageHostStyle = `
+  :host {
+    all: initial !important;
+    display: block !important;
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 2147483647 !important;
+    pointer-events: none !important;
+    color-scheme: inherit !important;
+    font: inherit !important;
+  }
+  ${dockButtonStyle}
+  .dock {
+    position: fixed;
+    right: var(--dock-right, 28px);
+    bottom: var(--dock-bottom, 96px);
+    z-index: 10000;
+  }
+`;
+
+const inlineDockStyle = `
+  :host {
+    all: initial;
+    display: block;
+    color-scheme: inherit;
+    font: inherit;
+  }
+  ${dockButtonStyle}
+  .dock { position: relative; }
+`;
+
 export interface UiHostOptions {
   dockDirection?: "horizontal" | "vertical";
   dockOffset?: { right?: number; bottom?: number };
+  /** 把共用按钮挂到站点原生栏中的元素自己的 Shadow DOM，而不是固定右下角。 */
+  dockMount?: HTMLElement;
 }
 
 export type DockButtonIcon = string | { html: string };
@@ -53,6 +69,8 @@ export function labelButton(button: HTMLButtonElement, label: string) {
 
 export interface UiHost {
   root: ShadowRoot;
+  /** 实际按钮所在的 Shadow DOM；内联挂载时与 `root` 不同。 */
+  dockRoot: ShadowRoot;
   addDockButton(label: string, icon: DockButtonIcon): HTMLButtonElement;
 }
 
@@ -86,12 +104,22 @@ export function createUiHost(
       options.dockOffset.bottom + "px"
     );
   }
-  addShadowStyle(root, hostStyle);
-  root.append(dock);
+  addShadowStyle(root, pageHostStyle);
+  let dockRoot = root;
+  if (options.dockMount) {
+    dockRoot =
+      options.dockMount.shadowRoot ??
+      options.dockMount.attachShadow({ mode: "open" });
+    addShadowStyle(dockRoot, inlineDockStyle);
+    dockRoot.append(dock);
+  } else {
+    root.append(dock);
+  }
   doc.body.append(element);
 
   const host = {
     root,
+    dockRoot,
     addDockButton(label: string, icon: DockButtonIcon) {
       const button = doc.createElement("button");
       button.type = "button";

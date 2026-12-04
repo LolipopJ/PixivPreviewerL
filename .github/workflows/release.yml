@@ -9,6 +9,7 @@ on:
         options:
           - pixiv
           - x
+          - weibo
       version:
         description: "Release version (e.g. 1.10.3 or v1.10.3)"
         required: true

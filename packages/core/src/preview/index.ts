@@ -144,6 +144,8 @@ export interface PreviewGallery<Context = unknown> {
   context?: Context;
   /** 自定义媒体没有分页图片时，为下载按钮提供当前下载项。 */
   resolveDownloadItem?: () => Promise<PreviewGalleryItem | null>;
+  /** 自定义媒体显示时保留页码与翻页，适用于页内播放的多图画廊。 */
+  customMediaPaging?: boolean;
 }
 
 export interface PreviewMediaAction {
@@ -200,6 +202,8 @@ export interface PreviewAdapter<
     gallery: PreviewGallery<Context>;
     container: HTMLElement;
     meta?: PreviewMeta | null;
+    /** 当前画廊页的从 0 开始的索引。 */
+    pageIndex: number;
     signal: AbortSignal;
     onReady: (width: number, height: number) => void;
     onError: () => void;
@@ -699,9 +703,11 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   }
 
   function updateMediaControls() {
-    const hidden = !custom.hidden;
+    const customVisible = !custom.hidden;
+    const keepPaging =
+      customVisible && session?.gallery.customMediaPaging === true;
     const items = session?.gallery.items.length ?? 0;
-    counter.hidden = hidden || items < 2;
+    counter.hidden = (customVisible && !keepPaging) || items < 2;
     download.hidden = !hasDownloadTarget();
   }
 
@@ -839,6 +845,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       gallery: current.gallery,
       container: custom,
       meta: current.meta,
+      pageIndex: current.requestedIndex,
       signal,
       setActions(actions) {
         if (signal.aborted || stopped) return;
@@ -948,7 +955,8 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   }
 
   function turn(direction: number) {
-    if (!session || !custom.hidden || session.gallery.items.length < 2) return;
+    if (!session || session.gallery.items.length < 2) return;
+    if (!custom.hidden && !session.gallery.customMediaPaging) return;
     const length = session.gallery.items.length;
     session.requestedIndex =
       (session.requestedIndex + direction + length) % length;
