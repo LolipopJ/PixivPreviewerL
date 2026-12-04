@@ -1,36 +1,49 @@
 // ==UserScript==
-// @name         WeiboPreviewer
-// @namespace    https://github.com/LolipopJ/PixivPreviewerL
-// @version      0.1.0
-// @description  Hover to preview and download original photos on Weibo.
-// @description:zh-CN  悬浮预览并下载微博原图。
-// @author       LolipopJ
-// @license      GPL-3.0-only
-// @homepageURL  https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/weibo
-// @supportURL   https://github.com/LolipopJ/PixivPreviewerL/issues
-// @icon         https://weibo.com/favicon.ico
-// @compatible   chrome 107+
-// @updateURL    https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/weibo/dist/weibo-previewer.user.js
-// @downloadURL  https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/weibo/dist/weibo-previewer.user.js
-// @match        https://weibo.com/*
-// @match        https://www.weibo.com/*
-// @run-at       document-start
+// @name                Weibo Previewer
+// @name:zh-CN          微博图片预览器
+// @name:zh-TW          微博圖片預覽器
+// @name:ja             Weibo Previewer
+// @name:ko             Weibo Previewer
+// @name:ru             Weibo Previewer
+// @name:de             Weibo Previewer
+// @name:fr             Weibo Previewer
+// @namespace           https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/weibo
+// @version             0.1.0
+// @description         Hover to preview and download original photos on Weibo.
+// @description:zh-CN   悬浮预览并下载微博原图。
+// @description:zh-TW   懸浮預覽並下載微博原圖。
+// @description:ja      Weibo の投稿写真をホバーでプレビューし、原寸画像をダウンロード。
+// @description:ko      Weibo 게시물 사진을 마우스 오버로 미리보고 원본 이미지를 다운로드합니다.
+// @description:ru      Предпросмотр и скачивание оригинальных фото из постов Weibo при наведении.
+// @description:de      Fotos aus Weibo-Beiträgen per Hover ansehen und im Original herunterladen.
+// @description:fr      Aperçu et téléchargement des photos originales des posts Weibo au survol.
+// @author              LolipopJ
+// @license             GPL-3.0-only
+// @homepageURL         https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/weibo
+// @supportURL          https://github.com/LolipopJ/PixivPreviewerL/issues
+// @icon                https://weibo.com/favicon.ico
+// @compatible          chrome 107+
+// @updateURL           https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/weibo/dist/weibo-previewer.user.js
+// @downloadURL         https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/weibo/dist/weibo-previewer.user.js
+// @match               https://weibo.com/*
+// @match               https://www.weibo.com/*
+// @run-at              document-start
 // @noframes
-// @grant        unsafeWindow
-// @grant        window.onurlchange
-// @grant        GM_registerMenuCommand
-// @grant        GM_getValues
-// @grant        GM_setValues
-// @grant        GM_addValueChangeListener
-// @grant        GM_listValues
-// @grant        GM_deleteValues
-// @grant        GM_xmlhttpRequest
-// @grant        GM_download
-// @connect      sinaimg.cn
-// @connect      sina.cn
-// @connect      weibo.com
-// @connect      weibo.cn
-// @connect      weibocdn.com
+// @grant               unsafeWindow
+// @grant               window.onurlchange
+// @grant               GM_registerMenuCommand
+// @grant               GM_getValues
+// @grant               GM_setValues
+// @grant               GM_addValueChangeListener
+// @grant               GM_listValues
+// @grant               GM_deleteValues
+// @grant               GM_xmlhttpRequest
+// @grant               GM_download
+// @connect             sinaimg.cn
+// @connect             sina.cn
+// @connect             weibo.com
+// @connect             weibo.cn
+// @connect             weibocdn.com
 // ==/UserScript==
 
 // ../../packages/core/src/infra/request.ts
@@ -1090,158 +1103,664 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 	translate();
 }
 
-// ../../packages/core/src/i18n/index.ts
-const messages = {
-	en: {
-		settings: "Settings",
-		general: "General",
-		preview: "Preview",
-		advanced: "Advanced settings",
-		language: "Language",
-		auto: "Use page language",
-		enablePreview: "Enable previews",
-		hoverDelay: "Hover delay",
-		holdDelay: "Long-press duration",
-		overlayDelay: "Page loading bar delay",
-		downloadNoticeMs: "Download message duration",
-		favorite: "Favorite",
-		showFavoriteCount: "Show favorite count",
-		tags: "Tags",
-		hideFavorited: "Hide favorites",
-		downloads: "Downloads",
-		download: "Download original",
-		backToTop: "Back to top",
-		previous: "Previous image",
-		next: "Next image",
-		close: "Close",
-		save: "Save",
-		saved: "Settings saved.",
-		restore: "Restore default",
-		restoreAll: "Restore all defaults",
-		undo: "Undo edit",
-		unlimited: "Unlimited",
-		invalid: "Enter a value within the permitted range.",
-		errRequired: "Enter a value.",
-		errNumber: "Enter a valid, finite number.",
-		errInteger: "Enter a whole number.",
-		errPositive: "Must be greater than 0.",
-		errNonNegative: "Must be 0 or greater.",
-		errMin: "Must be at least %1.",
-		errMax: "Must be at most %1.",
-		errOption: "Choose a valid option.",
-		saveFailed: "Settings could not be saved.",
-		loading: "Loading…",
-		downloaded: "Saved",
-		downloading: "Downloading",
-		downloadingHere: "Downloading %1",
-		downloadingElsewhere: "Downloading in another tab %1",
-		failed: "Failed",
-		interrupted: "Interrupted",
-		cancelled: "Cancelled",
-		timeout: "Timed out",
-		completed: "Completed",
-		retryable: "Needs attention",
-		cancel: "Cancel",
-		retry: "Retry",
-		remove: "Remove",
-		clearCompleted: "Clear completed",
-		retryAll: "Retry all",
-		clearRetryable: "Dismiss all",
-		noDownloads: "No downloads yet",
-		restoreField: "Restore default for %1",
-		undoField: "Undo changes to %1",
-		confirmDiscard: "You have unsaved changes. Close and discard them?",
-		validationFailed: "Check the value for %1 (%2)",
-		closeDownloads: "Close download history",
-		clearCompletedHelp: "Clear completed download records",
-		retryFailed: "Retry all failed downloads",
-		moreActions: "More actions",
-		clearRetryableHelp: "Dismiss all pending retry records",
-		downloadList: "Image downloads",
-		downloadSummary: "%1 downloading · %2 completed · %3 awaiting retry",
-		downloadProgress: "Download progress for %1",
-		abortDownload: "Stop downloading %1",
-		retryDownload: "Retry downloading %1",
-		removeDownload: "Remove the record for %1",
-		downloadFailed: "Download failed: %1",
-		downloadNetworkError: "Network error"
-	},
-	"zh-CN": {
-		settings: "设置",
-		general: "常规",
-		preview: "预览",
-		advanced: "高级设置",
-		language: "语言",
-		auto: "跟随页面语言",
-		enablePreview: "启用预览",
-		hoverDelay: "悬停延迟",
-		holdDelay: "长按时长",
-		overlayDelay: "翻页加载进度条延迟",
-		downloadNoticeMs: "下载提示时长",
-		favorite: "收藏",
-		showFavoriteCount: "显示收藏数",
-		tags: "标签",
-		hideFavorited: "过滤已收藏",
-		downloads: "下载管理",
-		download: "原图",
-		backToTop: "回到顶部",
-		previous: "上一张",
-		next: "下一张",
-		close: "关闭",
-		save: "保存",
-		saved: "设置已保存。",
-		restore: "恢复默认",
-		restoreAll: "全部恢复默认",
-		undo: "撤销修改",
-		unlimited: "不限",
-		invalid: "请输入有效范围内的值。",
-		errRequired: "请输入数值，不能为空。",
-		errNumber: "请输入有效的有限数值。",
-		errInteger: "必须为整数。",
-		errPositive: "必须大于 0。",
-		errNonNegative: "不能小于 0。",
-		errMin: "不能小于 %1。",
-		errMax: "不能大于 %1。",
-		errOption: "请选择有效的选项。",
-		saveFailed: "设置保存失败。",
-		loading: "正在加载…",
-		downloaded: "已保存",
-		downloading: "下载中",
-		downloadingHere: "下载中 %1",
-		downloadingElsewhere: "其他标签页下载中 %1",
-		failed: "失败",
-		interrupted: "中断",
-		cancelled: "已取消",
-		timeout: "下载超时",
-		completed: "已完成",
-		retryable: "待处理",
-		cancel: "取消",
-		retry: "重试",
-		remove: "移除",
-		clearCompleted: "清除已完成",
-		retryAll: "全部重试",
-		clearRetryable: "忽略待重试项",
-		noDownloads: "暂无下载。",
-		restoreField: "将%1恢复默认",
-		undoField: "撤销对%1的修改",
-		confirmDiscard: "有未保存的修改。关闭并放弃这些修改吗？",
-		validationFailed: "请检查%1的值（%2）",
-		closeDownloads: "关闭下载记录",
-		clearCompletedHelp: "清除已完成的下载记录",
-		retryFailed: "重试所有失败的下载",
-		moreActions: "更多操作",
-		clearRetryableHelp: "忽略所有待重试的记录",
-		downloadList: "图片下载列表",
-		downloadSummary: "%1 项下载中 · %2 项已完成 · %3 项待重试",
-		downloadProgress: "%1 的下载进度",
-		abortDownload: "停止下载 %1",
-		retryDownload: "重试下载 %1",
-		removeDownload: "移除 %1 的记录",
-		downloadFailed: "下载失败：%1",
-		downloadNetworkError: "网络错误"
-	}
+// ../../packages/core/src/i18n/messages/de.ts
+var de_default$1 = {
+	settings: "Einstellungen",
+	general: "Allgemein",
+	preview: "Vorschau",
+	advanced: "Erweiterte Einstellungen",
+	language: "Sprache",
+	auto: "Seitensprache folgen",
+	enablePreview: "Vorschau aktivieren",
+	hoverDelay: "Hover-Verzögerung",
+	holdDelay: "Dauer des Langdrucks",
+	overlayDelay: "Verzögerung der Ladeanzeige",
+	downloadNoticeMs: "Anzeigedauer der Download-Meldung",
+	favorite: "Favorit",
+	showFavoriteCount: "Favoritenzahl anzeigen",
+	tags: "Tags",
+	hideFavorited: "Favoriten ausblenden",
+	downloads: "Downloads",
+	download: "Original herunterladen",
+	backToTop: "Nach oben",
+	previous: "Vorheriges Bild",
+	next: "Nächstes Bild",
+	close: "Schließen",
+	save: "Speichern",
+	saved: "Einstellungen gespeichert.",
+	restore: "Standard",
+	restoreAll: "Alle zurücksetzen",
+	undo: "Änderung verwerfen",
+	unlimited: "Unbegrenzt",
+	invalid: "Gültige Option wählen.",
+	errRequired: "Wert eingeben.",
+	errNumber: "Gültige endliche Zahl eingeben.",
+	errInteger: "Ganze Zahl eingeben.",
+	errPositive: "Muss größer als 0 sein.",
+	errNonNegative: "Muss mindestens 0 sein.",
+	errMin: "Muss mindestens %1 betragen.",
+	errMax: "Darf höchstens %1 betragen.",
+	errOption: "Gültige Option wählen.",
+	saveFailed: "Einstellungen konnten nicht gespeichert werden.",
+	loading: "Wird geladen…",
+	downloaded: "Gespeichert",
+	downloading: "Wird geladen",
+	downloadingHere: "Wird geladen %1",
+	downloadingElsewhere: "Lädt in anderem Tab %1",
+	failed: "Fehlgeschlagen",
+	interrupted: "Unterbrochen",
+	cancelled: "Abgebrochen",
+	timeout: "Zeitüberschreitung beim Download",
+	completed: "Abgeschlossen",
+	retryable: "Ausstehend",
+	cancel: "Abbrechen",
+	retry: "Wiederholen",
+	remove: "Entfernen",
+	clearCompleted: "Abgeschlossene leeren",
+	retryAll: "Alle wiederholen",
+	clearRetryable: "Ausstehende verwerfen",
+	noDownloads: "Noch keine Downloads.",
+	restoreField: "Standard für %1 wiederherstellen",
+	undoField: "Änderungen an %1 verwerfen",
+	confirmDiscard: "Es gibt ungespeicherte Änderungen. Schließen und Änderungen verwerfen?",
+	validationFailed: "Ungültiger Wert für %1 (%2)",
+	closeDownloads: "Download-Verlauf schließen",
+	clearCompletedHelp: "Abgeschlossene Download-Einträge entfernen",
+	retryFailed: "Fehlgeschlagene Downloads wiederholen",
+	moreActions: "Weitere Aktionen",
+	clearRetryableHelp: "Alle ausstehenden Download-Einträge entfernen",
+	downloadList: "Bild-Downloads",
+	downloadSummary: "%1 aktiv · %2 abgeschlossen · %3 ausstehend",
+	downloadProgress: "Download-Fortschritt für %1",
+	abortDownload: "Download von %1 abbrechen",
+	retryDownload: "Download von %1 wiederholen",
+	removeDownload: "Eintrag für %1 entfernen",
+	downloadFailed: "Download fehlgeschlagen: %1",
+	downloadNetworkError: "Netzwerkfehler"
 };
-function resolveLanguage(choice, page, supported = Object.keys(messages)) {
+
+// ../../packages/core/src/i18n/messages/en.ts
+var en_default$1 = {
+	settings: "Settings",
+	general: "General",
+	preview: "Preview",
+	advanced: "Advanced settings",
+	language: "Language",
+	auto: "Use page language",
+	enablePreview: "Enable previews",
+	hoverDelay: "Hover delay",
+	holdDelay: "Long-press duration",
+	overlayDelay: "Page loading bar delay",
+	downloadNoticeMs: "Download message duration",
+	favorite: "Favorite",
+	showFavoriteCount: "Show favorite count",
+	tags: "Tags",
+	hideFavorited: "Hide favorites",
+	downloads: "Downloads",
+	download: "Download original",
+	backToTop: "Back to top",
+	previous: "Previous image",
+	next: "Next image",
+	close: "Close",
+	save: "Save",
+	saved: "Settings saved.",
+	restore: "Restore default",
+	restoreAll: "Restore all defaults",
+	undo: "Undo edit",
+	unlimited: "Unlimited",
+	invalid: "Enter a value within the permitted range.",
+	errRequired: "Enter a value.",
+	errNumber: "Enter a valid, finite number.",
+	errInteger: "Enter a whole number.",
+	errPositive: "Must be greater than 0.",
+	errNonNegative: "Must be 0 or greater.",
+	errMin: "Must be at least %1.",
+	errMax: "Must be at most %1.",
+	errOption: "Choose a valid option.",
+	saveFailed: "Settings could not be saved.",
+	loading: "Loading…",
+	downloaded: "Saved",
+	downloading: "Downloading",
+	downloadingHere: "Downloading %1",
+	downloadingElsewhere: "Downloading in another tab %1",
+	failed: "Failed",
+	interrupted: "Interrupted",
+	cancelled: "Cancelled",
+	timeout: "Timed out",
+	completed: "Completed",
+	retryable: "Needs attention",
+	cancel: "Cancel",
+	retry: "Retry",
+	remove: "Remove",
+	clearCompleted: "Clear completed",
+	retryAll: "Retry all",
+	clearRetryable: "Dismiss all",
+	noDownloads: "No downloads yet",
+	restoreField: "Restore default for %1",
+	undoField: "Undo changes to %1",
+	confirmDiscard: "You have unsaved changes. Close and discard them?",
+	validationFailed: "Check the value for %1 (%2)",
+	closeDownloads: "Close download history",
+	clearCompletedHelp: "Clear completed download records",
+	retryFailed: "Retry all failed downloads",
+	moreActions: "More actions",
+	clearRetryableHelp: "Dismiss all pending retry records",
+	downloadList: "Image downloads",
+	downloadSummary: "%1 downloading · %2 completed · %3 awaiting retry",
+	downloadProgress: "Download progress for %1",
+	abortDownload: "Stop downloading %1",
+	retryDownload: "Retry downloading %1",
+	removeDownload: "Remove the record for %1",
+	downloadFailed: "Download failed: %1",
+	downloadNetworkError: "Network error"
+};
+
+// ../../packages/core/src/i18n/messages/fr.ts
+var fr_default$1 = {
+	settings: "Paramètres",
+	general: "Général",
+	preview: "Aperçu",
+	advanced: "Paramètres avancés",
+	language: "Langue",
+	auto: "Suivre la langue de la page",
+	enablePreview: "Activer les aperçus",
+	hoverDelay: "Délai au survol",
+	holdDelay: "Durée de l'appui long",
+	overlayDelay: "Délai de l'indicateur de chargement de page",
+	downloadNoticeMs: "Durée du message de téléchargement",
+	favorite: "Favori",
+	showFavoriteCount: "Afficher le nombre de favoris",
+	tags: "Tags",
+	hideFavorited: "Masquer les favoris",
+	downloads: "Téléchargements",
+	download: "Télécharger l'original",
+	backToTop: "Haut de page",
+	previous: "Image précédente",
+	next: "Image suivante",
+	close: "Fermer",
+	save: "Enregistrer",
+	saved: "Paramètres enregistrés.",
+	restore: "Par défaut",
+	restoreAll: "Tout réinitialiser",
+	undo: "Annuler la modification",
+	unlimited: "Illimité",
+	invalid: "Choisissez une option valide.",
+	errRequired: "Saisissez une valeur.",
+	errNumber: "Saisissez un nombre fini valide.",
+	errInteger: "Saisissez un nombre entier.",
+	errPositive: "Doit être supérieur à 0.",
+	errNonNegative: "Doit être supérieur ou égal à 0.",
+	errMin: "Doit être d'au moins %1.",
+	errMax: "Doit être d'au plus %1.",
+	errOption: "Choisissez une option valide.",
+	saveFailed: "Impossible d'enregistrer les paramètres.",
+	loading: "Chargement…",
+	downloaded: "Enregistré",
+	downloading: "Téléchargement",
+	downloadingHere: "Téléchargement %1",
+	downloadingElsewhere: "Téléchargement dans un autre onglet %1",
+	failed: "Échec",
+	interrupted: "Interrompu",
+	cancelled: "Annulé",
+	timeout: "Délai de téléchargement dépassé",
+	completed: "Terminé",
+	retryable: "À vérifier",
+	cancel: "Annuler",
+	retry: "Réessayer",
+	remove: "Supprimer",
+	clearCompleted: "Effacer les terminés",
+	retryAll: "Tout réessayer",
+	clearRetryable: "Ignorer les reprises",
+	noDownloads: "Aucun téléchargement pour le moment.",
+	restoreField: "Rétablir la valeur par défaut de %1",
+	undoField: "Annuler les modifications de %1",
+	confirmDiscard: "Vous avez des modifications non enregistrées. Fermer et les ignorer ?",
+	validationFailed: "Vérifiez la valeur de %1 (%2)",
+	closeDownloads: "Fermer l'historique des téléchargements",
+	clearCompletedHelp: "Effacer les téléchargements terminés",
+	retryFailed: "Réessayer les téléchargements échoués",
+	moreActions: "Plus d'actions",
+	clearRetryableHelp: "Supprimer toutes les reprises en attente",
+	downloadList: "Téléchargements d'images",
+	downloadSummary: "%1 en cours · %2 terminé(s) · %3 en attente",
+	downloadProgress: "Progression du téléchargement pour %1",
+	abortDownload: "Arrêter le téléchargement de %1",
+	retryDownload: "Réessayer le téléchargement de %1",
+	removeDownload: "Supprimer l'entrée pour %1",
+	downloadFailed: "Échec du téléchargement : %1",
+	downloadNetworkError: "Erreur réseau"
+};
+
+// ../../packages/core/src/i18n/messages/ja.ts
+var ja_default$1 = {
+	settings: "設定",
+	general: "一般",
+	preview: "プレビュー",
+	advanced: "詳細設定",
+	language: "表示言語",
+	auto: "ページの言語に従う",
+	enablePreview: "プレビューを有効にする",
+	hoverDelay: "ホバー時の待ち時間",
+	holdDelay: "長押し時間",
+	overlayDelay: "ページ読み込みインジケーターの待ち時間",
+	downloadNoticeMs: "ダウンロード通知の表示時間",
+	favorite: "お気に入り",
+	showFavoriteCount: "お気に入り数を表示",
+	tags: "タグ",
+	hideFavorited: "お気に入りを非表示",
+	downloads: "ダウンロード",
+	download: "オリジナルをダウンロード",
+	backToTop: "トップへ戻る",
+	previous: "前の画像",
+	next: "次の画像",
+	close: "閉じる",
+	save: "保存",
+	saved: "設定を保存しました。",
+	restore: "初期値に戻す",
+	restoreAll: "すべて初期値に戻す",
+	undo: "変更前に戻す",
+	unlimited: "無制限",
+	invalid: "有効な項目を選択してください。",
+	errRequired: "値を入力してください。",
+	errNumber: "有限の数値を入力してください。",
+	errInteger: "整数を入力してください。",
+	errPositive: "0 より大きい値を入力してください。",
+	errNonNegative: "0 以上の値を入力してください。",
+	errMin: "%1 以上にしてください。",
+	errMax: "%1 以下にしてください。",
+	errOption: "有効な項目を選択してください。",
+	saveFailed: "設定を保存できませんでした。",
+	loading: "読み込み中…",
+	downloaded: "保存済み",
+	downloading: "ダウンロード中",
+	downloadingHere: "ダウンロード中 %1",
+	downloadingElsewhere: "別のタブでダウンロード中 %1",
+	failed: "失敗しました",
+	interrupted: "中断",
+	cancelled: "キャンセル済み",
+	timeout: "ダウンロードがタイムアウトしました",
+	completed: "完了",
+	retryable: "要確認",
+	cancel: "キャンセル",
+	retry: "再試行",
+	remove: "削除",
+	clearCompleted: "完了した履歴を消去",
+	retryAll: "すべて再試行",
+	clearRetryable: "再試行待ちをすべて消去",
+	noDownloads: "ダウンロード履歴はありません。",
+	restoreField: "%1 を初期値に戻す",
+	undoField: "%1 を変更前に戻す",
+	confirmDiscard: "未保存の変更があります。変更を破棄して閉じますか？",
+	validationFailed: "%1 の値を確認してください（%2）",
+	closeDownloads: "ダウンロード履歴を閉じる",
+	clearCompletedHelp: "完了したダウンロードの履歴を消去",
+	retryFailed: "失敗したダウンロードをすべて再試行",
+	moreActions: "その他の操作",
+	clearRetryableHelp: "再試行待ちの履歴をすべて消去",
+	downloadList: "画像ダウンロード一覧",
+	downloadSummary: "ダウンロード中 %1 件 · 完了 %2 件 · 再試行待ち %3 件",
+	downloadProgress: "%1 のダウンロード進捗",
+	abortDownload: "%1 のダウンロードを中止",
+	retryDownload: "%1 のダウンロードを再試行",
+	removeDownload: "%1 の履歴を削除",
+	downloadFailed: "ダウンロードに失敗しました（%1）",
+	downloadNetworkError: "ネットワークエラー"
+};
+
+// ../../packages/core/src/i18n/messages/ko.ts
+var ko_default$1 = {
+	settings: "설정",
+	general: "일반",
+	preview: "미리보기",
+	advanced: "고급 설정",
+	language: "표시 언어",
+	auto: "페이지 언어 따르기",
+	enablePreview: "미리보기 사용",
+	hoverDelay: "마우스 오버 대기 시간",
+	holdDelay: "길게 누르기 시간",
+	overlayDelay: "페이지 로딩 표시 대기 시간",
+	downloadNoticeMs: "다운로드 알림 표시 시간",
+	favorite: "즐겨찾기",
+	showFavoriteCount: "즐겨찾기 수 표시",
+	tags: "태그",
+	hideFavorited: "즐겨찾기 숨기기",
+	downloads: "다운로드",
+	download: "원본 다운로드",
+	backToTop: "맨 위로",
+	previous: "이전 이미지",
+	next: "다음 이미지",
+	close: "닫기",
+	save: "저장",
+	saved: "설정을 저장했습니다.",
+	restore: "기본값으로 되돌리기",
+	restoreAll: "모든 설정을 기본값으로 되돌리기",
+	undo: "변경 전으로 되돌리기",
+	unlimited: "무제한",
+	invalid: "올바른 옵션을 선택해 주세요.",
+	errRequired: "값을 입력해 주세요.",
+	errNumber: "유효한 유한수를 입력해 주세요.",
+	errInteger: "정수를 입력해 주세요.",
+	errPositive: "0보다 커야 합니다.",
+	errNonNegative: "0 이상이어야 합니다.",
+	errMin: "%1 이상이어야 합니다.",
+	errMax: "%1 이하여야 합니다.",
+	errOption: "올바른 옵션을 선택해 주세요.",
+	saveFailed: "설정을 저장하지 못했습니다.",
+	loading: "불러오는 중…",
+	downloaded: "저장됨",
+	downloading: "다운로드 중",
+	downloadingHere: "다운로드 중 %1",
+	downloadingElsewhere: "다른 탭에서 다운로드 중 %1",
+	failed: "실패",
+	interrupted: "중단됨",
+	cancelled: "취소됨",
+	timeout: "다운로드 시간이 초과되었습니다",
+	completed: "완료됨",
+	retryable: "확인 필요",
+	cancel: "취소",
+	retry: "다시 시도",
+	remove: "제거",
+	clearCompleted: "완료된 기록 지우기",
+	retryAll: "모두 다시 시도",
+	clearRetryable: "재시도 대기 모두 지우기",
+	noDownloads: "다운로드 기록이 없습니다.",
+	restoreField: "%1 기본값으로 되돌리기",
+	undoField: "%1 변경 전으로 되돌리기",
+	confirmDiscard: "저장하지 않은 변경 사항이 있습니다. 변경 사항을 버리고 닫을까요?",
+	validationFailed: "%1 값을 확인해 주세요(%2)",
+	closeDownloads: "다운로드 기록 닫기",
+	clearCompletedHelp: "완료된 다운로드 기록 지우기",
+	retryFailed: "실패한 다운로드 모두 다시 시도",
+	moreActions: "추가 작업",
+	clearRetryableHelp: "재시도 대기 기록 모두 지우기",
+	downloadList: "이미지 다운로드 목록",
+	downloadSummary: "다운로드 중 %1개 · 완료 %2개 · 재시도 대기 %3개",
+	downloadProgress: "%1 다운로드 진행률",
+	abortDownload: "%1 다운로드 중지",
+	retryDownload: "%1 다운로드 다시 시도",
+	removeDownload: "%1 기록 삭제",
+	downloadFailed: "다운로드 실패: %1",
+	downloadNetworkError: "네트워크 오류"
+};
+
+// ../../packages/core/src/i18n/messages/ru.ts
+var ru_default$1 = {
+	settings: "Настройки",
+	general: "Общие",
+	preview: "Предпросмотр",
+	advanced: "Расширенные настройки",
+	language: "Язык интерфейса",
+	auto: "Как на странице",
+	enablePreview: "Включить предпросмотр",
+	hoverDelay: "Задержка при наведении",
+	holdDelay: "Длительность удержания",
+	overlayDelay: "Задержка индикатора загрузки страницы",
+	downloadNoticeMs: "Длительность уведомления о загрузке",
+	favorite: "Избранное",
+	showFavoriteCount: "Показывать число добавлений в избранное",
+	tags: "Теги",
+	hideFavorited: "Скрыть избранное",
+	downloads: "Загрузки",
+	download: "Скачать оригинал",
+	backToTop: "Наверх",
+	previous: "Предыдущее изображение",
+	next: "Следующее изображение",
+	close: "Закрыть",
+	save: "Сохранить",
+	saved: "Настройки сохранены.",
+	restore: "По умолчанию",
+	restoreAll: "Сбросить всё",
+	undo: "Отменить изменение",
+	unlimited: "Без ограничений",
+	invalid: "Выберите допустимый вариант.",
+	errRequired: "Введите значение.",
+	errNumber: "Введите корректное конечное число.",
+	errInteger: "Введите целое число.",
+	errPositive: "Должно быть больше 0.",
+	errNonNegative: "Не может быть меньше 0.",
+	errMin: "Не может быть меньше %1.",
+	errMax: "Не может быть больше %1.",
+	errOption: "Выберите допустимый вариант.",
+	saveFailed: "Не удалось сохранить настройки.",
+	loading: "Загрузка…",
+	downloaded: "Сохранено",
+	downloading: "Загрузка",
+	downloadingHere: "Загрузка %1",
+	downloadingElsewhere: "Загрузка в другой вкладке %1",
+	failed: "Ошибка",
+	interrupted: "Прервано",
+	cancelled: "Отменено",
+	timeout: "Превышено время ожидания",
+	completed: "Завершено",
+	retryable: "Требует внимания",
+	cancel: "Отмена",
+	retry: "Повторить",
+	remove: "Удалить",
+	clearCompleted: "Очистить завершённые",
+	retryAll: "Повторить все",
+	clearRetryable: "Скрыть ожидающие повтора",
+	noDownloads: "Загрузок пока нет.",
+	restoreField: "Сбросить «%1» по умолчанию",
+	undoField: "Отменить изменения для «%1»",
+	confirmDiscard: "Есть несохранённые изменения. Закрыть и отменить их?",
+	validationFailed: "Проверьте значение «%1» (%2)",
+	closeDownloads: "Закрыть историю загрузок",
+	clearCompletedHelp: "Удалить записи о завершённых загрузках",
+	retryFailed: "Повторить неудачные загрузки",
+	moreActions: "Другие действия",
+	clearRetryableHelp: "Удалить все записи, ожидающие повтора",
+	downloadList: "Список загрузок изображений",
+	downloadSummary: "Загружается: %1 · Завершено: %2 · Ожидают повтора: %3",
+	downloadProgress: "Прогресс загрузки %1",
+	abortDownload: "Остановить загрузку %1",
+	retryDownload: "Повторить загрузку %1",
+	removeDownload: "Удалить запись %1",
+	downloadFailed: "Ошибка загрузки: %1",
+	downloadNetworkError: "Ошибка сети"
+};
+
+// ../../packages/core/src/i18n/messages/zh-cn.ts
+var zh_cn_default$1 = {
+	settings: "设置",
+	general: "常规",
+	preview: "预览",
+	advanced: "高级设置",
+	language: "语言",
+	auto: "跟随页面语言",
+	enablePreview: "启用预览",
+	hoverDelay: "悬停延迟",
+	holdDelay: "长按时长",
+	overlayDelay: "翻页加载进度条延迟",
+	downloadNoticeMs: "下载提示时长",
+	favorite: "收藏",
+	showFavoriteCount: "显示收藏数",
+	tags: "标签",
+	hideFavorited: "过滤已收藏",
+	downloads: "下载管理",
+	download: "原图",
+	backToTop: "回到顶部",
+	previous: "上一张",
+	next: "下一张",
+	close: "关闭",
+	save: "保存",
+	saved: "设置已保存。",
+	restore: "恢复默认",
+	restoreAll: "全部恢复默认",
+	undo: "撤销修改",
+	unlimited: "不限",
+	invalid: "请输入有效范围内的值。",
+	errRequired: "请输入数值，不能为空。",
+	errNumber: "请输入有效的有限数值。",
+	errInteger: "必须为整数。",
+	errPositive: "必须大于 0。",
+	errNonNegative: "不能小于 0。",
+	errMin: "不能小于 %1。",
+	errMax: "不能大于 %1。",
+	errOption: "请选择有效的选项。",
+	saveFailed: "设置保存失败。",
+	loading: "正在加载…",
+	downloaded: "已保存",
+	downloading: "下载中",
+	downloadingHere: "下载中 %1",
+	downloadingElsewhere: "其他标签页下载中 %1",
+	failed: "失败",
+	interrupted: "中断",
+	cancelled: "已取消",
+	timeout: "下载超时",
+	completed: "已完成",
+	retryable: "待处理",
+	cancel: "取消",
+	retry: "重试",
+	remove: "移除",
+	clearCompleted: "清除已完成",
+	retryAll: "全部重试",
+	clearRetryable: "忽略待重试项",
+	noDownloads: "暂无下载。",
+	restoreField: "将%1恢复默认",
+	undoField: "撤销对%1的修改",
+	confirmDiscard: "有未保存的修改。关闭并放弃这些修改吗？",
+	validationFailed: "请检查%1的值（%2）",
+	closeDownloads: "关闭下载记录",
+	clearCompletedHelp: "清除已完成的下载记录",
+	retryFailed: "重试所有失败的下载",
+	moreActions: "更多操作",
+	clearRetryableHelp: "忽略所有待重试的记录",
+	downloadList: "图片下载列表",
+	downloadSummary: "%1 项下载中 · %2 项已完成 · %3 项待重试",
+	downloadProgress: "%1 的下载进度",
+	abortDownload: "停止下载 %1",
+	retryDownload: "重试下载 %1",
+	removeDownload: "移除 %1 的记录",
+	downloadFailed: "下载失败：%1",
+	downloadNetworkError: "网络错误"
+};
+
+// ../../packages/core/src/i18n/messages/zh-tw.ts
+var zh_tw_default$1 = {
+	settings: "設定",
+	general: "一般",
+	preview: "預覽",
+	advanced: "進階設定",
+	language: "介面語言",
+	auto: "跟隨頁面語言",
+	enablePreview: "啟用預覽",
+	hoverDelay: "懸停延遲",
+	holdDelay: "長按時長",
+	overlayDelay: "翻頁載入進度條延遲",
+	downloadNoticeMs: "下載提示時長",
+	favorite: "收藏",
+	showFavoriteCount: "顯示收藏數",
+	tags: "標籤",
+	hideFavorited: "隱藏已收藏",
+	downloads: "下載",
+	download: "下載原圖",
+	backToTop: "回到頂部",
+	previous: "上一張",
+	next: "下一張",
+	close: "關閉",
+	save: "儲存",
+	saved: "設定已儲存。",
+	restore: "還原預設值",
+	restoreAll: "全部還原預設值",
+	undo: "還原至修改前",
+	unlimited: "不限",
+	invalid: "請選擇有效的選項。",
+	errRequired: "請輸入數值，不能為空。",
+	errNumber: "請輸入有效的有限數值。",
+	errInteger: "必須為整數。",
+	errPositive: "必須大於 0。",
+	errNonNegative: "不能小於 0。",
+	errMin: "不能小於 %1。",
+	errMax: "不能大於 %1。",
+	errOption: "請選擇有效的選項。",
+	saveFailed: "設定儲存失敗。",
+	loading: "正在載入…",
+	downloaded: "已儲存",
+	downloading: "下載中",
+	downloadingHere: "下載中 %1",
+	downloadingElsewhere: "其他分頁下載中 %1",
+	failed: "失敗",
+	interrupted: "中斷",
+	cancelled: "已取消",
+	timeout: "下載逾時",
+	completed: "已完成",
+	retryable: "待處理",
+	cancel: "取消",
+	retry: "重試",
+	remove: "移除",
+	clearCompleted: "清除已完成",
+	retryAll: "全部重試",
+	clearRetryable: "忽略待重試項",
+	noDownloads: "尚無下載。",
+	restoreField: "將%1還原預設值",
+	undoField: "復原對%1的修改",
+	confirmDiscard: "有未儲存的修改。關閉並放棄這些修改嗎？",
+	validationFailed: "請檢查%1的值（%2）",
+	closeDownloads: "關閉下載紀錄",
+	clearCompletedHelp: "清除已完成的下載紀錄",
+	retryFailed: "重試所有失敗的下載",
+	moreActions: "更多操作",
+	clearRetryableHelp: "忽略所有待重試的紀錄",
+	downloadList: "圖片下載列表",
+	downloadSummary: "%1 項下載中 · %2 項已完成 · %3 項待重試",
+	downloadProgress: "%1 的下載進度",
+	abortDownload: "停止下載 %1",
+	retryDownload: "重試下載 %1",
+	removeDownload: "移除 %1 的紀錄",
+	downloadFailed: "下載失敗：%1",
+	downloadNetworkError: "網路錯誤"
+};
+
+// ../../packages/core/src/i18n/index.ts
+const messages$1 = {
+	de: de_default$1,
+	en: en_default$1,
+	fr: fr_default$1,
+	ja: ja_default$1,
+	ko: ko_default$1,
+	ru: ru_default$1,
+	"zh-CN": zh_cn_default$1,
+	"zh-TW": zh_tw_default$1
+};
+const languageOptions = [
+	{
+		value: "auto",
+		label: "auto"
+	},
+	{
+		value: "zh-CN",
+		label: "简体中文"
+	},
+	{
+		value: "zh-TW",
+		label: "繁體中文"
+	},
+	{
+		value: "en",
+		label: "English"
+	},
+	{
+		value: "ja",
+		label: "日本語"
+	},
+	{
+		value: "ko",
+		label: "한국어"
+	},
+	{
+		value: "ru",
+		label: "Русский"
+	},
+	{
+		value: "de",
+		label: "Deutsch"
+	},
+	{
+		value: "fr",
+		label: "Français"
+	}
+];
+function resolveLanguage(choice, page, supported = Object.keys(messages$1)) {
 	const requested = (choice === "auto" ? page : choice).trim().toLowerCase().replace(/_/g, "-");
 	if (!requested) return "en";
 	const parts = requested.split("-");
@@ -1258,7 +1777,7 @@ function formatMessage(message, ...values) {
 }
 function createI18n(initial, overrides = {}, getPageLanguage = () => document.documentElement.lang) {
 	let choice = initial;
-	const supported = [.../* @__PURE__ */ new Set([...Object.keys(messages), ...Object.keys(overrides)])];
+	const supported = [.../* @__PURE__ */ new Set([...Object.keys(messages$1), ...Object.keys(overrides)])];
 	let locale = resolveLanguage(choice, getPageLanguage(), supported);
 	const listeners = /* @__PURE__ */ new Set();
 	function refresh() {
@@ -1268,7 +1787,7 @@ function createI18n(initial, overrides = {}, getPageLanguage = () => document.do
 		for (const listener of listeners) listener();
 	}
 	function translate(key) {
-		return overrides[locale]?.[key] ?? messages[locale]?.[key] ?? overrides.en?.[key] ?? messages.en[key] ?? key;
+		return overrides[locale]?.[key] ?? messages$1[locale]?.[key] ?? overrides.en?.[key] ?? messages$1.en[key] ?? key;
 	}
 	return {
 		t: translate,
@@ -3550,6 +4069,66 @@ function findAlbumImages(scope = document) {
 	return Array.from((album ?? scope).querySelectorAll(pictureImageSelector));
 }
 
+// src/i18n/de.ts
+var de_default = {
+	favorite: "Gefällt mir",
+	showFavoriteCount: "Anzahl der Gefällt-mir-Angaben anzeigen"
+};
+
+// src/i18n/en.ts
+var en_default = {
+	favorite: "Like",
+	showFavoriteCount: "Show like count"
+};
+
+// src/i18n/fr.ts
+var fr_default = {
+	favorite: "J'aime",
+	showFavoriteCount: "Afficher le nombre de J'aime"
+};
+
+// src/i18n/ja.ts
+var ja_default = {
+	favorite: "いいね",
+	showFavoriteCount: "いいね数を表示"
+};
+
+// src/i18n/ko.ts
+var ko_default = {
+	favorite: "좋아요",
+	showFavoriteCount: "좋아요 수 표시"
+};
+
+// src/i18n/ru.ts
+var ru_default = {
+	favorite: "Нравится",
+	showFavoriteCount: "Показывать число отметок «Нравится»"
+};
+
+// src/i18n/zh-cn.ts
+var zh_cn_default = {
+	favorite: "点赞",
+	showFavoriteCount: "显示点赞数"
+};
+
+// src/i18n/zh-tw.ts
+var zh_tw_default = {
+	favorite: "點讚",
+	showFavoriteCount: "顯示點讚數"
+};
+
+// src/i18n/index.ts
+const messages = {
+	de: de_default,
+	en: en_default,
+	fr: fr_default,
+	ja: ja_default,
+	ko: ko_default,
+	ru: ru_default,
+	"zh-CN": zh_cn_default,
+	"zh-TW": zh_tw_default
+};
+
 // src/native-dock.ts
 const legacyPanelSelector = ".woo-panel-main[node-type=\"scrollToTop\"], #pl_common_scrollToTop .woo-panel-main, .m-gotop.woo-panel-main";
 const backTopSelector = ".woo-panel-main[class*=\"_backTop_\"], .woo-panel-main[class*=\"_backtop_\"], .woo-panel-main[class*=\"_backTop\"]";
@@ -4088,32 +4667,10 @@ onDomReady(() => {
 		key: "language",
 		kind: "select",
 		defaultValue: "auto",
-		options: [
-			{
-				value: "auto",
-				label: "auto"
-			},
-			{
-				value: "en",
-				label: "English"
-			},
-			{
-				value: "zh-CN",
-				label: "简体中文"
-			}
-		]
+		options: languageOptions
 	}, ...previewSettings]);
 	const settings = createSettingsStore("weibopreviewer", schema);
-	const i18n = createI18n(settings.value.language, {
-		en: {
-			favorite: "Like",
-			showFavoriteCount: "Show like count"
-		},
-		"zh-CN": {
-			favorite: "点赞",
-			showFavoriteCount: "显示点赞数"
-		}
-	});
+	const i18n = createI18n(settings.value.language, messages);
 	settings.subscribe(() => i18n.setLanguage(settings.value.language));
 	new MutationObserver(i18n.refresh).observe(document.documentElement, {
 		attributes: true,

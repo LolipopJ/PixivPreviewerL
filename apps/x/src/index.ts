@@ -5,7 +5,7 @@ import {
 } from "@previewer/core/downloads";
 import { createFavoriteFilter } from "@previewer/core/fav-filter";
 import { createUiHost } from "@previewer/core/host";
-import { createI18n } from "@previewer/core/i18n";
+import { createI18n, languageOptions } from "@previewer/core/i18n";
 import { onDomReady } from "@previewer/core/infra/dom";
 import type {
   PreviewAdapter,
@@ -18,6 +18,7 @@ import {
   mountSettingsPanel,
 } from "@previewer/core/settings";
 
+import { messages } from "./i18n";
 import { setTweetLike } from "./likes";
 import type { Photo } from "./photos";
 import {
@@ -43,11 +44,7 @@ const schema = composeSettingsSchema([
     key: "language",
     kind: "select",
     defaultValue: "auto",
-    options: [
-      { value: "auto", label: "auto" },
-      { value: "en", label: "English" },
-      { value: "zh-CN", label: "简体中文" },
-    ],
+    options: languageOptions,
   },
   ...previewSettings,
 ]);
@@ -160,20 +157,7 @@ function downloadImages(record: DownloadRecord) {
 
 onDomReady(() => {
   const settings = createSettingsStore("xpreviewer", schema);
-  const i18n = createI18n(settings.value.language, {
-    en: {
-      favorite: "Like",
-      hideFavorited: "Hide liked posts",
-      showFavoriteCount: "Show like count",
-      tags: "Hashtags",
-    },
-    "zh-CN": {
-      favorite: "爱心",
-      hideFavorited: "过滤已爱心",
-      showFavoriteCount: "显示爱心数",
-      tags: "话题",
-    },
-  });
+  const i18n = createI18n(settings.value.language, messages);
   settings.subscribe(() => i18n.setLanguage(settings.value.language));
   new MutationObserver(i18n.refresh).observe(document.documentElement, {
     attributes: true,

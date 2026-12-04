@@ -25,7 +25,7 @@ XPreviewer adds hover previews for X photos: open a post's original gallery, lik
 - **Hide liked posts.** On a profile's `/media` page, click **Hide liked posts** to hide currently loaded liked posts. Click it again after scrolling to filter newly loaded posts.
 - **Cross-tab downloads.** The preview download button saves the selected original, including while it loads. The **Downloads** button in the bottom-right toolbar opens the cross-tab list with progress, cancellation, and retries. Each record shows a thumbnail you can hover to preview the larger image, and downloads, including **Retry all**, run up to five at a time.
 - **Back to top.** The bottom-right toolbar uses the same button size and right-edge alignment as Pixiv (48 px from the bottom). The back-to-top button stays visible and is disabled until you scroll down 400 px.
-- **Settings.** Open **Settings** in the Tampermonkey menu to turn previews on or off, and change the hover delay, long-press duration, page-loading bar delay, download message duration, like count display, and language.
+- **Settings.** Open **Settings** in the Tampermonkey menu to turn previews on or off, and change the hover delay, long-press duration, page-loading bar delay, download message duration, like count display, and language. The UI follows the page language by default and is available in English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Russian, German, and French.
 
 ## Compatibility
 

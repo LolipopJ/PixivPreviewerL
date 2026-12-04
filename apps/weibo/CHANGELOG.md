@@ -4,6 +4,7 @@
 
 ### Added
 
+- Translate the settings, preview, download, and dock UI, including the pinned userscript name and description, into Simplified Chinese, Traditional Chinese, Japanese, Korean, Russian, German, and French.
 - Show a thumbnail before each record in the download list and preview the larger image when hovering the thumbnail; GIF records use their static cover frame as the thumbnail.
 - Preview post photos on Weibo feed pages and a user’s album tab, opening each gallery at the hovered photo without page memory.
 - Preview feed photos that Weibo crops with a focus point instead of showing in its large viewer.
@@ -11,7 +12,7 @@
 - Play Live photos as gallery pages with muted looping motion and the static photo as the fallback.
 - Download the static original of the current gallery page through the shared cross-tab download manager.
 - Place the download button above Weibo’s native back-to-top control, styled with the site’s floating-panel shell and `woo-font` icon.
-- Show the Weibo like count and your like state when the page data provides them, with Chinese and English settings text.
+- Show the Weibo like count and your like state when the page data provides them, with settings text in the UI languages.
 - Build and release WeiboPreviewer as a separate workspace app.
 
 ### Fixed

@@ -4,7 +4,7 @@ import {
   mountDownloadPanel,
 } from "@previewer/core/downloads";
 import { createUiHost } from "@previewer/core/host";
-import { createI18n } from "@previewer/core/i18n";
+import { createI18n, languageOptions } from "@previewer/core/i18n";
 import { addShadowStyle, onDomReady } from "@previewer/core/infra/dom";
 import { onUrlChange } from "@previewer/core/infra/navigation";
 import { createPreviewEngine, previewSettings } from "@previewer/core/preview";
@@ -15,6 +15,7 @@ import {
 } from "@previewer/core/settings";
 
 import { hasFeedSurface } from "#dom";
+import { messages } from "#i18n";
 import { normalizeImageUrl, toThumbnailUrl } from "#media";
 import {
   downloadDockIcon,
@@ -41,25 +42,12 @@ onDomReady(() => {
       key: "language",
       kind: "select",
       defaultValue: "auto",
-      options: [
-        { value: "auto", label: "auto" },
-        { value: "en", label: "English" },
-        { value: "zh-CN", label: "简体中文" },
-      ],
+      options: languageOptions,
     },
     ...previewSettings,
   ]);
   const settings = createSettingsStore("weibopreviewer", schema);
-  const i18n = createI18n(settings.value.language, {
-    en: {
-      favorite: "Like",
-      showFavoriteCount: "Show like count",
-    },
-    "zh-CN": {
-      favorite: "点赞",
-      showFavoriteCount: "显示点赞数",
-    },
-  });
+  const i18n = createI18n(settings.value.language, messages);
   settings.subscribe(() => i18n.setLanguage(settings.value.language));
   new MutationObserver(i18n.refresh).observe(document.documentElement, {
     attributes: true,

@@ -19,7 +19,7 @@
   "bugs": {
     "url": "https://github.com/LolipopJ/PixivPreviewerL/issues"
   },
-  "homepage": "https://github.com/LolipopJ/PixivPreviewer",
+  "homepage": "https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/pixiv",
   "dependencies": {
     "@previewer/core": "workspace:*"
   },

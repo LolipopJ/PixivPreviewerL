@@ -4,6 +4,7 @@
   "type": "module",
   "imports": {
     "#downloads-manager": "./src/downloads/manager.ts",
+    "#i18n-messages/*": "./src/i18n/messages/*.ts",
     "#preview-styles": "./src/preview/styles.ts",
     "#settings-store": "./src/settings/store.ts"
   },

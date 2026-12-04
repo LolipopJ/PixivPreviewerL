@@ -31,7 +31,7 @@ WeiboPreviewer adds hover previews for Weibo photos: open a post's original gall
 - **Likes.** The preview shows the Weibo like count and your like state when the page data provides them.
 - **Cross-tab downloads.** The preview download button saves the static original of the page you are viewing, including while a Live photo plays. The **Downloads** button in the native panel opens the cross-tab list with progress, cancellation, and retries. Each record shows a thumbnail you can hover to preview the larger image, and GIF records use their static cover frame as the thumbnail.
 - **Native shortcuts.** The **Downloads** button sits directly above Weibo's native **Back to top** control and reuses the site's floating-panel shell and `woo-font` icon so it matches the site's own controls.
-- **Settings.** Open **Settings** in the Tampermonkey menu to turn previews on or off, and change the hover delay, long-press duration, page-loading bar delay, download message duration, like count display, and language.
+- **Settings.** Open **Settings** in the Tampermonkey menu to turn previews on or off, and change the hover delay, long-press duration, page-loading bar delay, download message duration, like count display, and language. The UI follows the page language by default and is available in English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Russian, German, and French.
 
 ## Compatibility
 

@@ -4,6 +4,7 @@
 
 ### Added
 
+- Translate the settings, preview, download, and dock UI, including the pinned userscript name and description, into Simplified Chinese, Traditional Chinese, Japanese, Korean, Russian, German, and French.
 - Show a thumbnail for each image in the download list and preview the larger photo by hovering its thumbnail.
 - Add a back-to-top dock button that stays visible and is disabled until the page is scrolled down.
 - Like or unlike a post by clicking the like count in the hover preview.

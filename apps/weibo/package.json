@@ -6,6 +6,7 @@
   "author": "LolipopJ",
   "description": "Hover to preview and download original photos on Weibo.",
   "license": "GPL-3.0-only",
+  "homepage": "https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/weibo",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/LolipopJ/PixivPreviewerL.git"
@@ -21,6 +22,7 @@
   },
   "imports": {
     "#dom": "./src/dom.ts",
+    "#i18n": "./src/i18n/index.ts",
     "#live-photo": "./src/live-photo.ts",
     "#media": "./src/media.ts",
     "#native-dock": "./src/native-dock.ts",
