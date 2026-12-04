@@ -5,7 +5,6 @@ import {
   getDatabase,
   runRequest,
   runTransaction,
-  toTimestamp,
   UGOIRA_FRAMES_CACHE_TABLE_KEY,
 } from "./connection";
 
@@ -56,7 +55,7 @@ export const getCachedUgoiraFrames = async (
   );
   if (!entry?.frames?.length) return null;
 
-  if (now - toTimestamp(entry.cacheDate, 0) > ugoiraCacheTtlMs) {
+  if (now - entry.cacheDate > ugoiraCacheTtlMs) {
     void runTransaction(UGOIRA_FRAMES_CACHE_TABLE_KEY, (store) => {
       store.delete(id);
     });
@@ -156,7 +155,7 @@ export const pruneUgoiraFrameCache = async (): Promise<void> => {
         entries.push({
           id: value.id,
           size: value.size ?? 0,
-          cacheDate: toTimestamp(value.cacheDate, 0),
+          cacheDate: value.cacheDate,
         });
         totalCount += 1;
         totalSize += value.size ?? 0;

@@ -50,8 +50,10 @@ const schema = composeSettingsSchema([
 ]);
 
 function item(photo: Photo, status?: string): PreviewGalleryItem {
+  const sources = originalSources(photo);
   return {
-    originalUrl: originalSources(photo)[0].url,
+    originalUrl: sources[0].url,
+    downloadSources: sources,
     width: photo.width,
     height: photo.height,
     recordLink: status
@@ -63,12 +65,15 @@ function item(photo: Photo, status?: string): PreviewGalleryItem {
 
 function readLikeState(target: HTMLAnchorElement, id: string) {
   const current = readPostTweet(target, id);
+  // 原生状态偏离操作前的基线后重新生效，即使随后又变回原样。
+  tweets?.syncNative(id, current?.favorited);
   const captured = tweets?.get(id);
-  const count = current?.favorite_count ?? captured?.favoriteCount;
-  const favorited = current?.favorited ?? captured?.favorited;
+  if (captured?.likeOverride) {
+    return { count: captured.favoriteCount, favorited: captured.favorited };
+  }
   return {
-    count: captured?.likeOverride ? captured.favoriteCount : count,
-    favorited: captured?.likeOverride ? captured.favorited : favorited,
+    count: current?.favorite_count ?? captured?.favoriteCount,
+    favorited: current?.favorited ?? captured?.favorited,
   };
 }
 
@@ -124,7 +129,7 @@ const preview: PreviewAdapter<HTMLAnchorElement | HTMLImageElement> = {
     const favorited = !favorite.favorited;
     await setTweetLike(gallery.id, favorited, signal);
     const count = Math.max(0, favorite.count + (favorited ? 1 : -1));
-    tweets.setLike(gallery.id, favorited, count);
+    tweets.setLike(gallery.id, favorited, count, favorite.favorited);
     return { ...favorite, count, favorited };
   },
 };

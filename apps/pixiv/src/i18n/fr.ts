@@ -44,6 +44,9 @@ export default {
   sort_bookmarkSignIn:
     "Connectez-vous à Pixiv pour ajouter des œuvres aux favoris.",
   sort_bookmarkUnconfirmed: "Pixiv n’a renvoyé aucun identifiant de favori.",
+  sort_partialTitle: "Nombre de favoris indisponible pour certaines œuvres",
+  sort_partialBody:
+    "%1 œuvres sans nombre de favoris ont été exclues par le filtre de minimum de favoris.",
   sort_getUserWorks: "Chargement des œuvres de cet utilisateur…",
   sort_getWorks: "Chargement des œuvres de la page %1…",
   sort_retryWorks: "Nouvelle tentative pour la page %1 (essai %2)…",

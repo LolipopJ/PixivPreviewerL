@@ -5,6 +5,7 @@ import { createLru } from "@previewer/core/infra/lru";
 import {
   createPreviewEngine,
   type PreviewAdapter,
+  type PreviewFavorite,
   type PreviewGalleryItem,
   type PreviewMeta,
 } from "@previewer/core/preview";
@@ -12,7 +13,6 @@ import {
 import { PREVIEW_STYLE_ID } from "../constants";
 import {
   cacheIllustPages,
-  deleteCachedIllustrationDetails,
   getCachedIllustPages,
   type IllustPages,
 } from "../databases";
@@ -29,7 +29,7 @@ import {
   type GetIllustPagesResponse,
   getIllustrationDetailsWithCache,
 } from "../services";
-import { addBookmark, deleteBookmark } from "../services/bookmark";
+import { subscribeBookmark, toggleBookmark } from "../services/bookmark";
 import type { IllustrationDetails } from "../types";
 import {
   applyArtworkLinkBlank,
@@ -85,6 +85,27 @@ function getBookmarkColor(count: number) {
   if (count > 5000) return "rgb(29, 78, 216)";
   if (count > 1000) return "rgb(21, 128, 61)";
   return "rgb(71, 85, 105)";
+}
+
+/** 把收藏状态写回详情；重复应用同一状态不会再次改变收藏数。 */
+function applyBookmark(
+  details: IllustrationDetails,
+  bookmarkId: string | undefined
+): PreviewFavorite {
+  const wasBookmarked = Boolean(details.bookmarkId);
+  const bookmarked = Boolean(bookmarkId);
+  details.bookmarkId = bookmarkId;
+  if (bookmarked !== wasBookmarked) {
+    details.bookmarkUserTotal = Math.max(
+      0,
+      details.bookmarkUserTotal + (bookmarked ? 1 : -1)
+    );
+  }
+  return {
+    count: details.bookmarkUserTotal,
+    favorited: bookmarked,
+    background: getBookmarkColor(details.bookmarkUserTotal),
+  };
 }
 
 function buildItems(
@@ -326,17 +347,10 @@ pixiv-icon[name="24/Play"] {
       if (!details) return null;
       signal.throwIfAborted();
       try {
-        if (details.bookmarkId) {
-          await deleteBookmark(details.bookmarkId);
-          details.bookmarkId = undefined;
-          details.bookmarkUserTotal = Math.max(
-            0,
-            details.bookmarkUserTotal - 1
-          );
-        } else {
-          details.bookmarkId = await addBookmark(details.id);
-          details.bookmarkUserTotal += 1;
-        }
+        return applyBookmark(
+          details,
+          await toggleBookmark(details.id, details.bookmarkId)
+        );
       } catch (error) {
         iLog.e(
           `Failed to change bookmark for illustration ${details.id}:`,
@@ -344,12 +358,18 @@ pixiv-icon[name="24/Play"] {
         );
         throw error;
       }
-      void deleteCachedIllustrationDetails([details.id]);
-      return {
-        count: details.bookmarkUserTotal,
-        favorited: Boolean(details.bookmarkId),
-        background: getBookmarkColor(details.bookmarkUserTotal),
-      };
+    },
+    subscribeFavorite(context, signal, onChange) {
+      void context?.details.then((details) => {
+        if (!details || signal.aborted) return;
+        subscribeBookmark(
+          details.id,
+          (bookmarkId) => {
+            if (!signal.aborted) onChange(applyBookmark(details, bookmarkId));
+          },
+          signal
+        );
+      });
     },
     renderCustomMedia({
       gallery,

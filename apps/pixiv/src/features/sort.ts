@@ -33,8 +33,10 @@ import { iLog } from "../utils/logger";
 import { createSortBookmarkButton } from "./sort-bookmark";
 import {
   showSortError,
+  showSortPartial,
   showSortRateLimit,
   SORT_ERROR_PANEL_ID,
+  SORT_PARTIAL_PANEL_ID,
   SORT_RATE_LIMIT_PANEL_ID,
 } from "./sort-notice";
 
@@ -96,10 +98,13 @@ export const loadIllustSort = (
 
   class IllustSorter {
     type: IllustSortType | undefined;
-    illustrations: (IllustrationListItem & { bookmarkUserTotal: number })[] =
-      [];
+    illustrations: (IllustrationListItem & {
+      bookmarkUserTotal: number;
+      bookmarkCountUnknown: boolean;
+    })[] = [];
     nextSortPage: number | undefined;
     listElement: JQuery<HTMLElement> = $();
+    bookmarkChanges?: AbortController;
 
     progressElement = $();
     progressText = $();
@@ -278,7 +283,10 @@ export const loadIllustSort = (
         //#region 获取作品详情信息，合并到列表中
         const illustrations = Array.from(illustrationsById.values());
         const getDetailedIllustrationPromises: (() => Promise<
-          IllustrationListItem & { bookmarkUserTotal: number }
+          IllustrationListItem & {
+            bookmarkUserTotal: number;
+            bookmarkCountUnknown: boolean;
+          }
         >)[] = [];
         for (let i = 0; i < illustrations.length; i += 1) {
           const illustration = illustrations[i];
@@ -299,9 +307,11 @@ export const loadIllustSort = (
               illustrationId,
               { retry: retryControls }
             );
+            const bookmarkUserTotal = illustrationDetails?.bookmarkUserTotal;
             return {
               ...illustration,
-              bookmarkUserTotal: illustrationDetails?.bookmarkUserTotal ?? -1,
+              bookmarkUserTotal: bookmarkUserTotal ?? 0,
+              bookmarkCountUnknown: bookmarkUserTotal === undefined,
             };
           });
         }
@@ -337,6 +347,7 @@ export const loadIllustSort = (
               return false;
             }
 
+            if (illustration.bookmarkCountUnknown) return favFilter <= 0;
             return illustration.bookmarkUserTotal >= favFilter;
           }
         );
@@ -359,6 +370,12 @@ export const loadIllustSort = (
         this.illustrations = sortedIllustrations;
         this.showIllustrations();
         this.nextSortPage = nextPage;
+        const missingBookmarkCounts = detailedIllustrations.filter(
+          (illustration) => illustration.bookmarkCountUnknown
+        ).length;
+        if (favFilter > 0 && missingBookmarkCounts) {
+          showSortPartial(missingBookmarkCounts);
+        }
         iLog.i("Sort illustrations successfully.");
       } finally {
         this.hideProgress();
@@ -377,11 +394,14 @@ export const loadIllustSort = (
     }
 
     showIllustrations() {
+      this.bookmarkChanges?.abort();
+      const bookmarkChanges = (this.bookmarkChanges = new AbortController());
       const fragment = document.createDocumentFragment();
       for (const {
         aiType,
         alt,
         bookmarkData,
+        bookmarkCountUnknown,
         bookmarkUserTotal,
         id,
         illustType,
@@ -465,7 +485,9 @@ export const loadIllustSort = (
         const bookmarkCount = document.createElement("span");
         bookmarkCount.style = `position: absolute; bottom: 4px; left: 4px; padding: 0 4px; border-radius: 4px; color: rgb(245, 245, 245); background: ${bookmarkUserTotal > 50000 ? "rgb(159, 18, 57)" : bookmarkUserTotal > 10000 ? "rgb(220, 38, 38)" : bookmarkUserTotal > 5000 ? "rgb(29, 78, 216)" : bookmarkUserTotal > 1000 ? "rgb(21, 128, 61)" : "rgb(71, 85, 105)"}; font-size: 12px; font-weight: bold; line-height: 16px; pointer-events: none; user-select: none;`;
         let visibleBookmarkCount = bookmarkUserTotal;
-        bookmarkCount.textContent = `❤ ${visibleBookmarkCount}`;
+        bookmarkCount.textContent = bookmarkCountUnknown
+          ? "❤ ?"
+          : `❤ ${visibleBookmarkCount}`;
         const bookmarkButton = createSortBookmarkButton(
           id,
           bookmarkData?.id,
@@ -475,7 +497,8 @@ export const loadIllustSort = (
               visibleBookmarkCount + (bookmarked ? 1 : -1)
             );
             bookmarkCount.textContent = `❤ ${visibleBookmarkCount}`;
-          }
+          },
+          bookmarkChanges.signal
         );
 
         illustrationTitle.textContent = title;
@@ -568,7 +591,9 @@ export const loadIllustSort = (
     activeSort?.abort();
     illustSorter.nextSortPage = undefined;
     illustSorter.progressElement.remove();
-    $(`#${SORT_ERROR_PANEL_ID}, #${SORT_RATE_LIMIT_PANEL_ID}`).remove();
+    $(
+      `#${SORT_ERROR_PANEL_ID}, #${SORT_PARTIAL_PANEL_ID}, #${SORT_RATE_LIMIT_PANEL_ID}`
+    ).remove();
 
     const options = getSortOptionsFromUrl(url);
     setButtonsVisible(Boolean(options));
@@ -646,7 +671,7 @@ export const loadIllustSort = (
         searchParams.set(key, value);
       });
 
-      $(`#${SORT_ERROR_PANEL_ID}`).remove();
+      $(`#${SORT_ERROR_PANEL_ID}, #${SORT_PARTIAL_PANEL_ID}`).remove();
       illustSorter.reset(type);
       await illustSorter.sort({
         type,

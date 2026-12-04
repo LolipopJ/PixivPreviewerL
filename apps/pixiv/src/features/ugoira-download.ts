@@ -153,8 +153,6 @@ async function encodeUgoiraGif({
   let context: OffscreenCanvasRenderingContext2D | null = null;
   let width = 0;
   let height = 0;
-  let palette: ReturnType<typeof tools.quantize> | undefined;
-  let transparentIndex = -1;
 
   for (let index = 0; index < frames.length; index += 1) {
     signal.throwIfAborted();
@@ -189,18 +187,18 @@ async function encodeUgoiraGif({
       decoder.close();
     }
 
-    // 整段动画共用首帧调色板，避免逐帧量化造成长时间主线程阻塞。
-    palette ??= tools.quantize(
+    // 每帧单独量化；复用时首帧之外的调色板会丢失后续帧新增的颜色。
+    const palette = tools.quantize(
       rgba,
       256,
       hasAlpha ? { format, oneBitAlpha: true } : { format }
     );
     const indexed = tools.applyPalette(rgba, palette, format);
-    if (hasAlpha && transparentIndex < 0) {
-      transparentIndex = palette.findIndex((color) => color[3] === 0);
-    }
+    const transparentIndex = hasAlpha
+      ? palette.findIndex((color) => color[3] === 0)
+      : -1;
     encoder.writeFrame(indexed, width, height, {
-      palette: index === 0 ? palette : undefined,
+      palette,
       delay: frame.delay,
       transparent: transparentIndex >= 0,
       transparentIndex: transparentIndex >= 0 ? transparentIndex : 0,

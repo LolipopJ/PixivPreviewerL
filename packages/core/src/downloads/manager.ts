@@ -1,9 +1,16 @@
 import type { RequestPolicy } from "@previewer/core/infra/request";
 import { requestBlob } from "@previewer/core/infra/request";
 
+export interface DownloadSource {
+  url: string;
+  filename: string;
+}
+
 export interface DownloadInput {
   url: string;
   filename: string;
+  /** 主地址失败时依次尝试的备用地址；成功后记录实际使用的地址与文件名。 */
+  alternates?: DownloadSource[];
   directory?: string;
   recordLink?: string;
   /**
@@ -86,6 +93,15 @@ export function isRetryable(record: DownloadRecord) {
     !record.generated &&
     record.status !== "downloading" &&
     record.status !== "completed"
+  );
+}
+
+function isImageBlob(blob: Blob) {
+  return (
+    blob instanceof Blob &&
+    (!blob.type ||
+      blob.type.startsWith("image/") ||
+      blob.type === "application/octet-stream")
   );
 }
 
@@ -275,6 +291,10 @@ export function createDownloadManager(options: Options) {
     progress: ((record: DownloadRecord) => void) | undefined,
     load: TransferLoader
   ) {
+    // 先在历史中登记排队记录；过期时间要等真正开始传输时再设置。
+    record.expiresAt = null;
+    write(record);
+    void trimHistory();
     const slot = acquireSlot();
     const release = typeof slot === "function" ? slot : await slot;
     try {
@@ -366,6 +386,7 @@ export function createDownloadManager(options: Options) {
 
       active.set(record.id, stop);
       try {
+        record.expiresAt = Date.now() + getStallTimeoutMs() + 5_000;
         write(record);
         progress?.({ ...record });
         void trimHistory();
@@ -373,12 +394,7 @@ export function createDownloadManager(options: Options) {
         void load(report, loadSignal.signal)
           .then(async (blob) => {
             if (!owns()) return;
-            if (
-              !(blob instanceof Blob) ||
-              (blob.type &&
-                !blob.type.startsWith("image/") &&
-                blob.type !== "application/octet-stream")
-            ) {
+            if (!isImageBlob(blob)) {
               finish("failed", "request");
               return;
             }
@@ -452,6 +468,45 @@ export function createDownloadManager(options: Options) {
     if (excess.length) await forget(excess);
   }
 
+  /** 依次尝试原始地址，成功后改用实际成功的地址与文件名。 */
+  async function loadOriginal(
+    record: DownloadRecord,
+    report: (update: TransferUpdate) => void,
+    signal: AbortSignal
+  ) {
+    const sources = [
+      { url: record.url, filename: record.filename },
+      ...(record.alternates ?? []),
+    ];
+    for (const [index, source] of sources.entries()) {
+      signal.throwIfAborted();
+      const request = requestBlob(
+        source.url,
+        options.buildRequestOptions?.(record) ?? {},
+        (loaded, total) => report({ loaded, total })
+      );
+      const abort = () => request.abort();
+      signal.addEventListener("abort", abort, { once: true });
+      try {
+        const blob = await request.promise;
+        // 200 也可能返回 HTML 错误页，此时继续尝试下一个候选地址。
+        if (!isImageBlob(blob)) {
+          if (index === sources.length - 1)
+            throw new Error("Download source did not return an image");
+          continue;
+        }
+        record.url = source.url;
+        record.filename = source.filename;
+        return blob;
+      } catch (error) {
+        if (index === sources.length - 1) throw error;
+      } finally {
+        signal.removeEventListener("abort", abort);
+      }
+    }
+    throw new Error("No download sources available");
+  }
+
   async function start(
     id: string,
     input?: DownloadInput,
@@ -476,6 +531,7 @@ export function createDownloadManager(options: Options) {
         const record: DownloadRecord = {
           url: photo.url,
           filename: photo.filename,
+          alternates: photo.alternates,
           recordLink: photo.recordLink,
           directory: photo.directory ?? resolveDirectory?.(),
           id,
@@ -483,26 +539,13 @@ export function createDownloadManager(options: Options) {
           attempt: crypto.randomUUID(),
           createdAt: now,
           completedAt: undefined,
-          expiresAt: now + getStallTimeoutMs() + 5_000,
+          expiresAt: null,
           loaded: 0,
           total: null,
           error: undefined,
         };
-        return transfer(
-          record,
-          resolveDirectory,
-          progress,
-          (report, signal) => {
-            const request = requestBlob(
-              record.url,
-              options.buildRequestOptions?.(record) ?? {},
-              (loaded, total) => report({ loaded, total })
-            );
-            signal.addEventListener("abort", () => request.abort(), {
-              once: true,
-            });
-            return request.promise;
-          }
+        return transfer(record, resolveDirectory, progress, (report, signal) =>
+          loadOriginal(record, report, signal)
         );
       }
     );
@@ -536,7 +579,7 @@ export function createDownloadManager(options: Options) {
           attempt: crypto.randomUUID(),
           createdAt: now,
           completedAt: undefined,
-          expiresAt: now + getStallTimeoutMs() + 5_000,
+          expiresAt: null,
           loaded: 0,
           total: null,
           progress: 0,

@@ -9,6 +9,8 @@ interface TweetRecord {
   favoriteCount?: number;
   favorited?: boolean;
   likeOverride?: boolean;
+  /** 本站操作前观察到的 X 原生收藏状态。 */
+  likeBase?: boolean;
   photos?: Photo[];
 }
 
@@ -94,14 +96,36 @@ export function createTweetIndex(capacity = 1_000) {
   const index = createLru<TweetRecord>(capacity);
   return {
     get: index.get,
-    setLike(id: string, favorited: boolean, favoriteCount: number) {
+    setLike(
+      id: string,
+      favorited: boolean,
+      favoriteCount: number,
+      previous: boolean
+    ) {
+      const existing = index.get(id);
       index.set(id, {
-        ...(index.get(id) ?? { id }),
+        ...(existing ?? { id }),
         id,
         favorited,
         favoriteCount,
         likeOverride: true,
+        likeBase: existing?.likeOverride ? existing.likeBase : previous,
       });
+    },
+    /** 记录 X 原生状态；一旦偏离操作前的基线，覆盖状态即解除。 */
+    syncNative(id: string, favorited: boolean | undefined) {
+      const existing = index.get(id);
+      if (!existing || favorited === undefined) return;
+      if (existing.likeOverride) {
+        if (favorited === existing.likeBase) return;
+        const next = { ...existing, favorited };
+        delete next.likeOverride;
+        delete next.likeBase;
+        index.set(id, next);
+        return;
+      }
+      if (favorited !== existing.favorited)
+        index.set(id, { ...existing, favorited });
     },
     add(payload: unknown) {
       const pending = [payload];
@@ -114,7 +138,24 @@ export function createTweetIndex(capacity = 1_000) {
         const node = object(value);
         if (!node) continue;
         const tweet = parse(node);
-        if (tweet) index.set(tweet.id, { ...index.get(tweet.id), ...tweet });
+        if (tweet) {
+          const existing = index.get(tweet.id);
+          const record = { ...existing, ...tweet };
+          if (existing?.likeOverride) {
+            if (
+              tweet.favorited !== undefined &&
+              tweet.favorited !== existing.likeBase
+            ) {
+              // X 的原生状态已偏离操作前观察到的状态，重新以原生状态为准。
+              delete record.likeOverride;
+              delete record.likeBase;
+            } else {
+              record.favorited = existing.favorited;
+              record.favoriteCount = existing.favoriteCount;
+            }
+          }
+          index.set(tweet.id, record);
+        }
         // Timeline entries, quotes and visibility wrappers all contain nested results.
         for (const child of Object.values(node)) {
           if (child && typeof child === "object") pending.push(child);

@@ -41,7 +41,10 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ### Fixed
 
-- Reduce main-thread stalls and duplicate work while exporting Ugoira animations by reusing cached preview frames, sharing one GIF palette, and yielding between frames.
+- Reduce main-thread stalls and duplicate work while exporting Ugoira animations by reusing cached preview frames and yielding between frames; each frame is quantized with its own palette so colors introduced after the first frame are preserved.
+- Keep sorted artworks whose bookmark counts could not be loaded when **Minimum bookmarks** is `0`, and show a notice when a positive minimum excludes such artworks as partial results; clear that notice when the next sort starts.
+- Keep a sorted card's bookmark button and count in sync with bookmark changes made from the hover preview by routing both controls through the shared bookmark service, and let a preview opened during a pending change pick up the result instead of sending another request.
+- Read cached timestamps directly now that the IndexedDB schema stores numbers, dropping the legacy `Date` conversion.
 - Keep the previous page's aspect ratio in the hover preview until the next page decodes, instead of stretching it to pre-fetched dimensions.
 - Place the loading preview on the side with the most space instead of always right of the cursor, so it expands toward the final preview.
 - Keep preview movement smooth during image loading by removing backdrop blur and coalescing layout updates.

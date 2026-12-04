@@ -893,6 +893,77 @@ test("gallery context reaches loadMeta and download while tags stay hidden", asy
   }
 });
 
+test("download sources become fallbacks and supply the successful filename", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    let downloadInput;
+
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (element) => (element === target ? target : null),
+        getTargetId: () => "sources",
+        resolveGallery: () => ({
+          id: "sources",
+          items: [
+            {
+              originalUrl: "https://example.com/photo.jpg?name=orig",
+              downloadSources: [
+                {
+                  url: "https://example.com/photo.jpg?name=orig",
+                  filename: "photo.jpg",
+                },
+                {
+                  url: "https://example.com/photo.png?name=orig",
+                  filename: "photo.png",
+                },
+              ],
+              loadImage: () => new Promise(() => {}),
+            },
+          ],
+        }),
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          overlayDelay: 0,
+          downloadNoticeMs: 0,
+          showFavoriteCount: true,
+        }),
+        subscribeSettings() {},
+        download: async (input) => {
+          downloadInput = input;
+          return "completed";
+        },
+      }
+    );
+
+    const move = new Event("pointermove");
+    Object.assign(move, { pointerType: "mouse", clientX: 100, clientY: 100 });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const panel = host.root.children[0];
+    panel.children[3].children[2].dispatchEvent(new Event("click"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.equal(downloadInput.url, "https://example.com/photo.jpg?name=orig");
+    assert.equal(downloadInput.filename, "photo.jpg");
+    assert.deepEqual(downloadInput.alternates, [
+      {
+        url: "https://example.com/photo.png?name=orig",
+        filename: "photo.png",
+      },
+    ]);
+  } finally {
+    restore();
+  }
+});
+
 test("rememberLastPage gates gallery page memory", async () => {
   const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
   try {
@@ -1053,6 +1124,75 @@ test("clicking the favorite badge delegates the toggle and updates its state", a
     assert.equal(updated.getAttribute("aria-pressed"), "true");
     assert.equal(updated.style.background, "rgb(4, 5, 6)");
     assert.equal(updated.disabled, false);
+  } finally {
+    restore();
+  }
+});
+
+test("favorite changes from outside the preview reach the badge before loadMeta", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    let finishMeta;
+    let notifyFavorite;
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (element) => (element === target ? target : null),
+        getTargetId: () => "external",
+        resolveGallery: () => ({
+          id: "external",
+          items: [
+            {
+              originalUrl: "https://example.com/external.png",
+              loadImage: async () =>
+                Object.assign(new FakeElement("img"), {
+                  naturalWidth: 400,
+                  naturalHeight: 300,
+                }),
+            },
+          ],
+        }),
+        loadMeta: () => new Promise((resolve) => (finishMeta = resolve)),
+        subscribeFavorite(_context, _signal, onChange) {
+          notifyFavorite = onChange;
+          // The card's bookmark request can finish before details resolve.
+          onChange({ count: 7, favorited: true });
+        },
+        toggleFavorite: async ({ favorite }) => favorite,
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          overlayDelay: 0,
+          downloadNoticeMs: 1000,
+          showFavoriteCount: true,
+        }),
+        subscribeSettings() {},
+      }
+    );
+
+    const move = new Event("pointermove");
+    Object.assign(move, { pointerType: "mouse", clientX: 100, clientY: 100 });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    finishMeta({
+      favorite: { count: 6, favorited: false, background: "rgb(1, 2, 3)" },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const panel = host.root.children[0];
+    const meta = panel.children[3].children[0];
+    assert.equal(meta.children[0].textContent, "❤️ 7");
+    assert.equal(meta.children[0].getAttribute("aria-pressed"), "true");
+
+    notifyFavorite({ count: 6, favorited: false, background: "rgb(9, 9, 9)" });
+    assert.equal(meta.children[0].textContent, "❤ 6");
+    assert.equal(meta.children[0].getAttribute("aria-pressed"), "false");
+    assert.equal(meta.children[0].style.background, "rgb(9, 9, 9)");
   } finally {
     restore();
   }

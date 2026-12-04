@@ -45,6 +45,9 @@ export default {
   sort_bookmarkSignIn:
     "Melde dich bei Pixiv an, um Werke als Lesezeichen zu speichern.",
   sort_bookmarkUnconfirmed: "Pixiv hat keine Lesezeichen-ID zurückgegeben.",
+  sort_partialTitle: "Lesezeichenanzahl einiger Werke nicht verfügbar",
+  sort_partialBody:
+    "%1 Werke ohne Lesezeichenanzahl wurden durch den Mindestfilter ausgeschlossen.",
   sort_getUserWorks: "Werke dieses Nutzers werden geladen…",
   sort_getWorks: "Werke auf Seite %1 werden geladen…",
   sort_retryWorks: "Seite %1 wird erneut geladen (Versuch %2)…",

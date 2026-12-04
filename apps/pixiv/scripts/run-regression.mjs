@@ -17,7 +17,9 @@ try {
     format: "esm",
     platform: "node",
     target: "node24",
-    deps: { alwaysBundle: [/^@previewer\/core/] },
+    deps: {
+      alwaysBundle: [/^@previewer\/core/, "@bbrc-studios/gifenc", "fflate"],
+    },
     dts: false,
     logLevel: "warn",
     outputOptions: { codeSplitting: false, entryFileNames },

@@ -65,6 +65,9 @@ const downloadConcurrency = 5;
 function isRetryable(record) {
 	return !record.generated && record.status !== "downloading" && record.status !== "completed";
 }
+function isImageBlob(blob) {
+	return blob instanceof Blob && (!blob.type || blob.type.startsWith("image/") || blob.type === "application/octet-stream");
+}
 function saveWithTampermonkey(blob, name, signal) {
 	return new Promise((resolve, reject) => {
 		const fail = () => reject(/* @__PURE__ */ new Error("Unable to save to the requested directory"));
@@ -182,6 +185,9 @@ function createDownloadManager(options) {
 		if (remote) update();
 	});
 	async function transfer(record, resolveDirectory, progress, load) {
+		record.expiresAt = null;
+		write(record);
+		trimHistory();
 		const slot = acquireSlot();
 		const release = typeof slot === "function" ? slot : await slot;
 		try {
@@ -250,13 +256,14 @@ function createDownloadManager(options) {
 			}
 			active.set(record.id, stop);
 			try {
+				record.expiresAt = Date.now() + getStallTimeoutMs() + 5e3;
 				write(record);
 				progress?.({ ...record });
 				trimHistory();
 				resetTimer();
 				load(report, loadSignal.signal).then(async (blob) => {
 					if (!owns()) return;
-					if (!(blob instanceof Blob) || blob.type && !blob.type.startsWith("image/") && blob.type !== "application/octet-stream") {
+					if (!isImageBlob(blob)) {
 						finish("failed", "request");
 						return;
 					}
@@ -294,6 +301,37 @@ function createDownloadManager(options) {
 		const excess = [...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status === "completed").slice(getCompletedLimit()), ...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status !== "downloading" && record.status !== "completed").slice(getRetryableLimit())];
 		if (excess.length) await forget(excess);
 	}
+	/** 依次尝试原始地址，成功后改用实际成功的地址与文件名。 */
+	async function loadOriginal(record, report, signal) {
+		const sources = [{
+			url: record.url,
+			filename: record.filename
+		}, ...record.alternates ?? []];
+		for (const [index, source] of sources.entries()) {
+			signal.throwIfAborted();
+			const request = requestBlob(source.url, options.buildRequestOptions?.(record) ?? {}, (loaded, total) => report({
+				loaded,
+				total
+			}));
+			const abort = () => request.abort();
+			signal.addEventListener("abort", abort, { once: true });
+			try {
+				const blob = await request.promise;
+				if (!isImageBlob(blob)) {
+					if (index === sources.length - 1) throw new Error("Download source did not return an image");
+					continue;
+				}
+				record.url = source.url;
+				record.filename = source.filename;
+				return blob;
+			} catch (error) {
+				if (index === sources.length - 1) throw error;
+			} finally {
+				signal.removeEventListener("abort", abort);
+			}
+		}
+		throw new Error("No download sources available");
+	}
 	async function start(id, input, progress) {
 		const result = await navigator.locks.request(recordKey(id), { ifAvailable: true }, (lock) => {
 			if (!lock) return;
@@ -307,6 +345,7 @@ function createDownloadManager(options) {
 			const record = {
 				url: photo.url,
 				filename: photo.filename,
+				alternates: photo.alternates,
 				recordLink: photo.recordLink,
 				directory: photo.directory ?? resolveDirectory?.(),
 				id,
@@ -314,19 +353,12 @@ function createDownloadManager(options) {
 				attempt: crypto.randomUUID(),
 				createdAt: now,
 				completedAt: void 0,
-				expiresAt: now + getStallTimeoutMs() + 5e3,
+				expiresAt: null,
 				loaded: 0,
 				total: null,
 				error: void 0
 			};
-			return transfer(record, resolveDirectory, progress, (report, signal) => {
-				const request = requestBlob(record.url, options.buildRequestOptions?.(record) ?? {}, (loaded, total) => report({
-					loaded,
-					total
-				}));
-				signal.addEventListener("abort", () => request.abort(), { once: true });
-				return request.promise;
-			});
+			return transfer(record, resolveDirectory, progress, (report, signal) => loadOriginal(record, report, signal));
 		});
 		if (result) await trimHistory();
 		return result;
@@ -349,7 +381,7 @@ function createDownloadManager(options) {
 				attempt: crypto.randomUUID(),
 				createdAt: now,
 				completedAt: void 0,
-				expiresAt: now + getStallTimeoutMs() + 5e3,
+				expiresAt: null,
 				loaded: 0,
 				total: null,
 				progress: 0,
@@ -2024,21 +2056,35 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			}
 			const preferred = gallery.explicitIndex ?? (options.rememberLastPage?.() ? visitedPages.get(gallery.id) : void 0) ?? gallery.initialIndex ?? 0;
 			const index = preferred >= 0 && preferred < gallery.items.length ? preferred : 0;
-			session = {
+			const opened = {
 				gallery,
 				requestedIndex: index,
 				signal: current.signal,
 				pending: /* @__PURE__ */ new Map(),
 				favoritePending: false
 			};
+			session = opened;
+			adapter.subscribeFavorite?.(gallery.context, current.signal, (favorite) => {
+				if (current.signal.aborted || session !== opened) return;
+				opened.favorite = favorite;
+				if (!opened.meta) return;
+				opened.meta = {
+					...opened.meta,
+					favorite
+				};
+				updateMeta();
+			});
 			panel.hidden = false;
 			position();
 			showPage();
 			Promise.resolve().then(() => adapter.loadMeta?.(candidate, gallery.id, current.signal, gallery.context)).then((data) => {
-				if (!current.signal.aborted && session?.gallery === gallery) {
-					session.meta = data;
+				if (!current.signal.aborted && session === opened) {
+					opened.meta = data && opened.favorite ? {
+						...data,
+						favorite: opened.favorite
+					} : data;
 					updateMeta();
-					if (page && !page.signal.aborted) tryCustomMedia(session, page.signal);
+					if (page && !page.signal.aborted) tryCustomMedia(opened, page.signal);
 				}
 			}).catch(() => {});
 		} catch {
@@ -2086,11 +2132,15 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			}
 			if (signal.aborted || session !== current) return;
 		}
-		const url = (item.loadImage ? decoded.get(item.previewUrl ?? item.originalUrl)?.src : void 0) || item.originalUrl;
+		const loadedUrl = item.loadImage ? decoded.get(item.previewUrl ?? item.originalUrl)?.src : void 0;
+		const sources = item.downloadSources ?? [];
+		const url = loadedUrl || sources[0]?.url || item.originalUrl;
+		const alternates = sources.filter((source) => source.url !== url);
 		const file = {
 			url,
-			filename: item.filename ?? new URL(url).pathname.split("/").pop(),
-			recordLink: item.recordLink
+			filename: item.filename ?? sources.find((source) => source.url === url)?.filename ?? new URL(url).pathname.split("/").pop(),
+			recordLink: item.recordLink,
+			...alternates.length ? { alternates } : {}
 		};
 		win.clearTimeout(noticeTimer);
 		download.disabled = true;
@@ -3417,13 +3467,35 @@ function createTweetIndex(capacity = 1e3) {
 	const index = createLru(capacity);
 	return {
 		get: index.get,
-		setLike(id, favorited, favoriteCount) {
+		setLike(id, favorited, favoriteCount, previous) {
+			const existing = index.get(id);
 			index.set(id, {
-				...index.get(id) ?? { id },
+				...existing ?? { id },
 				id,
 				favorited,
 				favoriteCount,
-				likeOverride: true
+				likeOverride: true,
+				likeBase: existing?.likeOverride ? existing.likeBase : previous
+			});
+		},
+		/** 记录 X 原生状态；一旦偏离操作前的基线，覆盖状态即解除。 */
+		syncNative(id, favorited) {
+			const existing = index.get(id);
+			if (!existing || favorited === void 0) return;
+			if (existing.likeOverride) {
+				if (favorited === existing.likeBase) return;
+				const next = {
+					...existing,
+					favorited
+				};
+				delete next.likeOverride;
+				delete next.likeBase;
+				index.set(id, next);
+				return;
+			}
+			if (favorited !== existing.favorited) index.set(id, {
+				...existing,
+				favorited
 			});
 		},
 		add(payload) {
@@ -3437,10 +3509,23 @@ function createTweetIndex(capacity = 1e3) {
 				const node = object(value);
 				if (!node) continue;
 				const tweet = parse(node);
-				if (tweet) index.set(tweet.id, {
-					...index.get(tweet.id),
-					...tweet
-				});
+				if (tweet) {
+					const existing = index.get(tweet.id);
+					const record = {
+						...existing,
+						...tweet
+					};
+					if (existing?.likeOverride) {
+						if (tweet.favorited !== void 0 && tweet.favorited !== existing.likeBase) {
+							delete record.likeOverride;
+							delete record.likeBase;
+						} else {
+							record.favorited = existing.favorited;
+							record.favoriteCount = existing.favoriteCount;
+						}
+					}
+					index.set(tweet.id, record);
+				}
 				for (const child of Object.values(node)) if (child && typeof child === "object") pending.push(child);
 			}
 		}
@@ -3476,8 +3561,10 @@ const schema = composeSettingsSchema([{
 	]
 }, ...previewSettings]);
 function item(photo, status) {
+	const sources = originalSources(photo);
 	return {
-		originalUrl: originalSources(photo)[0].url,
+		originalUrl: sources[0].url,
+		downloadSources: sources,
 		width: photo.width,
 		height: photo.height,
 		recordLink: status ? location.origin + "/i/web/status/" + status : void 0,
@@ -3486,12 +3573,15 @@ function item(photo, status) {
 }
 function readLikeState(target, id) {
 	const current = readPostTweet(target, id);
+	tweets?.syncNative(id, current?.favorited);
 	const captured = tweets?.get(id);
-	const count = current?.favorite_count ?? captured?.favoriteCount;
-	const favorited = current?.favorited ?? captured?.favorited;
+	if (captured?.likeOverride) return {
+		count: captured.favoriteCount,
+		favorited: captured.favorited
+	};
 	return {
-		count: captured?.likeOverride ? captured.favoriteCount : count,
-		favorited: captured?.likeOverride ? captured.favorited : favorited
+		count: current?.favorite_count ?? captured?.favoriteCount,
+		favorited: current?.favorited ?? captured?.favorited
 	};
 }
 const preview = {
@@ -3532,7 +3622,7 @@ const preview = {
 		const favorited = !favorite.favorited;
 		await setTweetLike(gallery.id, favorited, signal);
 		const count = Math.max(0, favorite.count + (favorited ? 1 : -1));
-		tweets.setLike(gallery.id, favorited, count);
+		tweets.setLike(gallery.id, favorited, count, favorite.favorited);
 		return {
 			...favorite,
 			count,

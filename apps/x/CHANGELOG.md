@@ -33,5 +33,7 @@
 - Keep the current photo on screen and offer a retry when a gallery page fails to load.
 - Download the selected gallery photo while it is loading or unavailable.
 - Prefer the page’s current like count and like status in previews and media filtering.
+- Give X's native like state priority once it changes from the state observed before a like or unlike made from the preview, including changes seen without a new timeline response.
+- Download and retry the same original URL candidates used by the preview, keeping the filename of the URL that succeeds and moving on when a candidate succeeds with a non-image body.
 
 [unreleased]: https://github.com/LolipopJ/PixivPreviewerL/commits/master/apps/x

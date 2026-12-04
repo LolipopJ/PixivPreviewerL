@@ -9,7 +9,6 @@ import {
   runRequest,
   runTransaction,
   STATIC_DATE_INDEX,
-  toTimestamp,
 } from "./connection";
 
 export interface IllustrationDetailsCache extends IllustrationDetails {
@@ -99,7 +98,7 @@ export const cacheIllustrationDetails = async (
           const entry: IllustrationDetailsCache = {
             ...illustration,
             // 保留静态字段的首次缓存时间，只刷新可变字段的时间
-            staticDate: toTimestamp(existing?.staticDate, now),
+            staticDate: existing?.staticDate ?? now,
             cacheDate: now,
           };
           const putRequest = store.put(entry);
@@ -138,8 +137,8 @@ export const getCachedIllustrationDetails = async (
   );
   if (!entry) return null;
 
-  const cacheDate = toTimestamp(entry.cacheDate, 0);
-  const staticDate = toTimestamp(entry.staticDate, cacheDate);
+  const cacheDate = entry.cacheDate;
+  const staticDate = entry.staticDate;
 
   if (now - staticDate > illustrationStaticCacheTtlMs) {
     void deleteCachedIllustrationDetails([id]);
@@ -216,7 +215,7 @@ export const getCachedIllustPages = async (
   );
   if (!entry) return null;
 
-  if (now - toTimestamp(entry.cacheDate, 0) > illustPagesCacheTtlMs) {
+  if (now - entry.cacheDate > illustPagesCacheTtlMs) {
     void runTransaction(ILLUST_PAGES_CACHE_TABLE_KEY, (store) => {
       store.delete(id);
     });

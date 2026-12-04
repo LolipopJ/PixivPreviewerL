@@ -4,6 +4,7 @@ import Texts, { formatText } from "../i18n";
 
 export const SORT_ERROR_PANEL_ID = "pp-sort-error";
 export const SORT_RATE_LIMIT_PANEL_ID = "pp-sort-rate-limit";
+export const SORT_PARTIAL_PANEL_ID = "pp-sort-partial";
 
 const showSortNotice = (
   id: string,
@@ -85,6 +86,17 @@ export const showSortError = (
     event.stopPropagation();
     close();
   });
+};
+
+export const showSortPartial = (missingCounts: number) => {
+  const closeButton = $("<button>").attr("type", "button").text(Texts.close);
+  const panel = showSortNotice(
+    SORT_PARTIAL_PANEL_ID,
+    Texts.sort_partialTitle,
+    formatText(Texts.sort_partialBody, missingCounts),
+    closeButton
+  );
+  closeButton.on("click", () => panel.remove());
 };
 
 export const showSortRateLimit = (

@@ -1,3 +1,4 @@
+import { deleteCachedIllustrationDetails } from "../databases";
 import Texts from "../i18n";
 import type { RequestResponse } from "../types";
 import request from "./request";
@@ -67,4 +68,47 @@ export const deleteBookmark = async (bookmarkId: string) => {
     "delete",
     new URLSearchParams({ bookmark_id: bookmarkId })
   );
+};
+
+type BookmarkListener = (bookmarkId: string | undefined) => void;
+
+const listeners = new Map<string, Set<BookmarkListener>>();
+/** 本页最近一次成功的收藏状态，供之后打开或重建的控件复用。 */
+const knownBookmarks = new Map<string, string | undefined>();
+
+/** 订阅作品收藏状态；`signal` 中止时自动取消订阅。 */
+export const subscribeBookmark = (
+  illustId: string,
+  listener: BookmarkListener,
+  signal: AbortSignal
+) => {
+  const set = listeners.get(illustId) ?? new Set<BookmarkListener>();
+  set.add(listener);
+  listeners.set(illustId, set);
+  if (knownBookmarks.has(illustId)) listener(knownBookmarks.get(illustId));
+  signal.addEventListener(
+    "abort",
+    () => {
+      set.delete(listener);
+      if (!set.size) listeners.delete(illustId);
+    },
+    { once: true }
+  );
+};
+
+/** 切换作品收藏，成功后让缓存的详情失效并通知所有订阅者。 */
+export const toggleBookmark = async (
+  illustId: string,
+  bookmarkId: string | undefined
+) => {
+  let next: string | undefined;
+  if (bookmarkId) {
+    await deleteBookmark(bookmarkId);
+  } else {
+    next = await addBookmark(illustId);
+  }
+  void deleteCachedIllustrationDetails([illustId]);
+  knownBookmarks.set(illustId, next);
+  for (const listener of listeners.get(illustId) ?? []) listener(next);
+  return next;
 };

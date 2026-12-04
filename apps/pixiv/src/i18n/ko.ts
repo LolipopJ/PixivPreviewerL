@@ -42,6 +42,9 @@ export default {
   sort_bookmarkFailed: "북마크를 변경하지 못했습니다",
   sort_bookmarkSignIn: "작품을 북마크하려면 Pixiv에 로그인하세요.",
   sort_bookmarkUnconfirmed: "Pixiv가 북마크 ID를 반환하지 않았습니다.",
+  sort_partialTitle: "일부 작품의 북마크 수를 사용할 수 없습니다",
+  sort_partialBody:
+    "북마크 수를 가져오지 못한 작품 %1개가 최소 북마크 수 필터에서 제외되었습니다.",
   sort_getUserWorks: "이 사용자의 작품을 불러오는 중…",
   sort_getWorks: "%1페이지의 작품을 불러오는 중…",
   sort_retryWorks: "%1페이지의 작품을 다시 불러오는 중(%2번째 재시도)…",

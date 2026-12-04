@@ -2,6 +2,7 @@ import type {
   DownloadInput,
   DownloadManager,
   DownloadRecord,
+  DownloadSource,
 } from "@previewer/core/downloads";
 import type { UiHost } from "@previewer/core/host";
 import { labelButton } from "@previewer/core/host";
@@ -126,6 +127,8 @@ export interface PreviewGalleryItem {
   previewUrl?: string;
   filename?: string;
   recordLink?: string;
+  /** 下载与重试时依次尝试的原始地址；`filename` 与地址一一对应。 */
+  downloadSources?: DownloadSource[];
   /** Known source dimensions, used to size the window before the first image loads. */
   width?: number;
   height?: number;
@@ -187,6 +190,12 @@ export interface PreviewAdapter<
   toggleFavorite?(
     input: PreviewFavoriteToggle<Context>
   ): Promise<PreviewFavorite | null | undefined>;
+  /** 收藏可能在预览外变化；订阅后引擎会同步徽章。 */
+  subscribeFavorite?(
+    context: Context | undefined,
+    signal: AbortSignal,
+    onChange: (favorite: PreviewFavorite) => void
+  ): void;
   renderCustomMedia?(context: {
     gallery: PreviewGallery<Context>;
     container: HTMLElement;
@@ -221,6 +230,8 @@ interface GallerySession<Context> {
   requestedIndex: number;
   favoritePending: boolean;
   meta?: PreviewMeta | null;
+  /** 订阅到的最新收藏状态，可能早于 `loadMeta` 完成。 */
+  favorite?: PreviewFavorite;
 }
 
 interface MediaActionState {
@@ -976,13 +987,25 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         0;
       const index =
         preferred >= 0 && preferred < gallery.items.length ? preferred : 0;
-      session = {
+      const opened: GallerySession<Context> = {
         gallery,
         requestedIndex: index,
         signal: current.signal,
         pending: new Map(),
         favoritePending: false,
       };
+      session = opened;
+      adapter.subscribeFavorite?.(
+        gallery.context,
+        current.signal,
+        (favorite) => {
+          if (current.signal.aborted || session !== opened) return;
+          opened.favorite = favorite;
+          if (!opened.meta) return;
+          opened.meta = { ...opened.meta, favorite };
+          updateMeta();
+        }
+      );
       panel.hidden = false;
       position();
       showPage();
@@ -996,11 +1019,14 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
           )
         )
         .then((data) => {
-          if (!current.signal.aborted && session?.gallery === gallery) {
-            session.meta = data;
+          if (!current.signal.aborted && session === opened) {
+            opened.meta =
+              data && opened.favorite
+                ? { ...data, favorite: opened.favorite }
+                : data;
             updateMeta();
             if (page && !page.signal.aborted) {
-              tryCustomMedia(session, page.signal);
+              tryCustomMedia(opened, page.signal);
             }
           }
         })
@@ -1069,11 +1095,17 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     const loadedUrl = item.loadImage
       ? decoded.get(item.previewUrl ?? item.originalUrl)?.src
       : undefined;
-    const url = loadedUrl || item.originalUrl;
+    const sources = item.downloadSources ?? [];
+    const url = loadedUrl || sources[0]?.url || item.originalUrl;
+    const alternates = sources.filter((source) => source.url !== url);
     const file: DownloadInput = {
       url,
-      filename: item.filename ?? new URL(url).pathname.split("/").pop()!,
+      filename:
+        item.filename ??
+        sources.find((source) => source.url === url)?.filename ??
+        new URL(url).pathname.split("/").pop()!,
       recordLink: item.recordLink,
+      ...(alternates.length ? { alternates } : {}),
     };
     win.clearTimeout(noticeTimer);
     download.disabled = true;

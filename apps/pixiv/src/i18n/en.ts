@@ -42,6 +42,9 @@ export default {
   sort_bookmarkFailed: "Could not update bookmark",
   sort_bookmarkSignIn: "Sign in to Pixiv to bookmark artworks.",
   sort_bookmarkUnconfirmed: "Pixiv did not return a bookmark ID.",
+  sort_partialTitle: "Some bookmark counts are unavailable",
+  sort_partialBody:
+    "%1 artworks had no bookmark count and were excluded by the minimum bookmark filter.",
   sort_getUserWorks: "Loading this user's artworks…",
   sort_getWorks: "Loading artworks on page %1…",
   sort_retryWorks: "Retrying page %1 (retry %2)…",

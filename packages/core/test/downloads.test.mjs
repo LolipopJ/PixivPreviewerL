@@ -28,6 +28,7 @@ function arrange() {
     GM_addValueChangeListener: () => {},
     GM_xmlhttpRequest: (handlers) => {
       const request = {
+        url: handlers.url,
         progress: (loaded) =>
           handlers.onprogress({ loaded, total: 100, lengthComputable: true }),
         complete: (mimeType = "image/png") =>
@@ -134,7 +135,7 @@ test("another tab sees a slow directory write as active until its lock is releas
   const observer = createDownloadManager({ namespace: "shared" });
   const result = owner.start({ ...item("slow"), directory: "r18" });
   pending[0].complete();
-  await Promise.resolve();
+  for (let index = 0; index < 5; index++) await Promise.resolve();
   assert.equal(typeof completeWrite, "function");
 
   t.mock.timers.tick(120_000);
@@ -260,6 +261,33 @@ test("starts at most five transfers and queues the rest", async () => {
   assert.deepEqual(await Promise.all(results), Array(6).fill("completed"));
 });
 
+test("a non-image response falls back to the next source", async () => {
+  const { pending } = arrange();
+  const manager = createDownloadManager({ namespace: "html-fallback" });
+  const result = manager.start({
+    url: "https://pbs.twimg.com/media/photo.jpg?name=orig",
+    filename: "photo.jpg",
+    alternates: [
+      {
+        url: "https://pbs.twimg.com/media/photo.png?name=orig",
+        filename: "photo.png",
+      },
+    ],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  pending[0].complete("text/html");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(pending.length, 2);
+  assert.equal(
+    pending[1].url,
+    "https://pbs.twimg.com/media/photo.png?name=orig"
+  );
+  pending[1].complete();
+  assert.equal(await result, "completed");
+  const [record] = await manager.records();
+  assert.equal(record.filename, "photo.png");
+});
+
 test("generated downloads report percent progress and complete into history", async () => {
   const manager = createDownloadManager({
     namespace: "generated",
@@ -319,4 +347,77 @@ test("failed generated downloads cannot be retried but can be removed", async ()
 
   await manager.removeRecord(record.id);
   assert.equal((await manager.records()).length, 0);
+});
+
+test("queued downloads enter history before starting and expire only from their start", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const { pending, item } = arrange();
+  const manager = createDownloadManager({ namespace: "queued-history" });
+  const results = Array.from({ length: 6 }, (_, index) =>
+    manager.start(item("queued-" + index))
+  );
+  await Promise.resolve();
+  const queued = (await manager.records()).find(
+    (record) => record.filename === "queued-5.png"
+  );
+  assert.equal(queued.status, "downloading");
+  assert.equal(queued.expiresAt, null);
+
+  for (let second = 1; second <= 40; second++) {
+    for (let index = 0; index < 5; index++) pending[index].progress(second);
+    t.mock.timers.tick(1_000);
+  }
+  assert.equal(
+    (await manager.records()).find(
+      (record) => record.filename === "queued-5.png"
+    ).status,
+    "downloading"
+  );
+
+  pending[0].complete();
+  for (let index = 0; index < 20; index++) await Promise.resolve();
+  assert.equal(pending.length, 6);
+  const started = (await manager.records()).find(
+    (record) => record.filename === "queued-5.png"
+  );
+  assert.equal(started.status, "downloading");
+  assert.equal(started.expiresAt, 75_000);
+
+  for (let index = 1; index < 6; index++) pending[index].complete();
+  assert.deepEqual(await Promise.all(results), Array(6).fill("completed"));
+});
+
+test("a failed source falls back to an alternate and keeps its filename", async () => {
+  const { pending } = arrange();
+  const manager = createDownloadManager({ namespace: "alternates" });
+  const result = manager.start({
+    url: "https://pbs.twimg.com/media/photo.jpg?name=orig",
+    filename: "photo.jpg",
+    alternates: [
+      {
+        url: "https://pbs.twimg.com/media/photo.png?name=orig",
+        filename: "photo.png",
+      },
+    ],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(pending.length, 1);
+  assert.equal(
+    pending[0].url,
+    "https://pbs.twimg.com/media/photo.jpg?name=orig"
+  );
+
+  pending[0].fail();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(pending.length, 2);
+  assert.equal(
+    pending[1].url,
+    "https://pbs.twimg.com/media/photo.png?name=orig"
+  );
+
+  pending[1].complete();
+  assert.equal(await result, "completed");
+  const [record] = await manager.records();
+  assert.equal(record.url, "https://pbs.twimg.com/media/photo.png?name=orig");
+  assert.equal(record.filename, "photo.png");
 });

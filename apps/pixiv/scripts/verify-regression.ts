@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 
+import * as gifenc from "@bbrc-studios/gifenc";
+import * as fflate from "fflate";
+
 type GmChangeListener = (
   key: string,
   oldValue: unknown,
@@ -62,11 +65,15 @@ g.GM_addValueChangeListener = (key: string, cb: GmChangeListener) => {
 };
 
 let lockChain = Promise.resolve();
+const heldLocks = new Set<string>();
 Object.defineProperty(globalThis, "navigator", {
   value: {
     locks: {
+      async query() {
+        return { held: [...heldLocks].map((name) => ({ name })) };
+      },
       request(
-        _name: string,
+        name: string,
         optionsOrCallback: unknown,
         maybeCallback?: unknown
       ) {
@@ -75,7 +82,14 @@ Object.defineProperty(globalThis, "navigator", {
             ? optionsOrCallback
             : maybeCallback
         ) as (lock: object) => unknown;
-        const next = lockChain.then(() => callback({}));
+        const next = lockChain.then(async () => {
+          heldLocks.add(name);
+          try {
+            return await callback({});
+          } finally {
+            heldLocks.delete(name);
+          }
+        });
         lockChain = next.then(
           () => undefined,
           () => undefined
@@ -678,6 +692,156 @@ assert.throws(() =>
   ])
 );
 
+// --- GIF encoder: every frame carries its own palette ---
+const gifWindow = g.window as {
+  fflate?: unknown;
+  __pixivPreviewerGifenc?: unknown;
+};
+gifWindow.fflate = fflate;
+gifWindow.__pixivPreviewerGifenc = gifenc;
+
+const frameColors = new Map<number, number[]>([
+  [1, [255, 0, 0, 255]],
+  [2, [0, 0, 255, 255]],
+]);
+
+class FakeImageDecoder {
+  private data: Uint8Array;
+  constructor({ data }: { data: Uint8Array }) {
+    this.data = data;
+  }
+  async decode() {
+    const color = frameColors.get(this.data[0]) ?? [0, 0, 0, 255];
+    return {
+      image: { displayWidth: 2, displayHeight: 1, color, close() {} },
+    };
+  }
+  close() {}
+}
+
+class FakeOffscreenCanvas {
+  constructor(
+    public width: number,
+    public height: number
+  ) {}
+  getContext() {
+    let color: number[] = [0, 0, 0, 255];
+    return {
+      clearRect() {},
+      drawImage(image: { color: number[] }) {
+        color = image.color;
+      },
+      getImageData(_x: number, _y: number, width: number, height: number) {
+        const data = new Uint8ClampedArray(width * height * 4);
+        for (let offset = 0; offset < data.length; offset += 4)
+          data.set(color, offset);
+        return { data };
+      },
+    };
+  }
+}
+
+const originalFetch = globalThis.fetch;
+g.ImageDecoder = FakeImageDecoder;
+g.OffscreenCanvas = FakeOffscreenCanvas;
+globalThis.fetch = (async () => ({
+  ok: true,
+  json: async () => ({
+    error: false,
+    body: {
+      src: "https://i.pximg.net/ugoira/42.zip",
+      mime_type: "image/jpeg",
+      frames: [
+        { file: "000.jpg", delay: 100 },
+        { file: "001.jpg", delay: 100 },
+      ],
+    },
+  }),
+})) as unknown as typeof fetch;
+const ugoiraZip = fflate.zipSync({
+  "000.jpg": new Uint8Array([1]),
+  "001.jpg": new Uint8Array([2]),
+});
+g.GM_xmlhttpRequest = (details: {
+  onload?: (event: { status: number; response: Blob }) => void;
+}) => {
+  queueMicrotask(() =>
+    details.onload?.({
+      status: 200,
+      response: new Blob([ugoiraZip], { type: "application/zip" }),
+    })
+  );
+  return { abort() {} };
+};
+
+const { createUgoiraAnimation, getUgoiraDownloadTools } =
+  await import("../src/features/ugoira-download");
+const gifTools = getUgoiraDownloadTools();
+assert.ok(gifTools);
+const gifBlob = await createUgoiraAnimation({
+  tools: gifTools,
+  galleryId: "42",
+  format: "gif",
+  onProgress: () => {},
+  signal: new AbortController().signal,
+});
+
+const readGifPalettes = (bytes: Uint8Array) => {
+  assert.equal(String.fromCharCode(...bytes.subarray(0, 6)), "GIF89a");
+  const readTable = (offset: number, size: number) => {
+    const palette: number[][] = [];
+    for (let position = 0; position < size; position += 3) {
+      palette.push([
+        bytes[offset + position],
+        bytes[offset + position + 1],
+        bytes[offset + position + 2],
+      ]);
+    }
+    return palette;
+  };
+  const globalSize = 3 * (1 << ((bytes[10] & 7) + 1));
+  const palettes = [readTable(13, globalSize)];
+  let offset = 13 + globalSize;
+  const skipSubBlocks = () => {
+    while (offset < bytes.length) {
+      const size = bytes[offset++];
+      if (!size) break;
+      offset += size;
+    }
+  };
+  while (offset < bytes.length) {
+    const marker = bytes[offset++];
+    if (marker === 0x3b) break;
+    if (marker === 0x21) {
+      offset += 1;
+      skipSubBlocks();
+    } else if (marker === 0x2c) {
+      const packed = bytes[offset + 8];
+      offset += 9;
+      if (packed & 0x80) {
+        const size = 3 * (1 << ((packed & 7) + 1));
+        palettes.push(readTable(offset, size));
+        offset += size;
+      }
+      offset += 1;
+      skipSubBlocks();
+    } else {
+      throw new Error(`Unexpected GIF block 0x${marker.toString(16)}`);
+    }
+  }
+  return palettes;
+};
+const gifPalettes = readGifPalettes(
+  new Uint8Array(await gifBlob.arrayBuffer())
+);
+assert.equal(gifPalettes.length, 2);
+assert.ok(gifPalettes[0].some(([r, gg, b]) => r > 200 && gg < 60 && b < 60));
+assert.ok(gifPalettes[1].some(([r, gg, b]) => b > 200 && r < 60 && gg < 60));
+
+delete g.ImageDecoder;
+delete g.OffscreenCanvas;
+globalThis.fetch = originalFetch;
+
 console.log(
-  "Pixiv regression verification passed (schema, version isolation, sync, i18n, interceptor, downloads, derived caches, APNG)."
+  "Pixiv regression verification passed (schema, version isolation, sync, i18n, interceptor, downloads, derived caches, APNG, GIF palettes)."
 );

@@ -44,6 +44,9 @@ export default {
   sort_bookmarkSignIn:
     "作品をブックマークするには Pixiv にログインしてください。",
   sort_bookmarkUnconfirmed: "Pixiv からブックマーク ID が返されませんでした。",
+  sort_partialTitle: "一部の作品のブックマーク数を取得できません",
+  sort_partialBody:
+    "%1 件の作品はブックマーク数を取得できなかったため、最小ブックマーク数の条件で除外されました。",
   sort_getUserWorks: "このユーザーの作品を取得中…",
   sort_getWorks: "%1 ページ目の作品を取得中…",
   sort_retryWorks: "%1 ページ目の作品を再取得中（%2 回目）…",

@@ -35,6 +35,8 @@ const zh = {
   sort_bookmarkFailed: "修改收藏失败",
   sort_bookmarkSignIn: "请登录 Pixiv 后再收藏作品。",
   sort_bookmarkUnconfirmed: "Pixiv 未返回收藏编号。",
+  sort_partialTitle: "部分作品的收藏数不可用",
+  sort_partialBody: "有 %1 个作品未获取到收藏数，已被最低收藏数筛选排除。",
   sort_getUserWorks: "正在获取当前用户的作品…",
   sort_getWorks: "正在获取第 %1 页作品…",
   sort_retryWorks: "正在重新获取第 %1 页作品（第 %2 次重试）…",

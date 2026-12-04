@@ -38,6 +38,8 @@ export default {
   sort_bookmarkFailed: "變更收藏失敗",
   sort_bookmarkSignIn: "請登入 Pixiv 後再收藏作品。",
   sort_bookmarkUnconfirmed: "Pixiv 未傳回收藏編號。",
+  sort_partialTitle: "部分作品的收藏數不可用",
+  sort_partialBody: "有 %1 個作品未取得收藏數，已被最低收藏數篩選排除。",
   sort_getUserWorks: "正在取得目前使用者的作品…",
   sort_getWorks: "正在取得第 %1 頁作品…",
   sort_retryWorks: "正在重新取得第 %1 頁作品（第 %2 次重試）…",

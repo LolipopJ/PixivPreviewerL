@@ -41,6 +41,9 @@ export default {
   sort_bookmarkFailed: "Не удалось изменить закладку",
   sort_bookmarkSignIn: "Войдите в Pixiv, чтобы добавлять работы в закладки.",
   sort_bookmarkUnconfirmed: "Pixiv не вернул идентификатор закладки.",
+  sort_partialTitle: "Число закладок некоторых работ недоступно",
+  sort_partialBody:
+    "Работы без числа закладок (%1) исключены фильтром минимального числа закладок.",
   sort_getUserWorks: "Загрузка работ автора…",
   sort_getWorks: "Загрузка работ на странице %1…",
   sort_retryWorks: "Повторная загрузка страницы %1 (попытка %2)…",

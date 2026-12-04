@@ -1,17 +1,17 @@
 import { injectStyle } from "@previewer/core/infra/dom";
 
-import { deleteCachedIllustrationDetails } from "../databases";
 import Texts from "../i18n";
 import heartIcon from "../icons/heart.svg";
 import heartFilledIcon from "../icons/heart-filled.svg";
-import { addBookmark, deleteBookmark } from "../services/bookmark";
+import { subscribeBookmark, toggleBookmark } from "../services/bookmark";
 import { iLog } from "../utils/logger";
 import { showSortError } from "./sort-notice";
 
 export const createSortBookmarkButton = (
   illustId: string,
   initialBookmarkId: string | undefined,
-  onToggle: (bookmarked: boolean) => void
+  onToggle: (bookmarked: boolean) => void,
+  signal: AbortSignal
 ) => {
   injectStyle(
     `
@@ -48,20 +48,24 @@ export const createSortBookmarkButton = (
   };
   render();
 
+  subscribeBookmark(
+    illustId,
+    (next) => {
+      const bookmarked = Boolean(next);
+      if (bookmarked === Boolean(bookmarkId)) return;
+      bookmarkId = next;
+      render();
+      onToggle(bookmarked);
+    },
+    signal
+  );
+
   button.on("click", async (event) => {
     event.stopPropagation();
     if (button.prop("disabled")) return;
     button.prop("disabled", true).attr("aria-busy", "true");
     try {
-      if (bookmarkId) {
-        await deleteBookmark(bookmarkId);
-        bookmarkId = undefined;
-      } else {
-        bookmarkId = await addBookmark(illustId);
-      }
-      render();
-      onToggle(Boolean(bookmarkId));
-      void deleteCachedIllustrationDetails([illustId]);
+      await toggleBookmark(illustId, bookmarkId);
     } catch (error) {
       iLog.e("Failed to change bookmark for illustration:", illustId, error);
       const element = button.get(0);

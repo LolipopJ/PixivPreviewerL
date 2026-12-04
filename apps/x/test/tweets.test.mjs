@@ -67,6 +67,52 @@ test("index unwraps visible timeline tweets, retains partial data and limits cap
   assert.equal(index.get("103").favoriteCount, 3);
 });
 
+test("a userscript like override yields once X's native state changes", () => {
+  const index = createTweetIndex();
+  index.add({
+    result: { rest_id: "200", legacy: { favorited: false, favorite_count: 3 } },
+  });
+  index.setLike("200", true, 4, false);
+  index.setLike("200", false, 3, true);
+  // Stale responses matching the pre-action state keep the override.
+  index.add({
+    result: { rest_id: "200", legacy: { favorited: false, favorite_count: 3 } },
+  });
+  assert.equal(index.get("200").favorited, false);
+  assert.equal(index.get("200").favoriteCount, 3);
+  assert.equal(index.get("200").likeOverride, true);
+
+  // X's native state left the baseline, so the override yields.
+  index.add({
+    result: { rest_id: "200", legacy: { favorited: true, favorite_count: 5 } },
+  });
+  assert.equal(index.get("200").favorited, true);
+  assert.equal(index.get("200").favoriteCount, 5);
+  assert.equal(index.get("200").likeOverride, undefined);
+  assert.equal(index.get("200").likeBase, undefined);
+});
+
+test("native like changes seen after a userscript action retire the override", () => {
+  const index = createTweetIndex();
+  index.add({
+    result: { rest_id: "300", legacy: { favorited: true, favorite_count: 5 } },
+  });
+  index.setLike("300", false, 4, true);
+  // Still equal to the state observed before the action, so the override stays.
+  index.syncNative("300", true);
+  assert.equal(index.get("300").likeOverride, true);
+  assert.equal(index.get("300").favorited, false);
+
+  // X's native state unlikes while no timeline response arrives.
+  index.syncNative("300", false);
+  assert.equal(index.get("300").likeOverride, undefined);
+  assert.equal(index.get("300").favorited, false);
+
+  // X's native state re-likes; the preview must follow it.
+  index.syncNative("300", true);
+  assert.equal(index.get("300").favorited, true);
+});
+
 test("only the relevant X GraphQL operations are observed", () => {
   assert.equal(
     isGraphqlTimeline("https://x.com/i/api/graphql/hash/UserMedia?variables=x"),

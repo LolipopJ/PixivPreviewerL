@@ -179,16 +179,6 @@ export const runTransaction = async (
   });
 };
 
-/** 兼容旧版本以 `Date` 保存的时间字段 */
-export const toTimestamp = (
-  value: number | Date | undefined,
-  fallback: number
-) => {
-  if (value instanceof Date) return value.getTime();
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  return fallback;
-};
-
 /**
  * 清理单个缓存表：在同一次游标遍历中删除过期与超出上限（按时间升序）的记录。
  */
