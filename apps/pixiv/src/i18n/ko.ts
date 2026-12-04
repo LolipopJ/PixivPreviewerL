@@ -188,9 +188,9 @@ export default {
   settings_field_previewHoldMs_desc:
     "마우스 버튼을 이 시간 동안 누르면 한 손 미리보기 모드가 켜집니다.",
   settings_field_previewLoadingOverlayDelayMs_label:
-    "페이지 로딩 오버레이 대기 시간",
+    "페이지 로딩 표시 대기 시간",
   settings_field_previewLoadingOverlayDelayMs_desc:
-    "페이지를 바꿀 때 이미지 로딩이 끝나지 않았다면 이 시간 후에 흐림 효과를 표시합니다.",
+    "페이지를 바꿀 때 이미지 로딩이 끝나지 않았다면 이 시간 후에 상단 진행 표시줄을 표시합니다.",
   settings_field_previewDownloadNoticeMs_label: "다운로드 완료 알림 표시 시간",
   settings_field_previewDownloadNoticeMs_desc:
     "원본 다운로드 후 미리보기 버튼에 완료 상태를 표시하는 시간입니다.",

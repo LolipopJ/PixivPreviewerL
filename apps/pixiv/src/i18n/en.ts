@@ -186,10 +186,9 @@ export default {
   settings_field_previewHoldMs_label: "Press duration for one-handed preview",
   settings_field_previewHoldMs_desc:
     "Hold the mouse button this long to enter one-handed preview mode.",
-  settings_field_previewLoadingOverlayDelayMs_label:
-    "Page loading overlay delay",
+  settings_field_previewLoadingOverlayDelayMs_label: "Page loading bar delay",
   settings_field_previewLoadingOverlayDelayMs_desc:
-    "Wait this long before showing a blurred overlay if the next image is still loading.",
+    "Wait this long before showing the top progress bar if the next image is still loading.",
   settings_field_previewDownloadNoticeMs_label:
     "Download confirmation duration",
   settings_field_previewDownloadNoticeMs_desc:

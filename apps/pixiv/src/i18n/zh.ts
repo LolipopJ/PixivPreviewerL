@@ -170,9 +170,9 @@ const zh = {
   settings_field_linkBlank_desc: "仅作用于作品链接，不影响作者与标签链接",
   settings_field_previewHoldMs_label: "单手预览长按时间",
   settings_field_previewHoldMs_desc: "鼠标长按进入单手预览模式的时长",
-  settings_field_previewLoadingOverlayDelayMs_label: "翻页加载遮罩延迟",
+  settings_field_previewLoadingOverlayDelayMs_label: "翻页加载进度条延迟",
   settings_field_previewLoadingOverlayDelayMs_desc:
-    "翻页而图片未就绪时，显示毛玻璃遮罩前的等待时长",
+    "翻页而图片未就绪时，显示顶部进度条前的等待时长",
   settings_field_previewDownloadNoticeMs_label: "下载成功提示保留时间",
   settings_field_previewDownloadNoticeMs_desc:
     "下载原图成功后，恢复按钮文字的等待时长",

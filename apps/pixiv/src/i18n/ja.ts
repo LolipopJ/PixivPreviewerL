@@ -189,9 +189,9 @@ export default {
   settings_field_previewHoldMs_desc:
     "マウスボタンを押し続けて片手プレビューモードに入るまでの時間です。",
   settings_field_previewLoadingOverlayDelayMs_label:
-    "ページ読み込みオーバーレイの待ち時間",
+    "ページ読み込みインジケーターの待ち時間",
   settings_field_previewLoadingOverlayDelayMs_desc:
-    "ページを切り替えたとき、画像の読み込みが終わっていなければ、指定時間の後にぼかしを表示します。",
+    "ページを切り替えたとき、画像の読み込みが終わっていなければ、指定時間の後に上部のプログレスバーを表示します。",
   settings_field_previewDownloadNoticeMs_label: "ダウンロード完了表示の時間",
   settings_field_previewDownloadNoticeMs_desc:
     "原寸画像をダウンロードした後、プレビューボタンに完了と表示する時間です。",

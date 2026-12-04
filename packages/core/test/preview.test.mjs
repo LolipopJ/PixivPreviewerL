@@ -437,7 +437,7 @@ test("a page turn downloads the selected image while keeping the previous image 
     assert.equal(panel.style.getPropertyValue("width"), width);
     assert.equal(panel.style.getPropertyValue("height"), height);
     assert.equal(loading.hidden, false);
-    const [spinner, retry] = loading.children;
+    const retry = loading.children[1];
     assert.equal(retry.getAttribute("aria-label"), "retry");
     assert.equal(retry.hidden, false);
     download.dispatchEvent(new Event("click"));
@@ -448,7 +448,9 @@ test("a page turn downloads the selected image while keeping the previous image 
 
     retry.dispatchEvent(new Event("click"));
     assert.equal(attempts, 2);
-    assert.equal(spinner.hidden, false);
+    // Retry restores the dim overlay and leaves the indicator to the top bar.
+    assert.equal(loading.hidden, false);
+    assert.equal(loading.dataset.overlay, "true");
     assert.equal(retry.hidden, true);
     finishRetry(second);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -456,6 +458,82 @@ test("a page turn downloads the selected image while keeping the previous image 
     assert.equal(stage.firstElementChild, second);
     assert.equal(counter.firstElementChild.textContent, "2/2");
     assert.notEqual(panel.style.getPropertyValue("width"), width);
+  } finally {
+    restore();
+  }
+});
+
+test("turning to an undecoded page keeps the semi-transparent overlay and shows the top progress bar", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    const first = Object.assign(new FakeElement("img"), {
+      naturalWidth: 360,
+      naturalHeight: 480,
+    });
+    let finishSecond;
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (element) => (element === target ? target : null),
+        getTargetId: () => "progress",
+        resolveGallery: () => ({
+          id: "progress",
+          items: [
+            { originalUrl: "first.png", loadImage: async () => first },
+            {
+              originalUrl: "second.png",
+              loadImage: () =>
+                new Promise((resolve) => (finishSecond = resolve)),
+            },
+          ],
+        }),
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          overlayDelay: 0,
+        }),
+        subscribeSettings() {},
+        preloadCount: () => 1,
+      }
+    );
+
+    const move = new Event("pointermove");
+    Object.assign(move, { pointerType: "mouse", clientX: 100, clientY: 100 });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const panel = host.root.children[0];
+    const [stage, , loading, header] = panel.children;
+    const progress = panel.children[4];
+    const counter = header.children[1];
+    counter.dispatchEvent(new Event("click"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.equal(stage.firstElementChild, first);
+    assert.equal(loading.hidden, false);
+    assert.equal(loading.dataset.overlay, "true");
+    const [spinner, retry] = loading.children;
+    assert.equal(spinner.hidden, true);
+    assert.equal(retry.hidden, true);
+    assert.equal(progress.hidden, false);
+    assert.equal(progress.getAttribute("role"), "progressbar");
+    assert.equal(progress.getAttribute("aria-label"), "loading");
+
+    finishSecond(
+      Object.assign(new FakeElement("img"), {
+        naturalWidth: 550,
+        naturalHeight: 300,
+      })
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(loading.hidden, true);
+    assert.equal(progress.hidden, true);
+    assert.equal(stage.firstElementChild.naturalWidth, 550);
   } finally {
     restore();
   }
@@ -1038,8 +1116,10 @@ test("known image dimensions size the preview before the image resolves", async 
       expected.height + "px"
     );
     assert.equal(panel.children[0].firstElementChild, null);
-    assert.equal(panel.children[2].hidden, false);
-    assert.equal(panel.children[2].dataset.overlay, "preload");
+    // Known dimensions expand the window, so the center spinner is skipped and
+    // only the top progress bar shows until the image decodes.
+    assert.equal(panel.children[2].hidden, true);
+    assert.equal(panel.children[4].hidden, false);
 
     finishImage(
       Object.assign(new FakeElement("img"), {
@@ -1048,6 +1128,7 @@ test("known image dimensions size the preview before the image resolves", async 
       })
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(panel.children[4].hidden, true);
     assert.equal(panel.style.getPropertyValue("width"), expected.width + "px");
     assert.equal(
       panel.style.getPropertyValue("height"),

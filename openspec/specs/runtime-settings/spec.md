@@ -8,7 +8,7 @@
 
 ### Requirement: Preview and artwork download settings
 
-作品预览 SHALL 提供整个预览功能总开关（默认开启）、动图预览（开启）、动图下载格式（GIF，可选 APNG）、显示收藏数（开启）、悬停延迟（300 ms）、新标签页打开作品（开启）、长按固定预览时间（300 ms）、翻页加载遮罩延迟（120 ms）和下载成功提示时长（3 秒）。动图预览与显示收藏数 SHALL 受总开关约束。
+作品预览 SHALL 提供整个预览功能总开关（默认开启）、动图预览（开启）、动图下载格式（GIF，可选 APNG）、显示收藏数（开启）、悬停延迟（300 ms）、新标签页打开作品（开启）、长按固定预览时间（300 ms）、翻页加载进度条延迟（120 ms）和下载成功提示时长（3 秒）。动图预览与显示收藏数 SHALL 受总开关约束。
 
 #### Scenario: Enable preview after starting disabled
 
@@ -155,7 +155,7 @@
 
 ### Requirement: Validate numeric and dependent values
 
-计数及字节容量 SHALL 为正整数；持续有效期、超时、探测间隔及长按时间 SHALL 为正有限数值。预览/浮层/遮罩/提示延迟、防抖及延迟落盘 SHALL 允许 0；最低收藏数 SHALL 为非负整数。翻译缓存容量 SHALL 至少为 2，动图尾部探测 SHALL 至少容纳固定 ZIP 尾记录，动图下载分块 SHALL 至少为 64 KiB。
+计数及字节容量 SHALL 为正整数；持续有效期、超时、探测间隔及长按时间 SHALL 为正有限数值。预览/浮层/加载进度条/提示延迟、防抖及延迟落盘 SHALL 允许 0；最低收藏数 SHALL 为非负整数。翻译缓存容量 SHALL 至少为 2，动图尾部探测 SHALL 至少容纳固定 ZIP 尾记录，动图下载分块 SHALL 至少为 64 KiB。
 
 #### Scenario: Reject an invalid count
 

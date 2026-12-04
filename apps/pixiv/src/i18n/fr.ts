@@ -193,9 +193,9 @@ export default {
   settings_field_previewHoldMs_desc:
     "Maintenir le bouton de la souris aussi longtemps pour passer en mode aperçu à une main.",
   settings_field_previewLoadingOverlayDelayMs_label:
-    "Délai de l'écran de chargement de page",
+    "Délai de l'indicateur de chargement de page",
   settings_field_previewLoadingOverlayDelayMs_desc:
-    "Attente avant d'afficher un voile flouté si l'image suivante charge encore.",
+    "Attente avant d'afficher la barre de progression en haut si l'image suivante charge encore.",
   settings_field_previewDownloadNoticeMs_label:
     "Durée de confirmation du téléchargement",
   settings_field_previewDownloadNoticeMs_desc:

@@ -32,8 +32,8 @@
 - **WHEN** 预览显示期间用户按住 Ctrl 或 Meta 键
 - **THEN** 预览窗口 SHALL 允许鼠标移入窗口内进行点击翻页或下载操作，松开修饰键且鼠标不在目标上时自动关闭
 
-### Requirement: Four-quadrant auto-fit layout, pagination, loading overlay, and cache
-预览引擎 SHALL 在光标四周四个方向中选择可用面积最大的区域按原图比例自适应缩放定位（不超出视口）；多图作品 SHALL 支持滚轮、方向键、点击图片及按钮循环翻页，并可按照平台提供的开关按作品记忆上次预览页码；画廊项在尚未显示图像时提前提供原始宽高，引擎 SHALL 在图片下载完成前按比例预渲染窗口尺寸；翻页至尚未解码的页面时，引擎 SHALL 在新图就绪前保持当前显示图像的比例与窗口大小，不得提前按预获取尺寸缩放；画廊或图片尺寸尚未解析时，引擎 SHALL 依据光标位置与目标缩略图比例选择空间最大的一侧显示小型加载窗口，并在尺寸就绪后从该侧展开为预览窗口；切换未加载完成的页面超过配置遮罩延迟时 SHALL 显示半透明加载遮罩，并通过 LRU 解码缓存与预加载窗口加速连续浏览。
+### Requirement: Four-quadrant auto-fit layout, pagination, loading indicator, and cache
+预览引擎 SHALL 在光标四周四个方向中选择可用面积最大的区域按原图比例自适应缩放定位（不超出视口）；多图作品 SHALL 支持滚轮、方向键、点击图片及按钮循环翻页，并可按照平台提供的开关按作品记忆上次预览页码；画廊项在尚未显示图像时提前提供原始宽高，引擎 SHALL 在图片下载完成前按比例预渲染窗口尺寸，且该窗口在原图解码完成前 SHALL 仅显示顶部进度条而不显示居中加载动画；翻页至尚未解码的页面时，引擎 SHALL 在新图就绪前保持当前显示图像的比例与窗口大小，不得提前按预获取尺寸缩放；画廊或图片尺寸尚未解析时，引擎 SHALL 依据光标位置与目标缩略图比例选择空间最大的一侧显示小型加载窗口，并在尺寸就绪后从该侧展开为预览窗口；切换未加载完成的页面超过配置延迟时 SHALL 覆盖半透明遮罩并在预览窗口顶部显示进度条，且不显示居中加载动画，并通过 LRU 解码缓存与预加载窗口加速连续浏览。
 
 #### Scenario: Fit image in largest quadrant around cursor
 - **WHEN** 鼠标靠近视口边缘且目标图片尺寸大于邻近空间
@@ -49,15 +49,15 @@
 
 #### Scenario: Pre-size the window from known image dimensions
 - **WHEN** 画廊项在图片下载完成前已提供原始宽高，且预览窗口尚未显示图像
-- **THEN** 预览窗口 SHALL 先按该比例和光标位置渲染尺寸，并在原图解码完成前显示页码计数与原图下载按钮，图片就绪后再显示图像
+- **THEN** 预览窗口 SHALL 先按该比例和光标位置渲染尺寸，并在原图解码完成前显示页码计数、原图下载按钮与顶部进度条而不显示居中加载动画，图片就绪后再显示图像
 
 #### Scenario: Keep the displayed page ratio until the next page decodes
 - **WHEN** 用户翻页至已提供原始宽高但尚未解码的页面
 - **THEN** 预览窗口 SHALL 保持当前显示图像的比例与大小直至新图就绪，在新图显示时再按新图比例调整窗口，避免拉伸旧图
 
-#### Scenario: Delayed loading overlay on slow page turn
-- **WHEN** 用户翻页至尚未解码完成的大图且耗时超过遮罩延迟
-- **THEN** 预览区 SHALL 覆盖半透明加载提示直至图片就绪，而已经预加载解码完成的页面翻页时 SHALL 无遮罩闪烁
+#### Scenario: Delayed loading bar on slow page turn
+- **WHEN** 用户翻页至尚未解码完成的大图且耗时超过配置的加载延迟
+- **THEN** 预览区 SHALL 覆盖半透明遮罩并在顶部显示进度条直至图片就绪，且不显示居中的加载动画；已经预加载解码完成的页面翻页时 SHALL 无遮罩或进度条闪烁
 
 #### Scenario: Re-layout on viewport resize
 - **WHEN** 预览窗口处于打开状态且浏览器视口尺寸发生变化

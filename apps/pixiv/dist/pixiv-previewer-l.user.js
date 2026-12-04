@@ -1946,7 +1946,7 @@ const messages = {
 		enablePreview: "Enable previews",
 		hoverDelay: "Hover delay",
 		holdDelay: "Long-press duration",
-		overlayDelay: "Loading overlay delay",
+		overlayDelay: "Page loading bar delay",
 		downloadNoticeMs: "Download message duration",
 		favorite: "Favorite",
 		showFavoriteCount: "Show favorite count",
@@ -2019,7 +2019,7 @@ const messages = {
 		enablePreview: "启用预览",
 		hoverDelay: "悬停延迟",
 		holdDelay: "长按时长",
-		overlayDelay: "加载遮罩延迟",
+		overlayDelay: "翻页加载进度条延迟",
 		downloadNoticeMs: "下载提示时长",
 		favorite: "收藏",
 		showFavoriteCount: "显示收藏数",
@@ -2292,8 +2292,8 @@ var de_default = {
 	settings_field_linkBlank_desc: "Gilt für Werk-Links. Künstler- und Tag-Links bleiben unverändert.",
 	settings_field_previewHoldMs_label: "Haltedauer für Einhand-Vorschau",
 	settings_field_previewHoldMs_desc: "So lange die Maustaste gedrückt halten, um den Einhand-Vorschaumodus zu aktivieren.",
-	settings_field_previewLoadingOverlayDelayMs_label: "Verzögerung des Lade-Overlays",
-	settings_field_previewLoadingOverlayDelayMs_desc: "Wartezeit vor Anzeige eines unscharfen Overlays, falls das nächste Bild noch lädt.",
+	settings_field_previewLoadingOverlayDelayMs_label: "Verzögerung der Ladeanzeige",
+	settings_field_previewLoadingOverlayDelayMs_desc: "Wartezeit vor Anzeige des Fortschrittsbalkens oben, falls das nächste Bild noch lädt.",
 	settings_field_previewDownloadNoticeMs_label: "Anzeigedauer der Download-Bestätigung",
 	settings_field_previewDownloadNoticeMs_desc: "Wie lange die Vorschau-Schaltfläche nach erfolgreichem Download den Status anzeigt.",
 	settings_field_pageCount_label: "Seiten pro Sortierung",
@@ -2439,7 +2439,7 @@ var en_default = {
 	preview_original: "Original",
 	preview_tags: "Tags",
 	preview_ugoira: "Ugoira",
-	preview_downloadUgoira: "Download Ugoira",
+	preview_downloadUgoira: "Ugoira",
 	preview_previous: "Previous image",
 	preview_next: "Next image",
 	preview_loading: "Loading…",
@@ -2554,8 +2554,8 @@ var en_default = {
 	settings_field_linkBlank_desc: "Applies to artwork links. Artist and tag links are unaffected.",
 	settings_field_previewHoldMs_label: "Press duration for one-handed preview",
 	settings_field_previewHoldMs_desc: "Hold the mouse button this long to enter one-handed preview mode.",
-	settings_field_previewLoadingOverlayDelayMs_label: "Page loading overlay delay",
-	settings_field_previewLoadingOverlayDelayMs_desc: "Wait this long before showing a blurred overlay if the next image is still loading.",
+	settings_field_previewLoadingOverlayDelayMs_label: "Page loading bar delay",
+	settings_field_previewLoadingOverlayDelayMs_desc: "Wait this long before showing the top progress bar if the next image is still loading.",
 	settings_field_previewDownloadNoticeMs_label: "Download confirmation duration",
 	settings_field_previewDownloadNoticeMs_desc: "How long the preview button shows the download confirmation before its label resets.",
 	settings_field_pageCount_label: "Pages per sort",
@@ -2816,8 +2816,8 @@ var fr_default = {
 	settings_field_linkBlank_desc: "S'applique aux liens d'œuvres. Les liens d'artistes et de tags ne sont pas modifiés.",
 	settings_field_previewHoldMs_label: "Durée d'appui pour l'aperçu à une main",
 	settings_field_previewHoldMs_desc: "Maintenir le bouton de la souris aussi longtemps pour passer en mode aperçu à une main.",
-	settings_field_previewLoadingOverlayDelayMs_label: "Délai de l'écran de chargement de page",
-	settings_field_previewLoadingOverlayDelayMs_desc: "Attente avant d'afficher un voile flouté si l'image suivante charge encore.",
+	settings_field_previewLoadingOverlayDelayMs_label: "Délai de l'indicateur de chargement de page",
+	settings_field_previewLoadingOverlayDelayMs_desc: "Attente avant d'afficher la barre de progression en haut si l'image suivante charge encore.",
 	settings_field_previewDownloadNoticeMs_label: "Durée de confirmation du téléchargement",
 	settings_field_previewDownloadNoticeMs_desc: "Durée d'affichage de la confirmation sur le bouton d'aperçu avant sa réinitialisation.",
 	settings_field_pageCount_label: "Pages par tri",
@@ -3078,8 +3078,8 @@ var ja_default = {
 	settings_field_linkBlank_desc: "作品リンクだけに適用されます。作者とタグのリンクには影響しません。",
 	settings_field_previewHoldMs_label: "片手プレビューの長押し時間",
 	settings_field_previewHoldMs_desc: "マウスボタンを押し続けて片手プレビューモードに入るまでの時間です。",
-	settings_field_previewLoadingOverlayDelayMs_label: "ページ読み込みオーバーレイの待ち時間",
-	settings_field_previewLoadingOverlayDelayMs_desc: "ページを切り替えたとき、画像の読み込みが終わっていなければ、指定時間の後にぼかしを表示します。",
+	settings_field_previewLoadingOverlayDelayMs_label: "ページ読み込みインジケーターの待ち時間",
+	settings_field_previewLoadingOverlayDelayMs_desc: "ページを切り替えたとき、画像の読み込みが終わっていなければ、指定時間の後に上部のプログレスバーを表示します。",
 	settings_field_previewDownloadNoticeMs_label: "ダウンロード完了表示の時間",
 	settings_field_previewDownloadNoticeMs_desc: "原寸画像をダウンロードした後、プレビューボタンに完了と表示する時間です。",
 	settings_field_pageCount_label: "並べ替えの対象ページ数",
@@ -3340,8 +3340,8 @@ var ko_default = {
 	settings_field_linkBlank_desc: "작품 링크에만 적용되며 작가와 태그 링크에는 영향을 주지 않습니다.",
 	settings_field_previewHoldMs_label: "한 손 미리보기 길게 누르기 시간",
 	settings_field_previewHoldMs_desc: "마우스 버튼을 이 시간 동안 누르면 한 손 미리보기 모드가 켜집니다.",
-	settings_field_previewLoadingOverlayDelayMs_label: "페이지 로딩 오버레이 대기 시간",
-	settings_field_previewLoadingOverlayDelayMs_desc: "페이지를 바꿀 때 이미지 로딩이 끝나지 않았다면 이 시간 후에 흐림 효과를 표시합니다.",
+	settings_field_previewLoadingOverlayDelayMs_label: "페이지 로딩 표시 대기 시간",
+	settings_field_previewLoadingOverlayDelayMs_desc: "페이지를 바꿀 때 이미지 로딩이 끝나지 않았다면 이 시간 후에 상단 진행 표시줄을 표시합니다.",
 	settings_field_previewDownloadNoticeMs_label: "다운로드 완료 알림 표시 시간",
 	settings_field_previewDownloadNoticeMs_desc: "원본 다운로드 후 미리보기 버튼에 완료 상태를 표시하는 시간입니다.",
 	settings_field_pageCount_label: "한 번에 정렬할 페이지 수",
@@ -3603,7 +3603,7 @@ var ru_default = {
 	settings_field_previewHoldMs_label: "Удержание для режима одной рукой",
 	settings_field_previewHoldMs_desc: "Длительность зажатия кнопки мыши для фиксации предпросмотра одной рукой.",
 	settings_field_previewLoadingOverlayDelayMs_label: "Задержка индикатора загрузки страницы",
-	settings_field_previewLoadingOverlayDelayMs_desc: "Ожидание перед показом размытого наложения, если следующее изображение ещё загружается.",
+	settings_field_previewLoadingOverlayDelayMs_desc: "Ожидание перед показом полосы прогресса сверху, если следующее изображение ещё загружается.",
 	settings_field_previewDownloadNoticeMs_label: "Длительность уведомления о загрузке",
 	settings_field_previewDownloadNoticeMs_desc: "Как долго кнопка в предпросмотре показывает статус завершения перед сбросом.",
 	settings_field_pageCount_label: "Страниц за сортировку",
@@ -3864,8 +3864,8 @@ const zh = {
 	settings_field_linkBlank_desc: "仅作用于作品链接，不影响作者与标签链接",
 	settings_field_previewHoldMs_label: "单手预览长按时间",
 	settings_field_previewHoldMs_desc: "鼠标长按进入单手预览模式的时长",
-	settings_field_previewLoadingOverlayDelayMs_label: "翻页加载遮罩延迟",
-	settings_field_previewLoadingOverlayDelayMs_desc: "翻页而图片未就绪时，显示毛玻璃遮罩前的等待时长",
+	settings_field_previewLoadingOverlayDelayMs_label: "翻页加载进度条延迟",
+	settings_field_previewLoadingOverlayDelayMs_desc: "翻页而图片未就绪时，显示顶部进度条前的等待时长",
 	settings_field_previewDownloadNoticeMs_label: "下载成功提示保留时间",
 	settings_field_previewDownloadNoticeMs_desc: "下载原图成功后，恢复按钮文字的等待时长",
 	settings_field_pageCount_label: "每次排序页数",
@@ -4011,7 +4011,7 @@ var zh_tw_default = {
 	preview_original: "原圖",
 	preview_tags: "標籤",
 	preview_ugoira: "動圖",
-	preview_downloadUgoira: "下載動圖",
+	preview_downloadUgoira: "動圖",
 	preview_previous: "上一張",
 	preview_next: "下一張",
 	preview_loading: "正在載入…",
@@ -4126,8 +4126,8 @@ var zh_tw_default = {
 	settings_field_linkBlank_desc: "僅作用於作品連結，不影響作者與標籤連結",
 	settings_field_previewHoldMs_label: "單手預覽長按時間",
 	settings_field_previewHoldMs_desc: "滑鼠長按進入單手預覽模式的時長",
-	settings_field_previewLoadingOverlayDelayMs_label: "翻頁載入遮罩延遲",
-	settings_field_previewLoadingOverlayDelayMs_desc: "翻頁而圖片尚未就緒時，顯示模糊遮罩前的等待時長",
+	settings_field_previewLoadingOverlayDelayMs_label: "翻頁載入進度條延遲",
+	settings_field_previewLoadingOverlayDelayMs_desc: "翻頁而圖片尚未就緒時，顯示頂部進度條前的等待時長",
 	settings_field_previewDownloadNoticeMs_label: "下載成功提示保留時間",
 	settings_field_previewDownloadNoticeMs_desc: "下載原圖成功後，恢復按鈕文字的等待時長",
 	settings_field_pageCount_label: "每次排序頁數",
@@ -4385,8 +4385,7 @@ const previewStyle = `
     padding: 12px;
     animation: pp-spin 1s linear infinite;
   }
-  .preview-loading[data-overlay="true"],
-  .preview-loading[data-overlay="preload"] {
+  .preview-loading[data-overlay="true"] {
     position: absolute;
     inset: 0;
     z-index: 1;
@@ -4395,9 +4394,30 @@ const previewStyle = `
     justify-content: center;
     border-radius: 8px;
     pointer-events: none;
-  }
-  .preview-loading[data-overlay="true"] {
     background: rgba(31, 31, 31, 0.55);
+  }
+  .preview-progress {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    overflow: hidden;
+    border-radius: 6px 6px 0 0;
+    z-index: 3;
+    pointer-events: none;
+    background: rgba(0, 150, 250, 0.22);
+  }
+  .preview-progress::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 40%;
+    background: linear-gradient(90deg, rgb(0, 150, 250), #8fd8ff);
+    box-shadow: 0 0 6px rgba(120, 205, 255, 0.8);
+    animation: pp-progress 1.1s ease-in-out infinite;
   }
   .preview-retry {
     display: grid;
@@ -4468,6 +4488,10 @@ const previewStyle = `
   @keyframes pp-spin {
     0% { transform: rotate(0deg); }
     100% { transform: rotate(360deg); }
+  }
+  @keyframes pp-progress {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(250%); }
   }
   @keyframes pp-one-handed-progress {
     to { stroke-dashoffset: 0; }
@@ -4650,6 +4674,9 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	retry.hidden = true;
 	loading.append(spinner, retry);
 	loading.hidden = true;
+	const progress = layer("preview-progress");
+	progress.setAttribute("role", "progressbar");
+	progress.hidden = true;
 	const header = layer("preview-header");
 	const meta = layer("preview-meta");
 	const pageNumber = doc.createElement("span");
@@ -4657,7 +4684,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	const downloadText = doc.createElement("span");
 	const download = button(downloadIcon, downloadText);
 	header.append(meta, counter, download);
-	panel.append(stage, custom, loading, header);
+	panel.append(stage, custom, loading, header, progress);
 	const press = layer("preview-press-ring");
 	press.innerHTML = `<svg viewBox="0 0 32 32" aria-hidden="true">
     <circle cx="16" cy="16" r="12" fill="none"
@@ -4817,10 +4844,22 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		for (const action of actions) addMediaAction(action);
 	}
 	function showLoading(overlay, state = "loading") {
-		loading.dataset.overlay = typeof overlay === "boolean" ? String(overlay) : overlay;
+		loading.dataset.overlay = String(overlay);
 		spinner.hidden = state === "retry";
 		retry.hidden = state === "loading";
 		loading.hidden = false;
+		progress.hidden = true;
+	}
+	function showProgress() {
+		loading.hidden = true;
+		progress.hidden = false;
+	}
+	function showTurnLoading() {
+		loading.dataset.overlay = "true";
+		spinner.hidden = true;
+		retry.hidden = true;
+		loading.hidden = false;
+		progress.hidden = false;
 	}
 	function clearCustomMedia() {
 		disposeMedia?.();
@@ -4835,6 +4874,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		clearCustomMedia();
 		win.clearTimeout(overlayTimer);
 		loading.hidden = true;
+		progress.hidden = true;
 		imageLoading = false;
 		resetNotice();
 	}
@@ -4983,6 +5023,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				header.hidden = false;
 				win.clearTimeout(overlayTimer);
 				loading.hidden = true;
+				progress.hidden = true;
 				fit(w, h);
 			},
 			onError() {
@@ -5003,7 +5044,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	}
 	function showPage() {
 		if (!session) return;
-		const overlayVisible = !loading.hidden && loading.dataset.overlay === "true";
+		const loadingVisible = !loading.hidden || !progress.hidden;
 		clearPage();
 		const current = session;
 		const { gallery, requestedIndex } = current;
@@ -5021,13 +5062,13 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		if (!hasImage && item.width !== void 0 && item.height !== void 0 && item.width > 0 && item.height > 0 && Number.isFinite(item.width) && Number.isFinite(item.height)) {
 			fit(item.width, item.height);
 			header.hidden = false;
-			showLoading("preload");
+			showProgress();
 		}
 		pageNumber.textContent = requestedIndex + 1 + "/" + gallery.items.length;
 		if (gallery.items.length > 1 && options.rememberLastPage?.()) visitedPages.set(gallery.id, requestedIndex);
 		if (hasImage && !decoded.get(item.previewUrl ?? item.originalUrl)) {
-			if (overlayVisible) showLoading(true);
-			else overlayTimer = win.setTimeout(() => showLoading(true), options.settings().overlayDelay);
+			if (loadingVisible) showTurnLoading();
+			else overlayTimer = win.setTimeout(showTurnLoading, options.settings().overlayDelay);
 		}
 		load(item, current).then((loaded) => {
 			if (signal.aborted) return;
@@ -5042,6 +5083,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			stage.replaceChildren(loaded);
 			header.hidden = false;
 			loading.hidden = true;
+			progress.hidden = true;
 			if (custom.hidden) fit(loaded.naturalWidth, loaded.naturalHeight);
 			const end = Math.min(requestedIndex + getPreloadCount(), gallery.items.length);
 			for (let adjacent = requestedIndex + 1; adjacent < end; adjacent++) load(gallery.items[adjacent], current);
@@ -5261,6 +5303,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		labelButton(counter, i18n.t("next"));
 		labelButton(download, i18n.t("download"));
 		spinner.setAttribute("aria-label", i18n.t("loading"));
+		progress.setAttribute("aria-label", i18n.t("loading"));
 		labelButton(retry, i18n.t("retry"));
 		downloadText.textContent = i18n.t(downloadState);
 		for (const item of mediaActions) setMediaActionText(item);

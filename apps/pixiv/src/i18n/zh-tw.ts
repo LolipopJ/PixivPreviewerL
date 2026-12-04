@@ -173,9 +173,9 @@ export default {
   settings_field_linkBlank_desc: "僅作用於作品連結，不影響作者與標籤連結",
   settings_field_previewHoldMs_label: "單手預覽長按時間",
   settings_field_previewHoldMs_desc: "滑鼠長按進入單手預覽模式的時長",
-  settings_field_previewLoadingOverlayDelayMs_label: "翻頁載入遮罩延遲",
+  settings_field_previewLoadingOverlayDelayMs_label: "翻頁載入進度條延遲",
   settings_field_previewLoadingOverlayDelayMs_desc:
-    "翻頁而圖片尚未就緒時，顯示模糊遮罩前的等待時長",
+    "翻頁而圖片尚未就緒時，顯示頂部進度條前的等待時長",
   settings_field_previewDownloadNoticeMs_label: "下載成功提示保留時間",
   settings_field_previewDownloadNoticeMs_desc:
     "下載原圖成功後，恢復按鈕文字的等待時長",

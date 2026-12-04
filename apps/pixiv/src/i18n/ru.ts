@@ -190,7 +190,7 @@ export default {
   settings_field_previewLoadingOverlayDelayMs_label:
     "Задержка индикатора загрузки страницы",
   settings_field_previewLoadingOverlayDelayMs_desc:
-    "Ожидание перед показом размытого наложения, если следующее изображение ещё загружается.",
+    "Ожидание перед показом полосы прогресса сверху, если следующее изображение ещё загружается.",
   settings_field_previewDownloadNoticeMs_label:
     "Длительность уведомления о загрузке",
   settings_field_previewDownloadNoticeMs_desc:

@@ -15,6 +15,7 @@
 
 ### Changed
 
+- Keep the semi-transparent overlay while a hover preview swaps photos, replacing its center spinner with a top progress bar, and keep the expanded, pre-sized window free of the center spinner.
 - Show the page counter and original download button as soon as pre-fetched dimensions size the hover preview, instead of waiting for the image to decode.
 - Hide post hashtag rows in the hover preview for now.
 - Run up to five downloads at a time, including when retrying all failed downloads.

@@ -400,6 +400,9 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   retry.hidden = true;
   loading.append(spinner, retry);
   loading.hidden = true;
+  const progress = layer("preview-progress");
+  progress.setAttribute("role", "progressbar");
+  progress.hidden = true;
   const header = layer("preview-header");
   const meta = layer("preview-meta");
   const pageNumber = doc.createElement("span");
@@ -407,7 +410,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   const downloadText = doc.createElement("span");
   const download = button(downloadIcon, downloadText);
   header.append(meta, counter, download);
-  panel.append(stage, custom, loading, header);
+  panel.append(stage, custom, loading, header, progress);
   const press = layer("preview-press-ring");
   press.innerHTML = `<svg viewBox="0 0 32 32" aria-hidden="true">
     <circle cx="16" cy="16" r="12" fill="none"
@@ -603,14 +606,29 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   }
 
   function showLoading(
-    overlay: boolean | "preload",
+    overlay: boolean,
     state: "loading" | "retry" = "loading"
   ) {
-    loading.dataset.overlay =
-      typeof overlay === "boolean" ? String(overlay) : overlay;
+    loading.dataset.overlay = String(overlay);
     spinner.hidden = state === "retry";
     retry.hidden = state === "loading";
     loading.hidden = false;
+    progress.hidden = true;
+  }
+
+  // Pre-sized windows show the top bar alone; page turns keep the dim overlay
+  // so the previous image reads as stale without a center spinner.
+  function showProgress() {
+    loading.hidden = true;
+    progress.hidden = false;
+  }
+
+  function showTurnLoading() {
+    loading.dataset.overlay = "true";
+    spinner.hidden = true;
+    retry.hidden = true;
+    loading.hidden = false;
+    progress.hidden = false;
   }
 
   function clearCustomMedia() {
@@ -627,6 +645,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     clearCustomMedia();
     win.clearTimeout(overlayTimer);
     loading.hidden = true;
+    progress.hidden = true;
     imageLoading = false;
     resetNotice();
   }
@@ -811,6 +830,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         header.hidden = false;
         win.clearTimeout(overlayTimer);
         loading.hidden = true;
+        progress.hidden = true;
         fit(w, h);
       },
       onError() {
@@ -832,8 +852,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
 
   function showPage() {
     if (!session) return;
-    const overlayVisible =
-      !loading.hidden && loading.dataset.overlay === "true";
+    const loadingVisible = !loading.hidden || !progress.hidden;
     clearPage();
     const current = session;
     const { gallery, requestedIndex } = current;
@@ -865,16 +884,16 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       // The final ratio is settled, so show the page controls without
       // waiting for the image to decode.
       header.hidden = false;
-      showLoading("preload");
+      showProgress();
     }
     pageNumber.textContent = requestedIndex + 1 + "/" + gallery.items.length;
     if (gallery.items.length > 1 && options.rememberLastPage?.())
       visitedPages.set(gallery.id, requestedIndex);
     if (hasImage && !decoded.get(item.previewUrl ?? item.originalUrl)) {
-      if (overlayVisible) showLoading(true);
+      if (loadingVisible) showTurnLoading();
       else {
         overlayTimer = win.setTimeout(
-          () => showLoading(true),
+          showTurnLoading,
           options.settings().overlayDelay
         );
       }
@@ -892,6 +911,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       stage.replaceChildren(loaded);
       header.hidden = false;
       loading.hidden = true;
+      progress.hidden = true;
       if (custom.hidden) fit(loaded.naturalWidth, loaded.naturalHeight);
       const end = Math.min(
         requestedIndex + getPreloadCount(),
@@ -1236,6 +1256,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     labelButton(counter, i18n.t("next"));
     labelButton(download, i18n.t("download"));
     spinner.setAttribute("aria-label", i18n.t("loading"));
+    progress.setAttribute("aria-label", i18n.t("loading"));
     labelButton(retry, i18n.t("retry"));
     downloadText.textContent = i18n.t(downloadState);
     for (const item of mediaActions) setMediaActionText(item);

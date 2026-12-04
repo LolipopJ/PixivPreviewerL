@@ -23,8 +23,7 @@ export const previewStyle = `
     padding: 12px;
     animation: pp-spin 1s linear infinite;
   }
-  .preview-loading[data-overlay="true"],
-  .preview-loading[data-overlay="preload"] {
+  .preview-loading[data-overlay="true"] {
     position: absolute;
     inset: 0;
     z-index: 1;
@@ -33,9 +32,30 @@ export const previewStyle = `
     justify-content: center;
     border-radius: 8px;
     pointer-events: none;
-  }
-  .preview-loading[data-overlay="true"] {
     background: rgba(31, 31, 31, 0.55);
+  }
+  .preview-progress {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    overflow: hidden;
+    border-radius: 6px 6px 0 0;
+    z-index: 3;
+    pointer-events: none;
+    background: rgba(0, 150, 250, 0.22);
+  }
+  .preview-progress::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 40%;
+    background: linear-gradient(90deg, rgb(0, 150, 250), #8fd8ff);
+    box-shadow: 0 0 6px rgba(120, 205, 255, 0.8);
+    animation: pp-progress 1.1s ease-in-out infinite;
   }
   .preview-retry {
     display: grid;
@@ -106,6 +126,10 @@ export const previewStyle = `
   @keyframes pp-spin {
     0% { transform: rotate(0deg); }
     100% { transform: rotate(360deg); }
+  }
+  @keyframes pp-progress {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(250%); }
   }
   @keyframes pp-one-handed-progress {
     to { stroke-dashoffset: 0; }

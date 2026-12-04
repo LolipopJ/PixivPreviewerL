@@ -1034,7 +1034,7 @@ const messages = {
 		enablePreview: "Enable previews",
 		hoverDelay: "Hover delay",
 		holdDelay: "Long-press duration",
-		overlayDelay: "Loading overlay delay",
+		overlayDelay: "Page loading bar delay",
 		downloadNoticeMs: "Download message duration",
 		favorite: "Favorite",
 		showFavoriteCount: "Show favorite count",
@@ -1107,7 +1107,7 @@ const messages = {
 		enablePreview: "启用预览",
 		hoverDelay: "悬停延迟",
 		holdDelay: "长按时长",
-		overlayDelay: "加载遮罩延迟",
+		overlayDelay: "翻页加载进度条延迟",
 		downloadNoticeMs: "下载提示时长",
 		favorite: "收藏",
 		showFavoriteCount: "显示收藏数",
@@ -1287,8 +1287,7 @@ const previewStyle = `
     padding: 12px;
     animation: pp-spin 1s linear infinite;
   }
-  .preview-loading[data-overlay="true"],
-  .preview-loading[data-overlay="preload"] {
+  .preview-loading[data-overlay="true"] {
     position: absolute;
     inset: 0;
     z-index: 1;
@@ -1297,9 +1296,30 @@ const previewStyle = `
     justify-content: center;
     border-radius: 8px;
     pointer-events: none;
-  }
-  .preview-loading[data-overlay="true"] {
     background: rgba(31, 31, 31, 0.55);
+  }
+  .preview-progress {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    overflow: hidden;
+    border-radius: 6px 6px 0 0;
+    z-index: 3;
+    pointer-events: none;
+    background: rgba(0, 150, 250, 0.22);
+  }
+  .preview-progress::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 40%;
+    background: linear-gradient(90deg, rgb(0, 150, 250), #8fd8ff);
+    box-shadow: 0 0 6px rgba(120, 205, 255, 0.8);
+    animation: pp-progress 1.1s ease-in-out infinite;
   }
   .preview-retry {
     display: grid;
@@ -1370,6 +1390,10 @@ const previewStyle = `
   @keyframes pp-spin {
     0% { transform: rotate(0deg); }
     100% { transform: rotate(360deg); }
+  }
+  @keyframes pp-progress {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(250%); }
   }
   @keyframes pp-one-handed-progress {
     to { stroke-dashoffset: 0; }
@@ -1552,6 +1576,9 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	retry.hidden = true;
 	loading.append(spinner, retry);
 	loading.hidden = true;
+	const progress = layer("preview-progress");
+	progress.setAttribute("role", "progressbar");
+	progress.hidden = true;
 	const header = layer("preview-header");
 	const meta = layer("preview-meta");
 	const pageNumber = doc.createElement("span");
@@ -1559,7 +1586,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	const downloadText = doc.createElement("span");
 	const download = button(downloadIcon, downloadText);
 	header.append(meta, counter, download);
-	panel.append(stage, custom, loading, header);
+	panel.append(stage, custom, loading, header, progress);
 	const press = layer("preview-press-ring");
 	press.innerHTML = `<svg viewBox="0 0 32 32" aria-hidden="true">
     <circle cx="16" cy="16" r="12" fill="none"
@@ -1719,10 +1746,22 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		for (const action of actions) addMediaAction(action);
 	}
 	function showLoading(overlay, state = "loading") {
-		loading.dataset.overlay = typeof overlay === "boolean" ? String(overlay) : overlay;
+		loading.dataset.overlay = String(overlay);
 		spinner.hidden = state === "retry";
 		retry.hidden = state === "loading";
 		loading.hidden = false;
+		progress.hidden = true;
+	}
+	function showProgress() {
+		loading.hidden = true;
+		progress.hidden = false;
+	}
+	function showTurnLoading() {
+		loading.dataset.overlay = "true";
+		spinner.hidden = true;
+		retry.hidden = true;
+		loading.hidden = false;
+		progress.hidden = false;
 	}
 	function clearCustomMedia() {
 		disposeMedia?.();
@@ -1737,6 +1776,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		clearCustomMedia();
 		win.clearTimeout(overlayTimer);
 		loading.hidden = true;
+		progress.hidden = true;
 		imageLoading = false;
 		resetNotice();
 	}
@@ -1885,6 +1925,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				header.hidden = false;
 				win.clearTimeout(overlayTimer);
 				loading.hidden = true;
+				progress.hidden = true;
 				fit(w, h);
 			},
 			onError() {
@@ -1905,7 +1946,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	}
 	function showPage() {
 		if (!session) return;
-		const overlayVisible = !loading.hidden && loading.dataset.overlay === "true";
+		const loadingVisible = !loading.hidden || !progress.hidden;
 		clearPage();
 		const current = session;
 		const { gallery, requestedIndex } = current;
@@ -1923,13 +1964,13 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		if (!hasImage && item.width !== void 0 && item.height !== void 0 && item.width > 0 && item.height > 0 && Number.isFinite(item.width) && Number.isFinite(item.height)) {
 			fit(item.width, item.height);
 			header.hidden = false;
-			showLoading("preload");
+			showProgress();
 		}
 		pageNumber.textContent = requestedIndex + 1 + "/" + gallery.items.length;
 		if (gallery.items.length > 1 && options.rememberLastPage?.()) visitedPages.set(gallery.id, requestedIndex);
 		if (hasImage && !decoded.get(item.previewUrl ?? item.originalUrl)) {
-			if (overlayVisible) showLoading(true);
-			else overlayTimer = win.setTimeout(() => showLoading(true), options.settings().overlayDelay);
+			if (loadingVisible) showTurnLoading();
+			else overlayTimer = win.setTimeout(showTurnLoading, options.settings().overlayDelay);
 		}
 		load(item, current).then((loaded) => {
 			if (signal.aborted) return;
@@ -1944,6 +1985,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			stage.replaceChildren(loaded);
 			header.hidden = false;
 			loading.hidden = true;
+			progress.hidden = true;
 			if (custom.hidden) fit(loaded.naturalWidth, loaded.naturalHeight);
 			const end = Math.min(requestedIndex + getPreloadCount(), gallery.items.length);
 			for (let adjacent = requestedIndex + 1; adjacent < end; adjacent++) load(gallery.items[adjacent], current);
@@ -2163,6 +2205,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		labelButton(counter, i18n.t("next"));
 		labelButton(download, i18n.t("download"));
 		spinner.setAttribute("aria-label", i18n.t("loading"));
+		progress.setAttribute("aria-label", i18n.t("loading"));
 		labelButton(retry, i18n.t("retry"));
 		downloadText.textContent = i18n.t(downloadState);
 		for (const item of mediaActions) setMediaActionText(item);

@@ -193,9 +193,9 @@ export default {
   settings_field_previewHoldMs_desc:
     "So lange die Maustaste gedrückt halten, um den Einhand-Vorschaumodus zu aktivieren.",
   settings_field_previewLoadingOverlayDelayMs_label:
-    "Verzögerung des Lade-Overlays",
+    "Verzögerung der Ladeanzeige",
   settings_field_previewLoadingOverlayDelayMs_desc:
-    "Wartezeit vor Anzeige eines unscharfen Overlays, falls das nächste Bild noch lädt.",
+    "Wartezeit vor Anzeige des Fortschrittsbalkens oben, falls das nächste Bild noch lädt.",
   settings_field_previewDownloadNoticeMs_label:
     "Anzeigedauer der Download-Bestätigung",
   settings_field_previewDownloadNoticeMs_desc:
