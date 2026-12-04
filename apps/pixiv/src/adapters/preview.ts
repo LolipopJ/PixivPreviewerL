@@ -397,11 +397,20 @@ pixiv-icon[name="24/Play"] {
                   tags = details?.tags ?? [];
                 });
               }
+              let cover = gallery.items[0]?.previewUrl;
+              if (!cover) {
+                try {
+                  cover = (await gallery.resolveDownloadItem?.())?.previewUrl;
+                } catch {
+                  // 缺少封面时仍继续下载，列表将不显示缩略图。
+                }
+              }
               try {
                 const status = await downloadManager.startGenerated(
                   {
                     filename: `${gallery.id}_ugoira.${format}`,
                     recordLink: `https://www.pixiv.net/artworks/${gallery.id}`,
+                    thumbnail: cover,
                     resolveDirectory: () => getDownloadDirectory(tags ?? []),
                     createBlob: (report, signal) =>
                       createUgoiraAnimation({

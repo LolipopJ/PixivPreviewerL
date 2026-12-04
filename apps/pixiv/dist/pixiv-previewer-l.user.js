@@ -1547,6 +1547,7 @@ function createDownloadManager(options) {
 				url: photo.url,
 				filename: photo.filename,
 				alternates: photo.alternates,
+				thumbnail: photo.thumbnail,
 				recordLink: photo.recordLink,
 				directory: photo.directory ?? resolveDirectory?.(),
 				id,
@@ -1575,6 +1576,7 @@ function createDownloadManager(options) {
 			return transfer({
 				url: input.recordLink ?? "",
 				filename: input.filename,
+				thumbnail: input.thumbnail,
 				recordLink: input.recordLink,
 				directory: input.directory ?? input.resolveDirectory?.(),
 				id,
@@ -6198,6 +6200,28 @@ function resolvePixivRecordLink(record) {
 	}
 	return record.url;
 }
+const pixivOriginalPath = /^\/img-original\/(.+)\/(\d+_p\d+)\.[a-z0-9]+$/i;
+/** 由原图地址推导列表缩略图与悬浮预览地址。 */
+function pixivRecordImages(record) {
+	if (record.thumbnail) return {
+		thumbnail: record.thumbnail,
+		preview: record.thumbnail
+	};
+	let parsed;
+	try {
+		parsed = new URL(record.url);
+	} catch {
+		return;
+	}
+	if (parsed.hostname !== "i.pximg.net") return;
+	const match = pixivOriginalPath.exec(parsed.pathname);
+	if (!match) return;
+	const base = `${match[1]}/${match[2]}`;
+	return {
+		thumbnail: `https://i.pximg.net/c/360x360_70/img-master/${base}_square1200.jpg`,
+		preview: `https://i.pximg.net/c/540x540_70/img-master/${base}_master1200.jpg`
+	};
+}
 function createPixivDownloadManager() {
 	return createDownloadManager({
 		namespace: PIXIV_DOWNLOADS_NAMESPACE,
@@ -6219,7 +6243,10 @@ function getPixivDownloadManager() {
 }
 function createPixivDownloads(host, options) {
 	const manager = getPixivDownloadManager();
-	mountDownloadPanel(host, manager, pixivI18n, { onOpen: options?.onOpen });
+	mountDownloadPanel(host, manager, pixivI18n, {
+		onOpen: options?.onOpen,
+		recordImages: pixivRecordImages
+	});
 	return manager;
 }
 
@@ -8378,10 +8405,15 @@ pixiv-icon[name="24/Play"] {
 					if (!tags) gallery.context?.details.then((details) => {
 						tags = details?.tags ?? [];
 					});
+					let cover = gallery.items[0]?.previewUrl;
+					if (!cover) try {
+						cover = (await gallery.resolveDownloadItem?.())?.previewUrl;
+					} catch {}
 					try {
 						return await downloadManager.startGenerated({
 							filename: `${gallery.id}_ugoira.${format}`,
 							recordLink: `https://www.pixiv.net/artworks/${gallery.id}`,
+							thumbnail: cover,
 							resolveDirectory: () => getDownloadDirectory(tags ?? []),
 							createBlob: (report, signal) => createUgoiraAnimation({
 								tools,

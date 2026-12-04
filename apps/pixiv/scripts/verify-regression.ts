@@ -187,8 +187,11 @@ g.location = {
 
 const { getDecodedCacheCapacity } = await import("@previewer/core/preview");
 const { default: debounce } = await import("@previewer/core/infra/debounce");
-const { createPixivDownloadManager, resolvePixivRecordLink } =
-  await import("../src/adapters/downloads");
+const {
+  createPixivDownloadManager,
+  pixivRecordImages,
+  resolvePixivRecordLink,
+} = await import("../src/adapters/downloads");
 const { pixivI18n } = await import("../src/adapters/i18n");
 const {
   createPixivSettingsStore,
@@ -509,6 +512,32 @@ assert.equal(
     url: "https://i.pximg.net/img-original/12345-hash_p4.png",
   }),
   "https://www.pixiv.net/artworks/12345#5"
+);
+
+assert.deepEqual(
+  pixivRecordImages({
+    url: "https://i.pximg.net/img-original/img/2026/01/02/03/04/05/12345_p2.png",
+  }),
+  {
+    thumbnail:
+      "https://i.pximg.net/c/360x360_70/img-master/img/2026/01/02/03/04/05/12345_p2_square1200.jpg",
+    preview:
+      "https://i.pximg.net/c/540x540_70/img-master/img/2026/01/02/03/04/05/12345_p2_master1200.jpg",
+  }
+);
+assert.deepEqual(
+  pixivRecordImages({
+    url: "https://www.pixiv.net/artworks/12345",
+    thumbnail: "https://i.pximg.net/c/360x360_70/img-master/cover.jpg",
+  }),
+  {
+    thumbnail: "https://i.pximg.net/c/360x360_70/img-master/cover.jpg",
+    preview: "https://i.pximg.net/c/360x360_70/img-master/cover.jpg",
+  }
+);
+assert.equal(
+  pixivRecordImages({ url: "https://example.com/image.png" }),
+  undefined
 );
 
 assert.equal(

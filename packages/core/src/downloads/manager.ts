@@ -11,6 +11,8 @@ export interface DownloadInput {
   filename: string;
   /** 主地址失败时依次尝试的备用地址；成功后记录实际使用的地址与文件名。 */
   alternates?: DownloadSource[];
+  /** 下载列表缩略图；无法从下载地址推导静态封面时由平台提供。 */
+  thumbnail?: string;
   directory?: string;
   recordLink?: string;
   /**
@@ -26,6 +28,8 @@ type TerminalStatus = Exclude<DownloadStatus, "downloading">;
 
 export interface GeneratedDownloadInput {
   filename: string;
+  /** 生成文件无法从下载地址推导缩略图时为列表提供的封面帧地址。 */
+  thumbnail?: string;
   directory?: string;
   recordLink?: string;
   resolveDirectory?: () => string | undefined;
@@ -532,6 +536,7 @@ export function createDownloadManager(options: Options) {
           url: photo.url,
           filename: photo.filename,
           alternates: photo.alternates,
+          thumbnail: photo.thumbnail,
           recordLink: photo.recordLink,
           directory: photo.directory ?? resolveDirectory?.(),
           id,
@@ -572,6 +577,7 @@ export function createDownloadManager(options: Options) {
         const record: DownloadRecord = {
           url: input.recordLink ?? "",
           filename: input.filename,
+          thumbnail: input.thumbnail,
           recordLink: input.recordLink,
           directory: input.directory ?? input.resolveDirectory?.(),
           id,

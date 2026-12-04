@@ -346,6 +346,7 @@ function createDownloadManager(options) {
 				url: photo.url,
 				filename: photo.filename,
 				alternates: photo.alternates,
+				thumbnail: photo.thumbnail,
 				recordLink: photo.recordLink,
 				directory: photo.directory ?? resolveDirectory?.(),
 				id,
@@ -374,6 +375,7 @@ function createDownloadManager(options) {
 			return transfer({
 				url: input.recordLink ?? "",
 				filename: input.filename,
+				thumbnail: input.thumbnail,
 				recordLink: input.recordLink,
 				directory: input.directory ?? input.resolveDirectory?.(),
 				id,

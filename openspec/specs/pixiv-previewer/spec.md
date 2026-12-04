@@ -60,11 +60,15 @@ Pixiv 动图预览 SHALL 通过预览引擎的 `renderCustomMedia` 扩展点挂�
 - **THEN** 正在展示的动图预览窗口 SHALL 立即关闭并停止播放器
 
 ### Requirement: Pixiv downloads via core download manager
-Pixiv 原图下载 SHALL 接入 `@previewer/core/downloads`，自动附带 `https://www.pixiv.net/` Referer、按作品标签计算 `r18` 或 `r18-g` 保存子目录（不可用或失败时回退默认下载目录并输出告警日志）、规范化原图文件名、将列表记录跳转链接解析为 `/artworks/<id>#<page>`，并动态采用配置中的历史保留上限、进度落盘间隔与 30 秒进度停滞超时；动图生成下载（GIF/APNG）SHALL 复用同一管理器的生成下载通道记录百分比进度与保存结果，且记录链接指向对应作品页。
+Pixiv 原图下载 SHALL 接入 `@previewer/core/downloads`，自动附带 `https://www.pixiv.net/` Referer、按作品标签计算 `r18` 或 `r18-g` 保存子目录（不可用或失败时回退默认下载目录并输出告警日志）、规范化原图文件名、将列表记录跳转链接解析为 `/artworks/<id>#<page>`，并动态采用配置中的历史保留上限、进度落盘间隔与 30 秒进度停滞超时；动图生成下载（GIF/APNG）SHALL 复用同一管理器的生成下载通道记录百分比进度与保存结果，且记录链接指向对应作品页。下载列表 SHALL 为原图记录显示由原图地址推导的缩略图，并在悬浮缩略图时预览中等尺寸大图；动图生成记录 SHALL 使用作品封面帧作为缩略图。
 
 #### Scenario: Download R-18 artwork to subdirectory and link back to page
 - **WHEN** 用户在带有 `R-18` 标签的作品第 3 页点击下载原图
 - **THEN** 下载任务 SHALL 以 `r18` 子目录保存，下载列表记录的跳转链接指向 `/artworks/<id>#3`，且受 30 秒进度停滞超时与跨标签同步保护
+
+#### Scenario: Show thumbnails for originals and Ugoira GIFs
+- **WHEN** 用户打开下载列表，其中包含一张原图记录与一条已完成的动图 GIF 记录
+- **THEN** 两条记录 SHALL 在文件名前显示缩略图，悬浮缩略图时 SHALL 在面板旁显示预览大图，动图 GIF 的缩略图 SHALL 为静态封面帧
 
 #### Scenario: Record the Ugoira download in the download list
 - **WHEN** 用户点击下载动图并在转换过程中打开下载记录

@@ -1,5 +1,6 @@
 import {
   createDownloadManager,
+  type DownloadRecord,
   mountDownloadPanel,
 } from "@previewer/core/downloads";
 import { createUiHost } from "@previewer/core/host";
@@ -14,6 +15,7 @@ import {
 } from "@previewer/core/settings";
 
 import { hasFeedSurface } from "#dom";
+import { normalizeImageUrl, toThumbnailUrl } from "#media";
 import {
   downloadDockIcon,
   mountNativeDock,
@@ -23,6 +25,15 @@ import { createWeiboPreviewAdapter } from "#preview";
 import { captureStatuses } from "#status-index";
 
 const statuses = captureStatuses(unsafeWindow);
+
+function downloadImages(record: DownloadRecord) {
+  const url = normalizeImageUrl(record.url);
+  if (!url) return;
+  if (record.thumbnail) return { thumbnail: record.thumbnail, preview: url };
+  // 无法取得静态封面的 GIF 不显示缩略图，避免列表里播放动画。
+  if (/\.gif(?:[?#]|$)/i.test(url)) return;
+  return { thumbnail: toThumbnailUrl(url), preview: url };
+}
 
 onDomReady(() => {
   const schema = composeSettingsSchema([
@@ -74,7 +85,10 @@ onDomReady(() => {
     }),
     resolveRecordLink: (record) => record.recordLink,
   });
-  mountDownloadPanel(host, downloads, i18n, { icon: downloadDockIcon });
+  mountDownloadPanel(host, downloads, i18n, {
+    icon: downloadDockIcon,
+    recordImages: downloadImages,
+  });
 
   const preview = createPreviewEngine(
     host,
@@ -85,7 +99,17 @@ onDomReady(() => {
     {
       settings: () => settings.value,
       subscribeSettings: settings.subscribe,
-      download: downloads.start,
+      download(input, onProgress, _signal, context) {
+        const picture = context?.pictures.find(
+          (candidate) => candidate.url === input.url
+        );
+        return downloads.start(
+          picture?.thumbnailUrl
+            ? { ...input, thumbnail: picture.thumbnailUrl }
+            : input,
+          onProgress
+        );
+      },
     }
   );
 

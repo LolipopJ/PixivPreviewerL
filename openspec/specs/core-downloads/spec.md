@@ -77,8 +77,12 @@
 - **THEN** 右下角 SHALL 不渲染下载入口按钮，而预览功能照常工作
 
 ### Requirement: Optional download thumbnails with hover preview
-当平台为下载记录提供缩略图与预览大图地址时，下载列表 SHALL 在每条记录前显示缩略图，并在鼠标悬浮缩略图时于面板旁展示受视口约束定位的大图预览；无法解析出图片地址的记录 SHALL 隐藏缩略图，未提供地址解析的平台 SHALL 保持纯文本列表。
+下载记录 SHALL 可携带平台提供的缩略图地址（例如动图封面帧），否则由平台从下载地址推导；当平台为下载记录提供缩略图与预览大图地址时，下载列表 SHALL 在每条记录前显示缩略图，并在鼠标悬浮缩略图时于面板旁展示受视口约束定位的大图预览；无法解析出图片地址的记录 SHALL 隐藏缩略图，未提供地址解析的平台 SHALL 保持纯文本列表。
 
 #### Scenario: Hover a download thumbnail
 - **WHEN** 用户在下载列表中将鼠标移入某条图片记录的缩略图
 - **THEN** 面板旁 SHALL 显示该记录的预览大图，离开缩略图、滚动列表、改变窗口尺寸或关闭面板时 SHALL 隐藏
+
+#### Scenario: Animated downloads use a static thumbnail
+- **WHEN** 平台为一条 GIF 或动图生成记录提供了静态封面帧地址
+- **THEN** 下载列表 SHALL 使用该封面帧作为缩略图，而不在缩略图中播放动画

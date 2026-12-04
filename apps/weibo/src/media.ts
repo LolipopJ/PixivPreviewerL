@@ -1,6 +1,8 @@
 export interface WeiboPicture {
   id: string;
   url: string;
+  /** 动图静态封面；用于下载列表缩略图，加载动图时不显示动画。 */
+  thumbnailUrl?: string;
   animatedUrl?: string;
   width?: number;
   height?: number;
@@ -25,7 +27,8 @@ const imageHostPattern = /(?:^|\.)(?:sinaimg\.cn|sina\.cn)$/i;
 const videoHostPattern =
   /(?:^|\.)(?:weibocdn\.com|weibo\.com|weibo\.cn|sinaimg\.cn|sina\.cn)$/i;
 const imageSizePattern =
-  /\/(?:thumb180|thumb300|thumbnail|square|bmiddle|mw690|mw1024|mw2000|orj360|orj480|orj1080|webp720|small|wap\d+)\//;
+  /\/(?:thumb180|thumb300|thumbnail|square|bmiddle|mw690|mw1024|mw2000|orj360|orj480|orj1080|webp720|small|wap\d+|large)\//;
+const gifPattern = /\.gif(?:[?#]|$)/i;
 const avatarPattern = /\/crop\.|\/avatar|default_avatar|_cute|_online/i;
 
 function object(value: unknown) {
@@ -89,6 +92,11 @@ export function toLargeImageUrl(url: string) {
   return url.replace(imageSizePattern, "/large/");
 }
 
+export function toThumbnailUrl(url: string) {
+  if (!imageSizePattern.test(url)) return url;
+  return url.replace(imageSizePattern, "/orj360/");
+}
+
 export function pictureId(url: string) {
   try {
     const name = new URL(url).pathname.split("/").pop() ?? "";
@@ -141,12 +149,16 @@ function readPicture(
     : [];
   const url =
     type === "gif" || type === "dynamic"
-      ? (variants.find((candidate) => /\.gif(?:[?#]|$)/i.test(candidate)) ??
+      ? (variants.find((candidate) => gifPattern.test(candidate)) ??
         variants[0])
       : variants[0];
   const cover = toLargeImageUrl(
     url ?? `https://wx1.sinaimg.cn/large/${id}.jpg`
   );
+  // 动图只拿其静态封面作为列表缩略图，避免缩略图播放动画。
+  const stillCover = gifPattern.test(cover)
+    ? variants.find((candidate) => !gifPattern.test(candidate))
+    : undefined;
   const media = info ? object(info.media_info) : undefined;
   const animated = [
     variantUrl(info?.video),
@@ -168,6 +180,7 @@ function readPicture(
   return {
     id,
     url: cover,
+    ...(stillCover ? { thumbnailUrl: toThumbnailUrl(stillCover) } : {}),
     ...(isLive && animated ? { animatedUrl: animated } : {}),
     ...(width ? { width } : {}),
     ...(height ? { height } : {}),

@@ -23,6 +23,31 @@ export function resolvePixivRecordLink(
   return record.url;
 }
 
+const pixivOriginalPath = /^\/img-original\/(.+)\/(\d+_p\d+)\.[a-z0-9]+$/i;
+
+/** 由原图地址推导列表缩略图与悬浮预览地址。 */
+export function pixivRecordImages(
+  record: Pick<DownloadRecord, "thumbnail" | "url">
+) {
+  if (record.thumbnail)
+    return { thumbnail: record.thumbnail, preview: record.thumbnail };
+
+  let parsed: URL;
+  try {
+    parsed = new URL(record.url);
+  } catch {
+    return;
+  }
+  if (parsed.hostname !== "i.pximg.net") return;
+  const match = pixivOriginalPath.exec(parsed.pathname);
+  if (!match) return;
+  const base = `${match[1]}/${match[2]}`;
+  return {
+    thumbnail: `https://i.pximg.net/c/360x360_70/img-master/${base}_square1200.jpg`,
+    preview: `https://i.pximg.net/c/540x540_70/img-master/${base}_master1200.jpg`,
+  };
+}
+
 export function createPixivDownloadManager() {
   return createDownloadManager({
     namespace: PIXIV_DOWNLOADS_NAMESPACE,
@@ -56,6 +81,7 @@ export function createPixivDownloads(
   const manager = getPixivDownloadManager();
   mountDownloadPanel(host, manager, pixivI18n, {
     onOpen: options?.onOpen,
+    recordImages: pixivRecordImages,
   });
   return manager;
 }

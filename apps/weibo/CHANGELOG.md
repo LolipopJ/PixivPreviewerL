@@ -4,6 +4,7 @@
 
 ### Added
 
+- Show a thumbnail before each record in the download list and preview the larger image when hovering the thumbnail; GIF records use their static cover frame as the thumbnail.
 - Preview post photos on Weibo feed pages and a user’s album tab, opening each gallery at the hovered photo without page memory.
 - Preview feed photos that Weibo crops with a focus point instead of showing in its large viewer.
 - Detect feed pages from rendered posts, so group feeds such as `/mygroups?gid=...`, profile feeds, and detail pages work without a route allowlist.

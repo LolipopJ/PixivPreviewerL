@@ -8,6 +8,7 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ### Added
 
+- Show a thumbnail before each record in the download list and preview the larger image when hovering the thumbnail; Ugoira GIF records use the artwork's cover frame as the thumbnail.
 - Add a **Download Ugoira** button to Ugoira hover previews that converts the animation to a GIF in the browser with `fflate` and `gifenc`, loaded through Tampermonkey `@require`, plus the native `ImageDecoder` API; the button appears only when those dependencies are available, and conversion progress plus the saved GIF are recorded in the download history.
 - Make the bookmark count badge in the hover preview toggle the artwork bookmark and update its count, state, and color.
 - Pre-size hover previews from cached artwork page dimensions before the original image finishes loading.

@@ -348,6 +348,7 @@ function createDownloadManager(options) {
 				url: photo.url,
 				filename: photo.filename,
 				alternates: photo.alternates,
+				thumbnail: photo.thumbnail,
 				recordLink: photo.recordLink,
 				directory: photo.directory ?? resolveDirectory?.(),
 				id,
@@ -376,6 +377,7 @@ function createDownloadManager(options) {
 			return transfer({
 				url: input.recordLink ?? "",
 				filename: input.filename,
+				thumbnail: input.thumbnail,
 				recordLink: input.recordLink,
 				directory: input.directory ?? input.resolveDirectory?.(),
 				id,
@@ -3265,7 +3267,8 @@ function mountSettingsPanel(host, store, i18n) {
 // src/media.ts
 const imageHostPattern = /(?:^|\.)(?:sinaimg\.cn|sina\.cn)$/i;
 const videoHostPattern = /(?:^|\.)(?:weibocdn\.com|weibo\.com|weibo\.cn|sinaimg\.cn|sina\.cn)$/i;
-const imageSizePattern = /\/(?:thumb180|thumb300|thumbnail|square|bmiddle|mw690|mw1024|mw2000|orj360|orj480|orj1080|webp720|small|wap\d+)\//;
+const imageSizePattern = /\/(?:thumb180|thumb300|thumbnail|square|bmiddle|mw690|mw1024|mw2000|orj360|orj480|orj1080|webp720|small|wap\d+|large)\//;
+const gifPattern = /\.gif(?:[?#]|$)/i;
 const avatarPattern = /\/crop\.|\/avatar|default_avatar|_cute|_online/i;
 function object(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
@@ -3309,6 +3312,10 @@ function toLargeImageUrl(url) {
 	if (!imageSizePattern.test(url)) return url;
 	return url.replace(imageSizePattern, "/large/");
 }
+function toThumbnailUrl(url) {
+	if (!imageSizePattern.test(url)) return url;
+	return url.replace(imageSizePattern, "/orj360/");
+}
 function pictureId(url) {
 	try {
 		return (new URL(url).pathname.split("/").pop() ?? "").replace(/\.[a-z0-9]+$/i, "") || void 0;
@@ -3345,7 +3352,8 @@ function readPicture(id, info) {
 		info.pic_small,
 		info.url
 	].map(variantUrl).map(normalizeImageUrl).filter((candidate) => candidate !== void 0) : [];
-	const cover = toLargeImageUrl((type === "gif" || type === "dynamic" ? variants.find((candidate) => /\.gif(?:[?#]|$)/i.test(candidate)) ?? variants[0] : variants[0]) ?? `https://wx1.sinaimg.cn/large/${id}.jpg`);
+	const cover = toLargeImageUrl((type === "gif" || type === "dynamic" ? variants.find((candidate) => gifPattern.test(candidate)) ?? variants[0] : variants[0]) ?? `https://wx1.sinaimg.cn/large/${id}.jpg`);
+	const stillCover = gifPattern.test(cover) ? variants.find((candidate) => !gifPattern.test(candidate)) : void 0;
 	const media = info ? object(info.media_info) : void 0;
 	const animated = [
 		variantUrl(info?.video),
@@ -3361,6 +3369,7 @@ function readPicture(id, info) {
 	return {
 		id,
 		url: cover,
+		...stillCover ? { thumbnailUrl: toThumbnailUrl(stillCover) } : {},
 		...isLive && animated ? { animatedUrl: animated } : {},
 		...width ? { width } : {},
 		...height ? { height } : {}
@@ -4061,6 +4070,19 @@ function captureStatuses(page, capacity) {
 
 // src/index.ts
 const statuses = captureStatuses(unsafeWindow);
+function downloadImages(record) {
+	const url = normalizeImageUrl(record.url);
+	if (!url) return;
+	if (record.thumbnail) return {
+		thumbnail: record.thumbnail,
+		preview: url
+	};
+	if (/\.gif(?:[?#]|$)/i.test(url)) return;
+	return {
+		thumbnail: toThumbnailUrl(url),
+		preview: url
+	};
+}
 onDomReady(() => {
 	const schema = composeSettingsSchema([{
 		key: "language",
@@ -4112,11 +4134,20 @@ onDomReady(() => {
 		buildRequestOptions: (record) => ({ headers: { Referer: record.recordLink ?? "https://weibo.com/" } }),
 		resolveRecordLink: (record) => record.recordLink
 	});
-	mountDownloadPanel(host, downloads, i18n, { icon: downloadDockIcon });
+	mountDownloadPanel(host, downloads, i18n, {
+		icon: downloadDockIcon,
+		recordImages: downloadImages
+	});
 	const preview = createPreviewEngine(host, createWeiboPreviewAdapter(statuses, { showFavoriteCount: () => settings.value.showFavoriteCount }), i18n, {
 		settings: () => settings.value,
 		subscribeSettings: settings.subscribe,
-		download: downloads.start
+		download(input, onProgress, _signal, context) {
+			const picture = context?.pictures.find((candidate) => candidate.url === input.url);
+			return downloads.start(picture?.thumbnailUrl ? {
+				...input,
+				thumbnail: picture.thumbnailUrl
+			} : input, onProgress);
+		}
 	});
 	const dock = mountNativeDock(dockHost);
 	const syncDock = () => {

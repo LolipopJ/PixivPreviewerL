@@ -18,7 +18,7 @@ WeiboPreviewer requires Chrome 107 or newer. It supports Weibo feed pages and th
 - Hover a post photo to open its gallery at that photo. Hold Ctrl/Meta or long-press the thumbnail to use the preview controls. Turn pages using the wheel, the arrow keys, or a click on the preview.
 - The home feed and album tab never read or remember the last page. Every preview starts at the thumbnail you hovered.
 - Live photos count as one gallery page. Once the motion is ready, the page plays it muted on a loop and keeps the page counter, paging, and current-page download available. If the motion is missing or cannot play, the preview keeps the static photo.
-- The preview download button saves the static original of the page you are viewing, including while a Live photo plays. The download button in the native panel opens the cross-tab list with progress and cancellation.
+- The preview download button saves the static original of the page you are viewing, including while a Live photo plays. The download button in the native panel opens the cross-tab list with progress and cancellation; each photo shows a thumbnail, and hovering it previews the larger image. GIF entries use their static cover frame as the thumbnail.
 - The **Downloads** button sits directly above the native **Back to top** control on both supported pages.
 - Open **Settings** in the Tampermonkey menu to change the display, language, and preview timings. The preview shows the Weibo like count and your like state when the page data provides them.
 

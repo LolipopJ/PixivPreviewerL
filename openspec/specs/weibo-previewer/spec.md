@@ -55,11 +55,15 @@
 - **THEN** 脚本 SHALL 在找到有效挂载位置后只挂载一组快捷按钮，且 SHALL NOT 在页面其他位置生成悬浮栏
 
 ### Requirement: Current-page original downloads and localized Weibo UI
-预览 SHALL 将下载请求交给共用下载管理，下载当前页对应的静态原图，并提供进度和结果。Live 图的原图 SHALL 对应其静态照片。脚本 SHALL 默认跟随页面语言，在设置与预览中采用微博的「点赞」用语，并在获得明确的点赞信息时按设置展示点赞计数与本人点赞状态。
+预览 SHALL 将下载请求交给共用下载管理，下载当前页对应的静态原图，并提供进度和结果。下载列表 SHALL 在每条记录前显示缩略图，并在悬浮缩略图时预览大图；GIF 记录 SHALL 使用静态封面帧作为缩略图，无法取得封面时不显示缩略图。Live 图的原图 SHALL 对应其静态照片。脚本 SHALL 默认跟随页面语言，在设置与预览中采用微博的「点赞」用语，并在获得明确的点赞信息时按设置展示点赞计数与本人点赞状态。
 
 #### Scenario: Download the currently displayed photo
 - **WHEN** 用户翻到另一页或在 Live 图播放期间点击原图下载
 - **THEN** 下载管理 SHALL 跟踪这次下载，文件 SHALL 对应点击时所在页的静态原图
+
+#### Scenario: Show static GIF covers in the download list
+- **WHEN** 用户打开下载列表，其中包含一条 GIF 下载记录
+- **THEN** 该记录的缩略图 SHALL 显示 GIF 的静态封面帧而不播放动画，悬浮缩略图时 SHALL 预览大图
 
 #### Scenario: Read available like metadata without delaying the preview
 - **WHEN** 当前微博的原图先就绪，点赞信息稍后才可用，且用户启用了点赞数显示

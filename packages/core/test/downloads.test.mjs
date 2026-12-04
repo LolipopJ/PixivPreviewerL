@@ -298,6 +298,7 @@ test("generated downloads report percent progress and complete into history", as
   const result = manager.startGenerated({
     filename: "42_ugoira.gif",
     recordLink: "https://www.pixiv.net/artworks/42",
+    thumbnail: "https://i.pximg.net/cover.jpg",
     createBlob: async (report, nextSignal) => {
       report(40);
       signal = nextSignal;
@@ -312,6 +313,7 @@ test("generated downloads report percent progress and complete into history", as
   assert.equal(active.progress, 40);
   assert.equal(active.generated, true);
   assert.equal(active.recordLink, "https://www.pixiv.net/artworks/42");
+  assert.equal(active.thumbnail, "https://i.pximg.net/cover.jpg");
   assert.equal(manager.isLocal(active.id), true);
 
   release();
@@ -322,6 +324,7 @@ test("generated downloads report percent progress and complete into history", as
   assert.equal(done.status, "completed");
   assert.equal(done.progress, undefined);
   assert.equal(done.loaded, 3);
+  assert.equal(done.thumbnail, "https://i.pximg.net/cover.jpg");
 
   await manager.removeRecord(done.id);
   assert.equal((await manager.records()).length, 0);

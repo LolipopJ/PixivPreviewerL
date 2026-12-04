@@ -8,6 +8,7 @@ import {
   pictureFilename,
   pictureId,
   toLargeImageUrl,
+  toThumbnailUrl,
 } from "../src/media.ts";
 
 test("a retweeted status uses the displayed media and keeps the outer like state", () => {
@@ -142,6 +143,29 @@ test("a gif keeps its animated variant even when a static variant comes first", 
     record.pictures[0]?.url,
     "https://wx1.sinaimg.cn/large/gif1.gif"
   );
+  assert.equal(
+    record.pictures[0]?.thumbnailUrl,
+    "https://wx1.sinaimg.cn/orj360/gif1.jpg"
+  );
+});
+
+test("a gif without a static variant has no list thumbnail", () => {
+  const [record] = collectStatuses({
+    mid: "901",
+    pic_ids: ["gif2"],
+    pic_infos: {
+      gif2: {
+        type: "gif",
+        large: { url: "https://wx1.sinaimg.cn/large/gif2.gif" },
+      },
+    },
+  });
+  assert.ok(record);
+  assert.equal(
+    record.pictures[0]?.url,
+    "https://wx1.sinaimg.cn/large/gif2.gif"
+  );
+  assert.equal(record.pictures[0]?.thumbnailUrl, undefined);
 });
 
 test("URL helpers reject avatars and normalize Weibo media sizes", () => {
@@ -170,6 +194,14 @@ test("URL helpers reject avatars and normalize Weibo media sizes", () => {
   assert.equal(
     toLargeImageUrl("https://wx1.sinaimg.cn/large/abc.jpg"),
     "https://wx1.sinaimg.cn/large/abc.jpg"
+  );
+  assert.equal(
+    toThumbnailUrl("https://wx1.sinaimg.cn/large/abc.jpg"),
+    "https://wx1.sinaimg.cn/orj360/abc.jpg"
+  );
+  assert.equal(
+    toThumbnailUrl("https://example.com/abc.jpg"),
+    "https://example.com/abc.jpg"
   );
   assert.equal(pictureId("https://wx1.sinaimg.cn/large/abc.jpg"), "abc");
   assert.equal(
