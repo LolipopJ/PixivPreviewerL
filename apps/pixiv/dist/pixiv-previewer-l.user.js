@@ -43,8 +43,8 @@
 // @require             https://code.jquery.com/jquery-4.0.0.min.js
 // @require             https://code.jquery.com/jquery-migrate-4.0.2.min.js
 // @require             data:text/javascript,exports%3Dwindow.__pixivPreviewerGifenc%3D%7B%7D
-// @require             https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js#sha256=c3b34f2e9f5e74d4d7d64e01cac7a0c01954c6c406414d42185c7b53d6875ddf
-// @require             https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.js#sha256=ab1ff6a05a05ddb85f642ae4c3f96d9e69e56fcfc472982172b088344e0fdb59
+// @require             https://cdn.jsdelivr.net/npm/fflate@0.8.3/umd/index.min.js
+// @require             https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.min.js
 // @run-at              document-start
 // ==/UserScript==
 // ../../packages/core/src/infra/dom.ts
@@ -6627,15 +6627,15 @@ const CRC_TABLE = (() => {
 	const table = /* @__PURE__ */ new Uint32Array(256);
 	for (let index = 0; index < table.length; index += 1) {
 		let value = index;
-		for (let bit = 0; bit < 8; bit += 1) value = value & 1 ? 3988292384 ^ value >>> 1 : value >>> 1;
+		for (let bit = 0; bit < 8; bit += 1) value = value & 1 ? 0xedb88320 ^ value >>> 1 : value >>> 1;
 		table[index] = value >>> 0;
 	}
 	return table;
 })();
 function crc32(data) {
-	let crc = 4294967295;
+	let crc = 0xffffffff;
 	for (const byte of data) crc = CRC_TABLE[(crc ^ byte) & 255] ^ crc >>> 8;
-	return (crc ^ 4294967295) >>> 0;
+	return (crc ^ 0xffffffff) >>> 0;
 }
 function readUint32(data, offset) {
 	return (data[offset] << 24 | data[offset + 1] << 16 | data[offset + 2] << 8 | data[offset + 3]) >>> 0;
@@ -7456,7 +7456,7 @@ var ZipImagePlayer = class {
 	loadDirectory() {
 		const buffer = this.buffer;
 		const end = new DataView(buffer, buffer.byteLength - 22, 22);
-		if (end.getUint32(0, true) !== 101010256) throw new Error("End of ZIP central directory not found");
+		if (end.getUint32(0, true) !== 0x6054b50) throw new Error("End of ZIP central directory not found");
 		const count = end.getUint16(10, true);
 		const size = end.getUint32(12, true);
 		const offset = end.getUint32(16, true);
