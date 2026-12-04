@@ -53,6 +53,7 @@ export default {
   preview_original: "原寸画像",
   preview_tags: "タグ",
   preview_ugoira: "うごイラ",
+  preview_downloadUgoira: "うごイラをダウンロード",
   preview_previous: "前の画像",
   preview_next: "次の画像",
   preview_loading: "読み込み中…",
@@ -170,6 +171,11 @@ export default {
   settings_field_enableAnimePreview_label: "うごイラをプレビュー",
   settings_field_enableAnimePreview_desc:
     "作品プレビューが有効なときに使えます。",
+  settings_field_ugoiraDownloadFormat_label: "うごイラの保存形式",
+  settings_field_ugoiraDownloadFormat_desc:
+    "GIF は互換性が高く、APNG は PNG ベースの作品で可逆かつ高速です。",
+  settings_option_ugoiraFormatGif: "GIF",
+  settings_option_ugoiraFormatApng: "APNG",
   settings_field_showFavoriteCount_label: "ブックマーク数を表示",
   settings_field_showFavoriteCount_desc:
     "プレビューの左上に作品のブックマーク数と状態を表示します。",

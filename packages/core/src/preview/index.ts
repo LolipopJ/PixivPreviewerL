@@ -139,6 +139,15 @@ export interface PreviewGallery<Context = unknown> {
   explicitIndex?: number;
   /** 平台上下文，会传给 loadMeta、renderCustomMedia 与下载回调。 */
   context?: Context;
+  /** 自定义媒体没有分页图片时，为下载按钮提供当前下载项。 */
+  resolveDownloadItem?: () => Promise<PreviewGalleryItem | null>;
+}
+
+export interface PreviewMediaAction {
+  /** i18n 词条 key，用于按钮文案。 */
+  label: string;
+  /** 执行额外下载；`onProgress` 接收 0–100 的百分比，返回是否成功。 */
+  run(onProgress: (percent: number) => void): Promise<boolean>;
 }
 
 export interface PreviewFavorite {
@@ -185,6 +194,8 @@ export interface PreviewAdapter<
     signal: AbortSignal;
     onReady: (width: number, height: number) => void;
     onError: () => void;
+    /** 注册显示在原图下载按钮左侧的额外下载操作。 */
+    setActions?: (actions: PreviewMediaAction[]) => void;
   }): (() => void) | false;
   onHoverTarget?(target: Target): void;
 }
@@ -210,6 +221,14 @@ interface GallerySession<Context> {
   requestedIndex: number;
   favoritePending: boolean;
   meta?: PreviewMeta | null;
+}
+
+interface MediaActionState {
+  action: PreviewMediaAction;
+  button: HTMLButtonElement;
+  text: HTMLSpanElement;
+  phase: "idle" | "running" | "done";
+  resetTimer?: number;
 }
 
 const previewGap = 20;
@@ -425,6 +444,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   let displayed: HTMLImageElement | undefined;
   let imageLoading = false;
   let downloadState = "download";
+  let mediaActions: MediaActionState[] = [];
   let viewportWidth = doc.documentElement.clientWidth;
   let viewportHeight = doc.documentElement.clientHeight;
   let positionFrame: number | undefined;
@@ -491,12 +511,95 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     press.hidden = true;
   }
 
+  function hasDownloadTarget(current = session) {
+    if (!current || !options.download) return false;
+    return Boolean(
+      current.gallery.items[current.requestedIndex] ||
+      current.gallery.resolveDownloadItem
+    );
+  }
+
   function resetNotice() {
     win.clearTimeout(noticeTimer);
     downloadState = "download";
     downloadText.textContent = i18n.t(downloadState);
     download.dataset.downloading = "false";
-    download.disabled = !session?.gallery.items[session.requestedIndex];
+    download.disabled = !hasDownloadTarget();
+  }
+
+  function setMediaActionText(item: MediaActionState) {
+    const key =
+      item.phase === "running"
+        ? "downloading"
+        : item.phase === "done"
+          ? "downloaded"
+          : item.action.label;
+    item.text.textContent = i18n.t(key);
+    labelButton(item.button, i18n.t(item.action.label));
+  }
+
+  function clearMediaActions() {
+    for (const item of mediaActions) {
+      item.phase = "idle";
+      win.clearTimeout(item.resetTimer);
+      item.button.remove();
+    }
+    mediaActions = [];
+  }
+
+  function addMediaAction(action: PreviewMediaAction) {
+    const text = doc.createElement("span");
+    const control = button(downloadIcon, text);
+    const item: MediaActionState = {
+      action,
+      button: control,
+      text,
+      phase: "idle",
+    };
+    setMediaActionText(item);
+    control.addEventListener("click", async () => {
+      if (item.phase === "running") return;
+      win.clearTimeout(item.resetTimer);
+      item.phase = "running";
+      control.disabled = true;
+      control.dataset.downloading = "true";
+      control.style.setProperty("background-size", "0% 100%");
+      setMediaActionText(item);
+      let completed = false;
+      try {
+        completed = await action.run((percent) => {
+          control.style.setProperty(
+            "background-size",
+            Math.min(100, Math.max(0, percent)) + "% 100%"
+          );
+        });
+      } catch {
+        // The action reports its own request errors.
+      }
+      if (item.phase !== "running") return;
+      control.disabled = false;
+      control.dataset.downloading = "false";
+      if (completed) {
+        item.phase = "done";
+        setMediaActionText(item);
+        item.resetTimer = win.setTimeout(() => {
+          item.phase = "idle";
+          control.style.setProperty("background-size", "");
+          setMediaActionText(item);
+        }, options.settings().downloadNoticeMs);
+      } else {
+        item.phase = "idle";
+        control.style.setProperty("background-size", "");
+        setMediaActionText(item);
+      }
+    });
+    mediaActions.push(item);
+    header.insertBefore(control, download);
+  }
+
+  function setMediaActions(actions: PreviewMediaAction[]) {
+    clearMediaActions();
+    for (const action of actions) addMediaAction(action);
   }
 
   function showLoading(
@@ -513,6 +616,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   function clearCustomMedia() {
     disposeMedia?.();
     disposeMedia = undefined;
+    clearMediaActions();
     custom.replaceChildren();
     custom.hidden = true;
     stage.hidden = false;
@@ -557,7 +661,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     const hidden = !custom.hidden;
     const items = session?.gallery.items.length ?? 0;
     counter.hidden = hidden || items < 2;
-    download.hidden = hidden || items === 0 || !options.download;
+    download.hidden = !hasDownloadTarget();
   }
 
   function updateMeta() {
@@ -695,6 +799,10 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       container: custom,
       meta: current.meta,
       signal,
+      setActions(actions) {
+        if (signal.aborted || stopped) return;
+        setMediaActions(actions);
+      },
       onReady(w, h) {
         if (signal.aborted || stopped) return;
         stage.hidden = true;
@@ -913,17 +1021,31 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
 
   download.addEventListener("click", async () => {
     const current = session;
-    const item = current?.gallery.items[current.requestedIndex];
     if (
       !page ||
       !current ||
-      !item ||
       !options.download ||
       download.hidden ||
       download.disabled
     )
       return;
     const signal = page.signal;
+    let item: PreviewGalleryItem | undefined =
+      current.gallery.items[current.requestedIndex];
+    if (!item) {
+      if (!current.gallery.resolveDownloadItem) return;
+      download.disabled = true;
+      try {
+        item = (await current.gallery.resolveDownloadItem()) ?? undefined;
+      } catch {
+        // The download stays unavailable until the item can be resolved.
+      }
+      if (!item) {
+        if (!signal.aborted && session === current) resetNotice();
+        return;
+      }
+      if (signal.aborted || session !== current) return;
+    }
     const loadedUrl = item.loadImage
       ? decoded.get(item.previewUrl ?? item.originalUrl)?.src
       : undefined;
@@ -1116,6 +1238,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     spinner.setAttribute("aria-label", i18n.t("loading"));
     labelButton(retry, i18n.t("retry"));
     downloadText.textContent = i18n.t(downloadState);
+    for (const item of mediaActions) setMediaActionText(item);
     updateMeta();
   }
   i18n.subscribe(translate);

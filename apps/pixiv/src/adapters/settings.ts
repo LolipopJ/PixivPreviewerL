@@ -96,6 +96,18 @@ const fields = [
     description: "settings_field_enableAnimePreview_desc",
     defaultValue: true,
   },
+  {
+    key: "ugoiraDownloadFormat",
+    kind: "select",
+    group: "preview",
+    label: "settings_field_ugoiraDownloadFormat_label",
+    description: "settings_field_ugoiraDownloadFormat_desc",
+    defaultValue: "gif",
+    options: [
+      { value: "gif", label: "settings_option_ugoiraFormatGif" },
+      { value: "apng", label: "settings_option_ugoiraFormatApng" },
+    ],
+  },
   hoverDelayField,
   {
     key: "linkBlank",

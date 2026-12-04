@@ -8,7 +8,7 @@
 // @name:de             Pixiv Previewer L
 // @name:fr             Pixiv Previewer L
 // @namespace           https://github.com/LolipopJ/PixivPreviewer
-// @version             2.0.0-20261203
+// @version             2.0.0-20261204
 // @description         Pixiv userscript to preview illustrations, manga, and Ugoira on hover. Supports sorting by bookmarks, original image downloads with progress tracking, hiding bookmarked artworks, and local tag management.
 // @description:zh-CN   Pixiv 油猴脚本。鼠标悬停即可预览插画、漫画和动图。支持按收藏数排序、原图下载与进度追踪、隐藏已收藏作品和本地标签管理。
 // @description:zh-TW   Pixiv 油猴腳本。滑鼠懸停即可預覽插畫、漫畫與動圖。支援依收藏數排序、原圖下載與進度追蹤、隱藏已收藏作品和本地標籤管理。
@@ -35,12 +35,16 @@
 // @grant               GM.xmlHttpRequest
 // @grant               GM_xmlhttpRequest
 // @grant               GM_download
+// @connect             i.pximg.net
 // @grant               unsafeWindow
 // @icon                https://t0.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&size=32&url=https://www.pixiv.net
 // @icon64              https://t0.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&size=64&url=https://www.pixiv.net
 // @require             https://update.greasyfork.org/scripts/515994/1478507/gh_2215_make_GM_xhr_more_parallel_again.js
 // @require             https://code.jquery.com/jquery-4.0.0.min.js
 // @require             https://code.jquery.com/jquery-migrate-4.0.2.min.js
+// @require             data:text/javascript,exports%3Dwindow.__pixivPreviewerGifenc%3D%7B%7D
+// @require             https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js#sha256=c3b34f2e9f5e74d4d7d64e01cac7a0c01954c6c406414d42185c7b53d6875ddf
+// @require             https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.js#sha256=ab1ff6a05a05ddb85f642ae4c3f96d9e69e56fcfc472982172b088344e0fdb59
 // @run-at              document-start
 // ==/UserScript==
 // ../../packages/core/src/infra/dom.ts
@@ -1240,13 +1244,13 @@ function readNumber(value, fallback) {
 }
 const downloadConcurrency = 5;
 function isRetryable(record) {
-	return record.status !== "downloading" && record.status !== "completed";
+	return !record.generated && record.status !== "downloading" && record.status !== "completed";
 }
 function saveWithTampermonkey(blob, name, signal) {
 	return new Promise((resolve, reject) => {
 		const fail = () => reject(/* @__PURE__ */ new Error("Unable to save to the requested directory"));
 		function settle(callback) {
-			signal.removeEventListener("abort", abort);
+			signal?.removeEventListener("abort", abort);
 			callback();
 		}
 		function abort() {
@@ -1260,23 +1264,23 @@ function saveWithTampermonkey(blob, name, signal) {
 			onerror: () => settle(fail),
 			ontimeout: () => settle(fail)
 		});
-		signal.addEventListener("abort", abort, { once: true });
+		signal?.addEventListener("abort", abort, { once: true });
 	});
 }
-async function saveOriginal(blob, record, signal, onDirectoryFallback) {
-	if (record.directory) {
+async function saveDownloadBlob({ blob, filename, directory, signal, onDirectoryFallback }) {
+	if (directory) {
 		if (typeof GM_download === "function" && globalThis.GM_info?.downloadMode !== "native" && globalThis.GM_info?.downloadMode !== "disabled") try {
-			await saveWithTampermonkey(blob, record.directory + "/" + record.filename, signal);
+			await saveWithTampermonkey(blob, directory + "/" + filename, signal);
 			return;
 		} catch {
-			if (signal.aborted) return;
+			if (signal?.aborted) return;
 		}
-		onDirectoryFallback?.(record.directory);
+		onDirectoryFallback?.(directory);
 	}
 	const url = URL.createObjectURL(blob);
 	const link = document.createElement("a");
 	link.href = url;
-	link.download = record.filename;
+	link.download = filename;
 	link.hidden = true;
 	document.body.append(link);
 	try {
@@ -1285,6 +1289,15 @@ async function saveOriginal(blob, record, signal, onDirectoryFallback) {
 		link.remove();
 		setTimeout(() => URL.revokeObjectURL(url), 1e3);
 	}
+}
+async function saveOriginal(blob, record, signal, onDirectoryFallback) {
+	return saveDownloadBlob({
+		blob,
+		filename: record.filename,
+		directory: record.directory,
+		signal,
+		onDirectoryFallback
+	});
 }
 function createDownloadManager(options) {
 	const prefix = options.namespace + ".download.";
@@ -1349,21 +1362,21 @@ function createDownloadManager(options) {
 	GM_addValueChangeListener(changed, (_key, _old, _new, remote) => {
 		if (remote) update();
 	});
-	async function transfer(record, resolveDirectory, progress) {
+	async function transfer(record, resolveDirectory, progress, load) {
 		const slot = acquireSlot();
 		const release = typeof slot === "function" ? slot : await slot;
 		try {
-			return await runTransfer(record, resolveDirectory, progress);
+			return await runTransfer(record, resolveDirectory, progress, load);
 		} finally {
 			pending.delete(record.id);
 			release();
 		}
 	}
-	function runTransfer(record, resolveDirectory, progress) {
+	function runTransfer(record, resolveDirectory, progress, load) {
 		return new Promise((resolve) => {
 			let timer;
-			let request;
 			let persisted = Date.now();
+			const loadSignal = new AbortController();
 			const saveSignal = new AbortController();
 			const owns = () => active.get(record.id) === stop && read(record.id)?.attempt === record.attempt;
 			function finish(status, error) {
@@ -1379,6 +1392,7 @@ function createDownloadManager(options) {
 							error,
 							completedAt: status === "completed" ? Date.now() : record.completedAt
 						};
+						if (status === "completed") delete result.progress;
 						write(result);
 						progress?.(result);
 					}
@@ -1390,7 +1404,7 @@ function createDownloadManager(options) {
 				try {
 					finish(status, error);
 				} finally {
-					request?.abort();
+					loadSignal.abort();
 					saveSignal.abort();
 				}
 			}
@@ -1398,26 +1412,30 @@ function createDownloadManager(options) {
 				clearTimeout(timer);
 				timer = setTimeout(() => stop("failed", "timeout"), getStallTimeoutMs());
 			}
+			function report(update) {
+				if (!owns()) return;
+				if (update.loaded !== void 0) {
+					if (update.loaded <= record.loaded) return;
+					record.loaded = update.loaded;
+					record.total = update.total ?? null;
+				}
+				if (update.progress !== void 0) record.progress = Math.min(100, Math.max(0, Math.round(update.progress)));
+				const now = Date.now();
+				record.expiresAt = now + getStallTimeoutMs() + 5e3;
+				resetTimer();
+				if (now - persisted >= getProgressPersistMs()) {
+					persisted = now;
+					write(record);
+				}
+				progress?.({ ...record });
+			}
 			active.set(record.id, stop);
 			try {
 				write(record);
 				progress?.({ ...record });
 				trimHistory();
 				resetTimer();
-				request = requestBlob(record.url, options.buildRequestOptions?.(record) ?? {}, (loaded, total) => {
-					if (loaded <= record.loaded || !owns()) return;
-					const now = Date.now();
-					record.loaded = loaded;
-					record.total = total;
-					record.expiresAt = now + getStallTimeoutMs() + 5e3;
-					resetTimer();
-					if (now - persisted >= getProgressPersistMs()) {
-						persisted = now;
-						write(record);
-					}
-					progress?.({ ...record });
-				});
-				request.promise.then(async (blob) => {
+				load(report, loadSignal.signal).then(async (blob) => {
 					if (!owns()) return;
 					if (!(blob instanceof Blob) || blob.type && !blob.type.startsWith("image/") && blob.type !== "application/octet-stream") {
 						finish("failed", "request");
@@ -1425,6 +1443,7 @@ function createDownloadManager(options) {
 					}
 					clearTimeout(timer);
 					record.loaded = record.total = blob.size;
+					record.progress = 100;
 					const directory = record.directory ?? resolveDirectory?.();
 					if (directory) {
 						record.directory = directory;
@@ -1453,7 +1472,7 @@ function createDownloadManager(options) {
 	}
 	async function trimHistory() {
 		const snapshot = await records();
-		const excess = [...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status === "completed").slice(getCompletedLimit()), ...snapshot.filter((record) => !pending.has(record.id)).filter(isRetryable).slice(getRetryableLimit())];
+		const excess = [...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status === "completed").slice(getCompletedLimit()), ...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status !== "downloading" && record.status !== "completed").slice(getRetryableLimit())];
 		if (excess.length) await forget(excess);
 	}
 	async function start(id, input, progress) {
@@ -1466,7 +1485,7 @@ function createDownloadManager(options) {
 			const resolveDirectory = input?.resolveDirectory;
 			const now = Date.now();
 			pending.add(id);
-			return transfer({
+			const record = {
 				url: photo.url,
 				filename: photo.filename,
 				recordLink: photo.recordLink,
@@ -1480,7 +1499,47 @@ function createDownloadManager(options) {
 				loaded: 0,
 				total: null,
 				error: void 0
-			}, resolveDirectory, progress);
+			};
+			return transfer(record, resolveDirectory, progress, (report, signal) => {
+				const request = requestBlob(record.url, options.buildRequestOptions?.(record) ?? {}, (loaded, total) => report({
+					loaded,
+					total
+				}));
+				signal.addEventListener("abort", () => request.abort(), { once: true });
+				return request.promise;
+			});
+		});
+		if (result) await trimHistory();
+		return result;
+	}
+	async function startGenerated(input, onProgress) {
+		const id = JSON.stringify(["generated", input.filename]);
+		const result = await navigator.locks.request(recordKey(id), { ifAvailable: true }, (lock) => {
+			if (!lock) return;
+			const stored = read(id);
+			if (stored && withStatus(stored).status === "downloading") return;
+			const now = Date.now();
+			pending.add(id);
+			return transfer({
+				url: input.recordLink ?? "",
+				filename: input.filename,
+				recordLink: input.recordLink,
+				directory: input.directory ?? input.resolveDirectory?.(),
+				id,
+				status: "downloading",
+				attempt: crypto.randomUUID(),
+				createdAt: now,
+				completedAt: void 0,
+				expiresAt: now + getStallTimeoutMs() + 5e3,
+				loaded: 0,
+				total: null,
+				progress: 0,
+				generated: true,
+				error: void 0
+			}, input.resolveDirectory, void 0, (report, signal) => input.createBlob((percent) => {
+				report({ progress: percent });
+				onProgress?.(percent);
+			}, signal));
 		});
 		if (result) await trimHistory();
 		return result;
@@ -1498,11 +1557,17 @@ function createDownloadManager(options) {
 				input.directory ?? ""
 			]), input, progress);
 		},
+		startGenerated(input, onProgress) {
+			return startGenerated(input, onProgress);
+		},
 		retry: (id) => start(id),
 		isLocal: (id) => active.has(id),
 		cancel: (id) => active.get(id)?.("cancelled"),
 		async remove(group, id) {
 			return forget((await records()).filter((record) => (!id || record.id === id) && (group === "completed" ? record.status === "completed" : isRetryable(record))));
+		},
+		async removeRecord(id) {
+			return forget((await records()).filter((record) => record.id === id));
 		},
 		resolveRecordLink: options.resolveRecordLink,
 		subscribe(listener) {
@@ -1597,7 +1662,7 @@ const css = `
   }
 `;
 function failedDownload(record) {
-	return record.status === "failed" || record.status === "cancelled";
+	return !record.generated && (record.status === "failed" || record.status === "cancelled");
 }
 function mountDownloadPanel(host, manager, i18n, options = {}) {
 	addShadowStyle(host.root, css);
@@ -1679,7 +1744,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 			manager.retry(id);
 		});
 		const remove = iconButton(trashIcon, "pp-download-remove", () => {
-			manager.remove("retryable", id);
+			manager.removeRecord(id);
 		});
 		item.append(info, abort, retry, remove);
 		return {
@@ -1696,10 +1761,12 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 		const running = record.status === "downloading";
 		const local = running && manager.isLocal(record.id);
 		const retryable = isRetryable(record);
+		const removable = retryable || record.generated === true && !running && record.status !== "completed";
 		row.link.href = manager.resolveRecordLink?.(record) ?? record.url;
 		row.link.textContent = record.filename;
 		row.abort.hidden = !local;
-		row.retry.hidden = row.remove.hidden = !retryable;
+		row.retry.hidden = !retryable;
+		row.remove.hidden = !removable;
 		labelButton(row.abort, i18n.format("abortDownload", record.filename));
 		labelButton(row.retry, i18n.format("retryDownload", record.filename));
 		labelButton(row.remove, i18n.format("removeDownload", record.filename));
@@ -1708,7 +1775,11 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 			case "downloading": {
 				row.progress.setAttribute("aria-label", i18n.format("downloadProgress", record.filename));
 				let progressText = formatBytes(record.loaded);
-				if (record.total) {
+				if (record.progress !== void 0) {
+					const percent = Math.min(100, Math.max(0, Math.round(record.progress)));
+					row.progress.value = percent;
+					progressText = `${percent}%`;
+				} else if (record.total) {
 					const percent = Math.min(100, Math.floor(record.loaded / record.total * 100));
 					row.progress.value = percent;
 					progressText = `${percent}% · ${progressText} / ${formatBytes(record.total)}`;
@@ -1761,7 +1832,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 	function draw() {
 		const active = records.filter(({ status }) => status === "downloading").length;
 		const attention = records.filter(isRetryable).length;
-		const completed = records.length - active - attention;
+		const completed = records.filter(({ status }) => status === "completed").length;
 		count.textContent = String(active);
 		count.hidden = active === 0;
 		toggle.dataset.active = String(active > 0);
@@ -1955,7 +2026,7 @@ const messages = {
 		tags: "标签",
 		hideFavorited: "过滤已收藏",
 		downloads: "下载管理",
-		download: "下载原图",
+		download: "原图",
 		previous: "上一张",
 		next: "下一张",
 		close: "关闭",
@@ -2106,6 +2177,7 @@ var de_default = {
 	preview_original: "Original",
 	preview_tags: "Tags",
 	preview_ugoira: "Ugoira",
+	preview_downloadUgoira: "Ugoira herunterladen",
 	preview_previous: "Vorheriges Bild",
 	preview_next: "Nächstes Bild",
 	preview_loading: "Wird geladen…",
@@ -2208,6 +2280,10 @@ var de_default = {
 	settings_field_enablePreview_desc: "Wenn deaktiviert, werden keine Werk- und Ugoira-Vorschauen angezeigt.",
 	settings_field_enableAnimePreview_label: "Ugoira-Vorschau",
 	settings_field_enableAnimePreview_desc: "Erfordert, dass die Werkvorschau aktiviert ist.",
+	settings_field_ugoiraDownloadFormat_label: "Ugoira-Downloadformat",
+	settings_field_ugoiraDownloadFormat_desc: "GIF ist weitgehend kompatibel; APNG ist verlustfrei und bei PNG-Animationen schneller.",
+	settings_option_ugoiraFormatGif: "GIF",
+	settings_option_ugoiraFormatApng: "APNG",
 	settings_field_showFavoriteCount_label: "Lesezeichenzahl anzeigen",
 	settings_field_showFavoriteCount_desc: "Zeigt Lesezeichenanzahl und Status oben links in der Vorschau an.",
 	settings_field_previewDelay_label: "Hover-Verzögerung",
@@ -2363,6 +2439,7 @@ var en_default = {
 	preview_original: "Original",
 	preview_tags: "Tags",
 	preview_ugoira: "Ugoira",
+	preview_downloadUgoira: "Download Ugoira",
 	preview_previous: "Previous image",
 	preview_next: "Next image",
 	preview_loading: "Loading…",
@@ -2465,6 +2542,10 @@ var en_default = {
 	settings_field_enablePreview_desc: "When off, artwork and Ugoira previews stop appearing.",
 	settings_field_enableAnimePreview_label: "Preview Ugoira",
 	settings_field_enableAnimePreview_desc: "Requires artwork previews to be enabled.",
+	settings_field_ugoiraDownloadFormat_label: "Ugoira download format",
+	settings_field_ugoiraDownloadFormat_desc: "GIF is widely compatible; APNG is lossless and faster for PNG-based animations.",
+	settings_option_ugoiraFormatGif: "GIF",
+	settings_option_ugoiraFormatApng: "APNG",
 	settings_field_showFavoriteCount_label: "Show bookmark count",
 	settings_field_showFavoriteCount_desc: "Display the artwork bookmark count and status at the top-left of the preview.",
 	settings_field_previewDelay_label: "Hover delay",
@@ -2620,6 +2701,7 @@ var fr_default = {
 	preview_original: "Original",
 	preview_tags: "Tags",
 	preview_ugoira: "Ugoira",
+	preview_downloadUgoira: "Télécharger l'ugoira",
 	preview_previous: "Image précédente",
 	preview_next: "Image suivante",
 	preview_loading: "Chargement…",
@@ -2722,6 +2804,10 @@ var fr_default = {
 	settings_field_enablePreview_desc: "Une fois désactivé, les aperçus d'œuvres et d'ugoira n'apparaissent plus.",
 	settings_field_enableAnimePreview_label: "Aperçu des ugoira",
 	settings_field_enableAnimePreview_desc: "Nécessite que l'aperçu des œuvres soit activé.",
+	settings_field_ugoiraDownloadFormat_label: "Format de téléchargement des ugoira",
+	settings_field_ugoiraDownloadFormat_desc: "GIF est compatible partout ; APNG est sans perte et plus rapide pour les animations PNG.",
+	settings_option_ugoiraFormatGif: "GIF",
+	settings_option_ugoiraFormatApng: "APNG",
 	settings_field_showFavoriteCount_label: "Afficher le nombre de favoris",
 	settings_field_showFavoriteCount_desc: "Affiche le nombre de favoris et l'état en haut à gauche de l'aperçu.",
 	settings_field_previewDelay_label: "Délai au survol",
@@ -2877,6 +2963,7 @@ var ja_default = {
 	preview_original: "原寸画像",
 	preview_tags: "タグ",
 	preview_ugoira: "うごイラ",
+	preview_downloadUgoira: "うごイラをダウンロード",
 	preview_previous: "前の画像",
 	preview_next: "次の画像",
 	preview_loading: "読み込み中…",
@@ -2979,6 +3066,10 @@ var ja_default = {
 	settings_field_enablePreview_desc: "オフにすると、作品とうごイラのプレビューが表示されなくなります。",
 	settings_field_enableAnimePreview_label: "うごイラをプレビュー",
 	settings_field_enableAnimePreview_desc: "作品プレビューが有効なときに使えます。",
+	settings_field_ugoiraDownloadFormat_label: "うごイラの保存形式",
+	settings_field_ugoiraDownloadFormat_desc: "GIF は互換性が高く、APNG は PNG ベースの作品で可逆かつ高速です。",
+	settings_option_ugoiraFormatGif: "GIF",
+	settings_option_ugoiraFormatApng: "APNG",
 	settings_field_showFavoriteCount_label: "ブックマーク数を表示",
 	settings_field_showFavoriteCount_desc: "プレビューの左上に作品のブックマーク数と状態を表示します。",
 	settings_field_previewDelay_label: "ホバー時の待ち時間",
@@ -3134,6 +3225,7 @@ var ko_default = {
 	preview_original: "원본",
 	preview_tags: "태그",
 	preview_ugoira: "우고이라",
+	preview_downloadUgoira: "우고이라 다운로드",
 	preview_previous: "이전 이미지",
 	preview_next: "다음 이미지",
 	preview_loading: "불러오는 중…",
@@ -3236,6 +3328,10 @@ var ko_default = {
 	settings_field_enablePreview_desc: "끄면 작품과 우고이라 미리보기가 표시되지 않습니다.",
 	settings_field_enableAnimePreview_label: "우고이라 미리보기",
 	settings_field_enableAnimePreview_desc: "작품 미리보기를 켠 경우에만 사용할 수 있습니다.",
+	settings_field_ugoiraDownloadFormat_label: "우고이라 저장 형식",
+	settings_field_ugoiraDownloadFormat_desc: "GIF는 호환성이 높고, APNG는 PNG 기반 작품에서 무손실이며 더 빠릅니다.",
+	settings_option_ugoiraFormatGif: "GIF",
+	settings_option_ugoiraFormatApng: "APNG",
 	settings_field_showFavoriteCount_label: "북마크 수 표시",
 	settings_field_showFavoriteCount_desc: "미리보기 왼쪽 위에 작품의 북마크 수와 상태를 표시합니다.",
 	settings_field_previewDelay_label: "마우스 오버 대기 시간",
@@ -3391,6 +3487,7 @@ var ru_default = {
 	preview_original: "Оригинал",
 	preview_tags: "Теги",
 	preview_ugoira: "Угоира",
+	preview_downloadUgoira: "Скачать угоиру",
 	preview_previous: "Предыдущее изображение",
 	preview_next: "Следующее изображение",
 	preview_loading: "Загрузка…",
@@ -3493,6 +3590,10 @@ var ru_default = {
 	settings_field_enablePreview_desc: "Если выключено, предпросмотр иллюстраций и угоира не отображается.",
 	settings_field_enableAnimePreview_label: "Предпросмотр угоира",
 	settings_field_enableAnimePreview_desc: "Работает только при включённом предпросмотре работ.",
+	settings_field_ugoiraDownloadFormat_label: "Формат сохранения угоира",
+	settings_field_ugoiraDownloadFormat_desc: "GIF совместим везде; APNG не теряет качество и быстрее для анимаций на основе PNG.",
+	settings_option_ugoiraFormatGif: "GIF",
+	settings_option_ugoiraFormatApng: "APNG",
 	settings_field_showFavoriteCount_label: "Показывать число закладок",
 	settings_field_showFavoriteCount_desc: "Отображать число закладок и статус в левом верхнем углу предпросмотра.",
 	settings_field_previewDelay_label: "Задержка при наведении",
@@ -3648,6 +3749,7 @@ const zh = {
 	preview_original: "原图",
 	preview_tags: "标签",
 	preview_ugoira: "动图",
+	preview_downloadUgoira: "动图",
 	preview_previous: "上一张",
 	preview_next: "下一张",
 	preview_loading: "正在加载…",
@@ -3750,6 +3852,10 @@ const zh = {
 	settings_field_enablePreview_desc: "关闭后停止弹出作品与动图预览",
 	settings_field_enableAnimePreview_label: "预览动图",
 	settings_field_enableAnimePreview_desc: "受“启用作品预览”总开关约束",
+	settings_field_ugoiraDownloadFormat_label: "动图下载格式",
+	settings_field_ugoiraDownloadFormat_desc: "GIF 兼容性最好；APNG 对 PNG 动图无损且转换更快",
+	settings_option_ugoiraFormatGif: "GIF",
+	settings_option_ugoiraFormatApng: "APNG",
 	settings_field_showFavoriteCount_label: "显示收藏数",
 	settings_field_showFavoriteCount_desc: "在预览窗口左上角显示作品收藏数及收藏状态",
 	settings_field_previewDelay_label: "悬停延迟",
@@ -3905,6 +4011,7 @@ var zh_tw_default = {
 	preview_original: "原圖",
 	preview_tags: "標籤",
 	preview_ugoira: "動圖",
+	preview_downloadUgoira: "下載動圖",
 	preview_previous: "上一張",
 	preview_next: "下一張",
 	preview_loading: "正在載入…",
@@ -4007,6 +4114,10 @@ var zh_tw_default = {
 	settings_field_enablePreview_desc: "關閉後停止彈出作品與動圖預覽",
 	settings_field_enableAnimePreview_label: "預覽動圖",
 	settings_field_enableAnimePreview_desc: "受「啟用作品預覽」總開關約束",
+	settings_field_ugoiraDownloadFormat_label: "動圖下載格式",
+	settings_field_ugoiraDownloadFormat_desc: "GIF 相容性最好；APNG 對 PNG 動圖無損且轉換更快",
+	settings_option_ugoiraFormatGif: "GIF",
+	settings_option_ugoiraFormatApng: "APNG",
 	settings_field_showFavoriteCount_label: "顯示收藏數",
 	settings_field_showFavoriteCount_desc: "在預覽視窗左上角顯示作品收藏數及收藏狀態",
 	settings_field_previewDelay_label: "懸停延遲",
@@ -4582,6 +4693,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	let displayed;
 	let imageLoading = false;
 	let downloadState = "download";
+	let mediaActions = [];
 	let viewportWidth = doc.documentElement.clientWidth;
 	let viewportHeight = doc.documentElement.clientHeight;
 	let positionFrame;
@@ -4632,12 +4744,77 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		holdTimer = void 0;
 		press.hidden = true;
 	}
+	function hasDownloadTarget(current = session) {
+		if (!current || !options.download) return false;
+		return Boolean(current.gallery.items[current.requestedIndex] || current.gallery.resolveDownloadItem);
+	}
 	function resetNotice() {
 		win.clearTimeout(noticeTimer);
 		downloadState = "download";
 		downloadText.textContent = i18n.t(downloadState);
 		download.dataset.downloading = "false";
-		download.disabled = !session?.gallery.items[session.requestedIndex];
+		download.disabled = !hasDownloadTarget();
+	}
+	function setMediaActionText(item) {
+		const key = item.phase === "running" ? "downloading" : item.phase === "done" ? "downloaded" : item.action.label;
+		item.text.textContent = i18n.t(key);
+		labelButton(item.button, i18n.t(item.action.label));
+	}
+	function clearMediaActions() {
+		for (const item of mediaActions) {
+			item.phase = "idle";
+			win.clearTimeout(item.resetTimer);
+			item.button.remove();
+		}
+		mediaActions = [];
+	}
+	function addMediaAction(action) {
+		const text = doc.createElement("span");
+		const control = button(downloadIcon, text);
+		const item = {
+			action,
+			button: control,
+			text,
+			phase: "idle"
+		};
+		setMediaActionText(item);
+		control.addEventListener("click", async () => {
+			if (item.phase === "running") return;
+			win.clearTimeout(item.resetTimer);
+			item.phase = "running";
+			control.disabled = true;
+			control.dataset.downloading = "true";
+			control.style.setProperty("background-size", "0% 100%");
+			setMediaActionText(item);
+			let completed = false;
+			try {
+				completed = await action.run((percent) => {
+					control.style.setProperty("background-size", Math.min(100, Math.max(0, percent)) + "% 100%");
+				});
+			} catch {}
+			if (item.phase !== "running") return;
+			control.disabled = false;
+			control.dataset.downloading = "false";
+			if (completed) {
+				item.phase = "done";
+				setMediaActionText(item);
+				item.resetTimer = win.setTimeout(() => {
+					item.phase = "idle";
+					control.style.setProperty("background-size", "");
+					setMediaActionText(item);
+				}, options.settings().downloadNoticeMs);
+			} else {
+				item.phase = "idle";
+				control.style.setProperty("background-size", "");
+				setMediaActionText(item);
+			}
+		});
+		mediaActions.push(item);
+		header.insertBefore(control, download);
+	}
+	function setMediaActions(actions) {
+		clearMediaActions();
+		for (const action of actions) addMediaAction(action);
 	}
 	function showLoading(overlay, state = "loading") {
 		loading.dataset.overlay = typeof overlay === "boolean" ? String(overlay) : overlay;
@@ -4648,6 +4825,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	function clearCustomMedia() {
 		disposeMedia?.();
 		disposeMedia = void 0;
+		clearMediaActions();
 		custom.replaceChildren();
 		custom.hidden = true;
 		stage.hidden = false;
@@ -4688,7 +4866,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		const hidden = !custom.hidden;
 		const items = session?.gallery.items.length ?? 0;
 		counter.hidden = hidden || items < 2;
-		download.hidden = hidden || items === 0 || !options.download;
+		download.hidden = !hasDownloadTarget();
 	}
 	function updateMeta() {
 		updateMediaControls();
@@ -4793,6 +4971,10 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			container: custom,
 			meta: current.meta,
 			signal,
+			setActions(actions) {
+				if (signal.aborted || stopped) return;
+				setMediaActions(actions);
+			},
 			onReady(w, h) {
 				if (signal.aborted || stopped) return;
 				stage.hidden = true;
@@ -4945,9 +5127,21 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	}
 	download.addEventListener("click", async () => {
 		const current = session;
-		const item = current?.gallery.items[current.requestedIndex];
-		if (!page || !current || !item || !options.download || download.hidden || download.disabled) return;
+		if (!page || !current || !options.download || download.hidden || download.disabled) return;
 		const signal = page.signal;
+		let item = current.gallery.items[current.requestedIndex];
+		if (!item) {
+			if (!current.gallery.resolveDownloadItem) return;
+			download.disabled = true;
+			try {
+				item = await current.gallery.resolveDownloadItem() ?? void 0;
+			} catch {}
+			if (!item) {
+				if (!signal.aborted && session === current) resetNotice();
+				return;
+			}
+			if (signal.aborted || session !== current) return;
+		}
 		const url = (item.loadImage ? decoded.get(item.previewUrl ?? item.originalUrl)?.src : void 0) || item.originalUrl;
 		const file = {
 			url,
@@ -5069,6 +5263,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		spinner.setAttribute("aria-label", i18n.t("loading"));
 		labelButton(retry, i18n.t("retry"));
 		downloadText.textContent = i18n.t(downloadState);
+		for (const item of mediaActions) setMediaActionText(item);
 		updateMeta();
 	}
 	i18n.subscribe(translate);
@@ -5226,6 +5421,21 @@ const fields = [
 		label: "settings_field_enableAnimePreview_label",
 		description: "settings_field_enableAnimePreview_desc",
 		defaultValue: true
+	},
+	{
+		key: "ugoiraDownloadFormat",
+		kind: "select",
+		group: "preview",
+		label: "settings_field_ugoiraDownloadFormat_label",
+		description: "settings_field_ugoiraDownloadFormat_desc",
+		defaultValue: "gif",
+		options: [{
+			value: "gif",
+			label: "settings_option_ugoiraFormatGif"
+		}, {
+			value: "apng",
+			label: "settings_option_ugoiraFormatApng"
+		}]
 	},
 	hoverDelayField,
 	{
@@ -6299,6 +6509,129 @@ const getUgoiraFrameCacheStats = async () => {
 	});
 };
 
+// src/features/apng.ts
+const PNG_SIGNATURE = new Uint8Array([
+	137,
+	80,
+	78,
+	71,
+	13,
+	10,
+	26,
+	10
+]);
+const CRC_TABLE = (() => {
+	const table = /* @__PURE__ */ new Uint32Array(256);
+	for (let index = 0; index < table.length; index += 1) {
+		let value = index;
+		for (let bit = 0; bit < 8; bit += 1) value = value & 1 ? 3988292384 ^ value >>> 1 : value >>> 1;
+		table[index] = value >>> 0;
+	}
+	return table;
+})();
+function crc32(data) {
+	let crc = 4294967295;
+	for (const byte of data) crc = CRC_TABLE[(crc ^ byte) & 255] ^ crc >>> 8;
+	return (crc ^ 4294967295) >>> 0;
+}
+function readUint32(data, offset) {
+	return (data[offset] << 24 | data[offset + 1] << 16 | data[offset + 2] << 8 | data[offset + 3]) >>> 0;
+}
+function writeUint32(data, offset, value) {
+	data[offset] = value >>> 24 & 255;
+	data[offset + 1] = value >>> 16 & 255;
+	data[offset + 2] = value >>> 8 & 255;
+	data[offset + 3] = value & 255;
+}
+function writeUint16(data, offset, value) {
+	data[offset] = value >>> 8 & 255;
+	data[offset + 1] = value & 255;
+}
+function concatBytes(parts) {
+	const result = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+	let offset = 0;
+	for (const part of parts) {
+		result.set(part, offset);
+		offset += part.length;
+	}
+	return result;
+}
+function createChunk(type, data) {
+	const typeBytes = new TextEncoder().encode(type);
+	const chunk = new Uint8Array(12 + data.length);
+	writeUint32(chunk, 0, data.length);
+	chunk.set(typeBytes, 4);
+	chunk.set(data, 8);
+	writeUint32(chunk, 8 + data.length, crc32(chunk.subarray(4, 8 + data.length)));
+	return chunk;
+}
+function parsePng(data) {
+	if (data.length < PNG_SIGNATURE.length) return null;
+	for (let index = 0; index < PNG_SIGNATURE.length; index += 1) if (data[index] !== PNG_SIGNATURE[index]) return null;
+	let offset = PNG_SIGNATURE.length;
+	let ihdr;
+	const idat = [];
+	while (offset + 12 <= data.length) {
+		const length = readUint32(data, offset);
+		const end = offset + 12 + length;
+		if (end > data.length) return null;
+		const type = String.fromCharCode(data[offset + 4], data[offset + 5], data[offset + 6], data[offset + 7]);
+		const chunkData = data.subarray(offset + 8, offset + 8 + length);
+		if (type === "IHDR") ihdr = chunkData.slice();
+		else if (type === "IDAT") idat.push(chunkData);
+		else if (type === "IEND") break;
+		offset = end;
+	}
+	if (!ihdr || !idat.length) return null;
+	return {
+		ihdr,
+		idat: concatBytes(idat)
+	};
+}
+function sameIhdr(left, right) {
+	return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+/**
+* 将尺寸与 PNG 头一致的帧组装为无限循环的 APNG。
+* 任一帧不是 PNG 或 IHDR 不一致时抛错，调用方应改用重编码路径。
+*/
+function buildApng(frames) {
+	if (!frames[0]) throw new Error("No frames for APNG");
+	const parsed = frames.map(({ data }) => parsePng(data));
+	const first = parsed[0];
+	if (!first) throw new Error("The first APNG frame is not a PNG");
+	if (!parsed.every((png) => png !== null && sameIhdr(png.ihdr, first.ihdr))) throw new Error("APNG frames must share the same PNG header");
+	const width = readUint32(first.ihdr, 0);
+	const height = readUint32(first.ihdr, 4);
+	const parts = [PNG_SIGNATURE.slice(), createChunk("IHDR", first.ihdr)];
+	const animationControl = /* @__PURE__ */ new Uint8Array(8);
+	writeUint32(animationControl, 0, frames.length);
+	writeUint32(animationControl, 4, 0);
+	parts.push(createChunk("acTL", animationControl));
+	let sequence = 0;
+	frames.forEach(({ delay }, index) => {
+		const png = parsed[index];
+		const frameControl = /* @__PURE__ */ new Uint8Array(26);
+		writeUint32(frameControl, 0, sequence++);
+		writeUint32(frameControl, 4, width);
+		writeUint32(frameControl, 8, height);
+		writeUint32(frameControl, 12, 0);
+		writeUint32(frameControl, 16, 0);
+		writeUint16(frameControl, 20, Math.min(65535, Math.max(1, Math.round(delay))));
+		writeUint16(frameControl, 22, 1e3);
+		parts.push(createChunk("fcTL", frameControl));
+		if (index === 0) parts.push(createChunk("IDAT", png.idat));
+		else {
+			const frameData = new Uint8Array(4 + png.idat.length);
+			writeUint32(frameData, 0, sequence++);
+			frameData.set(png.idat, 4);
+			parts.push(createChunk("fdAT", frameData));
+		}
+	});
+	parts.push(createChunk("IEND", /* @__PURE__ */ new Uint8Array(0)));
+	return concatBytes(parts);
+}
+
 // ../../packages/core/src/infra/cache.ts
 /**
 * 为 `GM_getValues` 一类全量反序列化的读取提供内存缓存。
@@ -7142,6 +7475,20 @@ const ugoiraMetaCache = createLru(100);
 function setUgoiraMetaCacheMaxEntries(maxEntries) {
 	ugoiraMetaCache.setMaxSize(maxEntries);
 }
+async function getUgoiraMetadata(galleryId, signal) {
+	const cached = ugoiraMetaCache.get(galleryId);
+	if (cached) return cached;
+	const response = await fetch(getUgoiraMetadataRequestUrl(galleryId), {
+		signal,
+		credentials: "same-origin"
+	});
+	if (!response.ok) throw new Error(`HTTP ${response.status}`);
+	const data = await response.json();
+	if (data.error || !data.body) throw new Error(data.message || "Invalid Ugoira metadata");
+	ugoiraMetaCache.setMaxSize(getSettings().previewCacheMaxEntries);
+	ugoiraMetaCache.set(galleryId, data.body);
+	return data.body;
+}
 function renderPixivUgoira({ galleryId, container, signal, onReady, onError }) {
 	let disposed = false;
 	let player;
@@ -7164,19 +7511,7 @@ function renderPixivUgoira({ galleryId, container, signal, onReady, onError }) {
 		try {
 			const settings = getSettings();
 			ugoiraMetaCache.setMaxSize(settings.previewCacheMaxEntries);
-			let metadata = ugoiraMetaCache.get(galleryId);
-			if (!metadata) {
-				const response = await fetch(getUgoiraMetadataRequestUrl(galleryId), {
-					signal,
-					credentials: "same-origin"
-				});
-				if (!response.ok) throw new Error(`HTTP ${response.status}`);
-				const data = await response.json();
-				if (data.error || !data.body) throw new Error(data.message || "Invalid Ugoira metadata");
-				metadata = data.body;
-				ugoiraMetaCache.setMaxSize(getSettings().previewCacheMaxEntries);
-				ugoiraMetaCache.set(galleryId, metadata);
-			}
+			const metadata = await getUgoiraMetadata(galleryId, signal);
 			if (disposed || signal.aborted) return;
 			const cached = await getCachedUgoiraFrames(galleryId).catch(() => null);
 			if (disposed || signal.aborted) return;
@@ -7217,6 +7552,215 @@ function renderPixivUgoira({ galleryId, container, signal, onReady, onError }) {
 		}
 	})();
 	return cleanup;
+}
+
+// src/features/ugoira-download.ts
+const ZIP_PROGRESS_END = 40;
+const FRAMES_PROGRESS_END = 95;
+let warnedMissingDependencies = false;
+function getUgoiraDownloadTools() {
+	const { fflate, __pixivPreviewerGifenc: gifenc } = window;
+	if (!fflate || !gifenc || typeof ImageDecoder !== "function" || typeof fflate.unzipSync !== "function" || typeof gifenc.GIFEncoder !== "function") {
+		if (!warnedMissingDependencies) {
+			warnedMissingDependencies = true;
+			iLog.w("Ugoira download dependencies are unavailable.");
+		}
+		return null;
+	}
+	return {
+		unzipSync: fflate.unzipSync,
+		...gifenc
+	};
+}
+function yieldToMain() {
+	const scheduler = globalThis.scheduler;
+	if (scheduler?.yield) return scheduler.yield();
+	return new Promise((resolve) => setTimeout(resolve, 0));
+}
+async function fetchUgoiraZip(source, onProgress, signal) {
+	signal.throwIfAborted();
+	let lastPercent = -1;
+	const request = requestBlob(source, { headers: { Referer: "https://www.pixiv.net/" } }, (loaded, total) => {
+		if (!total) return;
+		const percent = Math.min(ZIP_PROGRESS_END, loaded / total * ZIP_PROGRESS_END);
+		if (percent < lastPercent + 1) return;
+		lastPercent = percent;
+		onProgress(percent);
+	});
+	const abort = () => request.abort();
+	signal.addEventListener("abort", abort, { once: true });
+	try {
+		const blob = await request.promise;
+		return new Uint8Array(await blob.arrayBuffer());
+	} finally {
+		signal.removeEventListener("abort", abort);
+	}
+}
+async function loadFrameSource({ tools, metadata, onProgress, signal, cachedFrames }) {
+	if (cachedFrames) {
+		onProgress(ZIP_PROGRESS_END);
+		return { cachedFrames };
+	}
+	const zip = await fetchUgoiraZip(metadata.src, onProgress, signal);
+	signal.throwIfAborted();
+	return { entries: tools.unzipSync(zip) };
+}
+async function readFrameData(source, index, file) {
+	const cached = source.cachedFrames?.[index];
+	if (cached) return new Uint8Array(await cached.blob.arrayBuffer());
+	const data = source.entries?.[file];
+	if (!data) throw new Error(`Frame ${file} is missing from the Ugoira ZIP`);
+	return data;
+}
+function frameProgress(index, total) {
+	return ZIP_PROGRESS_END + Math.round((index + 1) / total * 55);
+}
+async function encodeUgoiraGif({ tools, metadata, source, onProgress, signal }) {
+	const frames = metadata.frames;
+	if (!frames.length) throw new Error("No frames in the Ugoira metadata");
+	const encoder = tools.GIFEncoder();
+	const hasAlpha = metadata.mime_type.startsWith("image/png");
+	const format = hasAlpha ? "rgba4444" : "rgb565";
+	let canvas;
+	let context = null;
+	let width = 0;
+	let height = 0;
+	let palette;
+	let transparentIndex = -1;
+	for (let index = 0; index < frames.length; index += 1) {
+		signal.throwIfAborted();
+		const frame = frames[index];
+		const data = await readFrameData(source, index, frame.file);
+		const decoder = new ImageDecoder({
+			data,
+			type: metadata.mime_type
+		});
+		let rgba;
+		try {
+			const { image } = await decoder.decode();
+			try {
+				signal.throwIfAborted();
+				if (!canvas || !context) {
+					width = image.displayWidth;
+					height = image.displayHeight;
+					canvas = new OffscreenCanvas(width, height);
+					const created = canvas.getContext("2d", { willReadFrequently: true });
+					if (!created) throw new Error("Unable to create the Ugoira GIF canvas");
+					context = created;
+				}
+				const surface = context;
+				surface.clearRect(0, 0, width, height);
+				surface.drawImage(image, 0, 0);
+				rgba = surface.getImageData(0, 0, width, height).data;
+			} finally {
+				image.close();
+			}
+		} finally {
+			decoder.close();
+		}
+		palette ??= tools.quantize(rgba, 256, hasAlpha ? {
+			format,
+			oneBitAlpha: true
+		} : { format });
+		const indexed = tools.applyPalette(rgba, palette, format);
+		if (hasAlpha && transparentIndex < 0) transparentIndex = palette.findIndex((color) => color[3] === 0);
+		encoder.writeFrame(indexed, width, height, {
+			palette: index === 0 ? palette : void 0,
+			delay: frame.delay,
+			transparent: transparentIndex >= 0,
+			transparentIndex: transparentIndex >= 0 ? transparentIndex : 0
+		});
+		onProgress(frameProgress(index, frames.length));
+		await yieldToMain();
+	}
+	signal.throwIfAborted();
+	encoder.finish();
+	onProgress(100);
+	return new Blob([encoder.bytes()], { type: "image/gif" });
+}
+async function encodeUgoiraApng({ metadata, source, onProgress, signal }) {
+	const frames = metadata.frames;
+	if (!frames.length) throw new Error("No frames in the Ugoira metadata");
+	const rawFrames = [];
+	for (let index = 0; index < frames.length; index += 1) {
+		signal.throwIfAborted();
+		rawFrames.push(await readFrameData(source, index, frames[index].file));
+	}
+	try {
+		const bytes = buildApng(rawFrames.map((data, index) => ({
+			data,
+			delay: frames[index].delay
+		})));
+		onProgress(FRAMES_PROGRESS_END);
+		onProgress(100);
+		return new Blob([bytes], { type: "image/apng" });
+	} catch {}
+	const canvas = new OffscreenCanvas(1, 1);
+	const context = canvas.getContext("2d", { willReadFrequently: true });
+	if (!context) throw new Error("Unable to create the Ugoira APNG canvas");
+	let width = 0;
+	let height = 0;
+	const pngFrames = [];
+	for (let index = 0; index < rawFrames.length; index += 1) {
+		signal.throwIfAborted();
+		const decoder = new ImageDecoder({
+			data: rawFrames[index],
+			type: metadata.mime_type
+		});
+		try {
+			const { image } = await decoder.decode();
+			try {
+				signal.throwIfAborted();
+				if (!width || !height) {
+					width = image.displayWidth;
+					height = image.displayHeight;
+					canvas.width = width;
+					canvas.height = height;
+				}
+				context.clearRect(0, 0, width, height);
+				context.drawImage(image, 0, 0, width, height);
+			} finally {
+				image.close();
+			}
+		} finally {
+			decoder.close();
+		}
+		const blob = await canvas.convertToBlob({ type: "image/png" });
+		pngFrames.push(new Uint8Array(await blob.arrayBuffer()));
+		onProgress(frameProgress(index, frames.length));
+		await yieldToMain();
+	}
+	const bytes = buildApng(pngFrames.map((data, index) => ({
+		data,
+		delay: frames[index].delay
+	})));
+	onProgress(100);
+	return new Blob([bytes], { type: "image/apng" });
+}
+async function createUgoiraAnimation({ tools, galleryId, format, onProgress, signal }) {
+	const metadata = await getUgoiraMetadata(galleryId, signal);
+	signal.throwIfAborted();
+	const cached = await getCachedUgoiraFrames(galleryId).catch(() => null);
+	signal.throwIfAborted();
+	const source = await loadFrameSource({
+		tools,
+		metadata,
+		onProgress,
+		signal,
+		cachedFrames: cached?.frames.length === metadata.frames.length && cached.frames.every((frame, index) => frame.file === metadata.frames[index].file) ? cached.frames : void 0
+	});
+	return format === "apng" ? encodeUgoiraApng({
+		metadata,
+		source,
+		onProgress,
+		signal
+	}) : encodeUgoiraGif({
+		tools,
+		metadata,
+		source,
+		onProgress,
+		signal
+	});
 }
 
 // src/i18n/index.ts
@@ -7445,6 +7989,34 @@ pixiv-icon[name="24/Play"] {
 	const initialCacheMax = getSettings().previewCacheMaxEntries;
 	const pagesCache = createLru(initialCacheMax);
 	setUgoiraMetaCacheMaxEntries(initialCacheMax);
+	async function loadIllustPages(illustId, signal) {
+		const memoryCached = pagesCache.get(illustId);
+		if (memoryCached) return memoryCached;
+		const persisted = await getCachedIllustPages(illustId).catch(() => null);
+		if (persisted) {
+			pagesCache.set(illustId, persisted);
+			return persisted;
+		}
+		const response = await fetch(getIllustPagesRequestUrl(illustId), {
+			signal,
+			credentials: "same-origin"
+		});
+		if (!response.ok) throw new Error(`HTTP ${response.status}`);
+		const data = await response.json();
+		if (data.error) {
+			iLog.e(`An error occurred while requesting preview urls of illust ${illustId}: ${data.message}`);
+			return null;
+		}
+		const pages = {
+			regularUrls: data.body.map((item) => item.urls.regular),
+			originalUrls: data.body.map((item) => item.urls.original),
+			widths: data.body.map((item) => item.width),
+			heights: data.body.map((item) => item.height)
+		};
+		pagesCache.set(illustId, pages);
+		cacheIllustPages(illustId, pages);
+		return pages;
+	}
 	document.addEventListener("pointermove", (event) => {
 		if (event.ctrlKey || event.metaKey || event.target === host.root.host || !getSettings().linkBlank) return;
 		const anchor = getArtworkAnchor(event.target);
@@ -7475,7 +8047,17 @@ pixiv-icon[name="24/Play"] {
 				return {
 					id: illustId,
 					items: [],
-					context
+					context,
+					async resolveDownloadItem() {
+						try {
+							const pages = await loadIllustPages(illustId);
+							const [item] = pages ? buildItems(illustId, pages) : [];
+							return item ?? null;
+						} catch (error) {
+							iLog.e(`Failed to request the Ugoira cover of illust ${illustId}:`, error);
+							return null;
+						}
+					}
 				};
 			}
 			const memoryCached = pagesCache.get(illustId);
@@ -7486,36 +8068,8 @@ pixiv-icon[name="24/Play"] {
 				context
 			};
 			return (async () => {
-				const persisted = await getCachedIllustPages(illustId).catch(() => null);
-				if (signal.aborted) return null;
-				if (persisted) {
-					pagesCache.set(illustId, persisted);
-					return {
-						id: illustId,
-						items: buildItems(illustId, persisted),
-						explicitIndex,
-						context
-					};
-				}
-				const response = await fetch(getIllustPagesRequestUrl(illustId), {
-					signal,
-					credentials: "same-origin"
-				});
-				if (!response.ok) throw new Error(`HTTP ${response.status}`);
-				const data = await response.json();
-				if (data.error) {
-					iLog.e(`An error occurred while requesting preview urls of illust ${illustId}: ${data.message}`);
-					return null;
-				}
-				const pages = {
-					regularUrls: data.body.map((item) => item.urls.regular),
-					originalUrls: data.body.map((item) => item.urls.original),
-					widths: data.body.map((item) => item.width),
-					heights: data.body.map((item) => item.height)
-				};
-				pagesCache.set(illustId, pages);
-				cacheIllustPages(illustId, pages);
-				if (signal.aborted) return null;
+				const pages = await loadIllustPages(illustId, signal);
+				if (signal.aborted || !pages) return null;
 				return {
 					id: illustId,
 					items: buildItems(illustId, pages),
@@ -7559,10 +8113,38 @@ pixiv-icon[name="24/Play"] {
 				background: getBookmarkColor(details.bookmarkUserTotal)
 			};
 		},
-		renderCustomMedia({ gallery, container, signal, onReady, onError }) {
+		renderCustomMedia({ gallery, container, signal, onReady, onError, setActions }) {
 			if (!getSettings().enableAnimePreview) return false;
 			const details = gallery.context?.resolved;
 			if (gallery.items.length && (!details || !isUgoiraArtwork(details))) return false;
+			const tools = getUgoiraDownloadTools();
+			if (tools) setActions?.([{
+				label: "preview_downloadUgoira",
+				async run(onProgress) {
+					const format = getSettings().ugoiraDownloadFormat;
+					let tags = gallery.context?.resolved?.tags;
+					if (!tags) gallery.context?.details.then((details) => {
+						tags = details?.tags ?? [];
+					});
+					try {
+						return await downloadManager.startGenerated({
+							filename: `${gallery.id}_ugoira.${format}`,
+							recordLink: `https://www.pixiv.net/artworks/${gallery.id}`,
+							resolveDirectory: () => getDownloadDirectory(tags ?? []),
+							createBlob: (report, signal) => createUgoiraAnimation({
+								tools,
+								galleryId: gallery.id,
+								format,
+								onProgress: report,
+								signal
+							})
+						}, onProgress) === "completed";
+					} catch (error) {
+						iLog.e(`Failed to download Ugoira ${gallery.id} as ${format.toUpperCase()}:`, error);
+						return false;
+					}
+				}
+			}]);
 			return renderPixivUgoira({
 				galleryId: gallery.id,
 				container,

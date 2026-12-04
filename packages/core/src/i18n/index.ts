@@ -90,7 +90,7 @@ const messages: Record<string, Messages> = {
     tags: "标签",
     hideFavorited: "过滤已收藏",
     downloads: "下载管理",
-    download: "下载原图",
+    download: "原图",
     previous: "上一张",
     next: "下一张",
     close: "关闭",

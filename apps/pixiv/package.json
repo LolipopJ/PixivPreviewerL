@@ -24,7 +24,9 @@
     "@previewer/core": "workspace:*"
   },
   "devDependencies": {
+    "@bbrc-studios/gifenc": "1.0.3",
     "@types/jquery": "^4.0.1",
+    "fflate": "0.8.2",
     "rollup-plugin-svg": "^2.0.0"
   }
 }

@@ -50,6 +50,7 @@ export default {
   preview_original: "Оригинал",
   preview_tags: "Теги",
   preview_ugoira: "Угоира",
+  preview_downloadUgoira: "Скачать угоиру",
   preview_previous: "Предыдущее изображение",
   preview_next: "Следующее изображение",
   preview_loading: "Загрузка…",
@@ -169,6 +170,11 @@ export default {
   settings_field_enableAnimePreview_label: "Предпросмотр угоира",
   settings_field_enableAnimePreview_desc:
     "Работает только при включённом предпросмотре работ.",
+  settings_field_ugoiraDownloadFormat_label: "Формат сохранения угоира",
+  settings_field_ugoiraDownloadFormat_desc:
+    "GIF совместим везде; APNG не теряет качество и быстрее для анимаций на основе PNG.",
+  settings_option_ugoiraFormatGif: "GIF",
+  settings_option_ugoiraFormatApng: "APNG",
   settings_field_showFavoriteCount_label: "Показывать число закладок",
   settings_field_showFavoriteCount_desc:
     "Отображать число закладок и статус в левом верхнем углу предпросмотра.",

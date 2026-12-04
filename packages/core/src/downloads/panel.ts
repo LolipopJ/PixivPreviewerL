@@ -94,7 +94,10 @@ const css = `
 `;
 
 function failedDownload(record: DownloadRecord) {
-  return record.status === "failed" || record.status === "cancelled";
+  return (
+    !record.generated &&
+    (record.status === "failed" || record.status === "cancelled")
+  );
 }
 
 export interface DownloadPanelOptions {
@@ -194,7 +197,7 @@ export function mountDownloadPanel(
       void manager.retry(id);
     });
     const remove = iconButton(trashIcon, "pp-download-remove", () => {
-      void manager.remove("retryable", id);
+      void manager.removeRecord(id);
     });
     item.append(info, abort, retry, remove);
     return { item, link, status, progress, abort, retry, remove };
@@ -204,10 +207,14 @@ export function mountDownloadPanel(
     const running = record.status === "downloading";
     const local = running && manager.isLocal(record.id);
     const retryable = isRetryable(record);
+    const removable =
+      retryable ||
+      (record.generated === true && !running && record.status !== "completed");
     row.link.href = manager.resolveRecordLink?.(record) ?? record.url;
     row.link.textContent = record.filename;
     row.abort.hidden = !local;
-    row.retry.hidden = row.remove.hidden = !retryable;
+    row.retry.hidden = !retryable;
+    row.remove.hidden = !removable;
     labelButton(row.abort, i18n.format("abortDownload", record.filename));
     labelButton(row.retry, i18n.format("retryDownload", record.filename));
     labelButton(row.remove, i18n.format("removeDownload", record.filename));
@@ -220,7 +227,14 @@ export function mountDownloadPanel(
           i18n.format("downloadProgress", record.filename)
         );
         let progressText = formatBytes(record.loaded);
-        if (record.total) {
+        if (record.progress !== undefined) {
+          const percent = Math.min(
+            100,
+            Math.max(0, Math.round(record.progress))
+          );
+          row.progress.value = percent;
+          progressText = `${percent}%`;
+        } else if (record.total) {
           const percent = Math.min(
             100,
             Math.floor((record.loaded / record.total) * 100)
@@ -304,7 +318,9 @@ export function mountDownloadPanel(
       ({ status }) => status === "downloading"
     ).length;
     const attention = records.filter(isRetryable).length;
-    const completed = records.length - active - attention;
+    const completed = records.filter(
+      ({ status }) => status === "completed"
+    ).length;
     count.textContent = String(active);
     count.hidden = active === 0;
     toggle.dataset.active = String(active > 0);

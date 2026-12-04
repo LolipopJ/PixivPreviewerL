@@ -51,6 +51,7 @@ export default {
   preview_original: "Original",
   preview_tags: "Tags",
   preview_ugoira: "Ugoira",
+  preview_downloadUgoira: "Ugoira",
   preview_previous: "Previous image",
   preview_next: "Next image",
   preview_loading: "Loading…",
@@ -168,6 +169,11 @@ export default {
   settings_field_enableAnimePreview_label: "Preview Ugoira",
   settings_field_enableAnimePreview_desc:
     "Requires artwork previews to be enabled.",
+  settings_field_ugoiraDownloadFormat_label: "Ugoira download format",
+  settings_field_ugoiraDownloadFormat_desc:
+    "GIF is widely compatible; APNG is lossless and faster for PNG-based animations.",
+  settings_option_ugoiraFormatGif: "GIF",
+  settings_option_ugoiraFormatApng: "APNG",
   settings_field_showFavoriteCount_label: "Show bookmark count",
   settings_field_showFavoriteCount_desc:
     "Display the artwork bookmark count and status at the top-left of the preview.",

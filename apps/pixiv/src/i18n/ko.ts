@@ -51,6 +51,7 @@ export default {
   preview_original: "원본",
   preview_tags: "태그",
   preview_ugoira: "우고이라",
+  preview_downloadUgoira: "우고이라 다운로드",
   preview_previous: "이전 이미지",
   preview_next: "다음 이미지",
   preview_loading: "불러오는 중…",
@@ -169,6 +170,11 @@ export default {
   settings_field_enableAnimePreview_label: "우고이라 미리보기",
   settings_field_enableAnimePreview_desc:
     "작품 미리보기를 켠 경우에만 사용할 수 있습니다.",
+  settings_field_ugoiraDownloadFormat_label: "우고이라 저장 형식",
+  settings_field_ugoiraDownloadFormat_desc:
+    "GIF는 호환성이 높고, APNG는 PNG 기반 작품에서 무손실이며 더 빠릅니다.",
+  settings_option_ugoiraFormatGif: "GIF",
+  settings_option_ugoiraFormatApng: "APNG",
   settings_field_showFavoriteCount_label: "북마크 수 표시",
   settings_field_showFavoriteCount_desc:
     "미리보기 왼쪽 위에 작품의 북마크 수와 상태를 표시합니다.",

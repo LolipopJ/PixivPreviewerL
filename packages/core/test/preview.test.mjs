@@ -68,9 +68,26 @@ function createPreviewEnv() {
       return this.attrs.get(k) ?? null;
     }
     append(...nodes) {
+      for (const node of nodes) {
+        if (node instanceof FakeElement) node.parent = this;
+      }
       this.children.push(...nodes);
     }
+    insertBefore(node, reference) {
+      const index = this.children.indexOf(reference);
+      node.parent = this;
+      if (index < 0) this.children.push(node);
+      else this.children.splice(index, 0, node);
+    }
+    remove() {
+      const index = this.parent?.children.indexOf(this) ?? -1;
+      if (index >= 0) this.parent.children.splice(index, 1);
+      this.parent = undefined;
+    }
     replaceChildren(...nodes) {
+      for (const node of nodes) {
+        if (node instanceof FakeElement) node.parent = this;
+      }
       this.children = [...nodes];
     }
     closest() {
@@ -466,6 +483,8 @@ test("renderCustomMedia supports direct and delayed transitions with cleanup and
     let lateOnError;
     let lateMetaSeen;
     let resolveMeta;
+    let actionRuns = 0;
+    const downloads = [];
 
     const engine = createPreviewEngine(
       host,
@@ -473,7 +492,15 @@ test("renderCustomMedia supports direct and delayed transitions with cleanup and
         findTarget: (t) => (t instanceof FakeElement ? t : null),
         getTargetId: (t) => t.dataset.id ?? null,
         resolveGallery: (t) => {
-          if (t === targetDirect) return { id: "direct", items: [] };
+          if (t === targetDirect)
+            return {
+              id: "direct",
+              items: [],
+              resolveDownloadItem: async () => ({
+                originalUrl: "https://example.com/direct.png",
+                filename: "direct.png",
+              }),
+            };
           return {
             id: "late",
             items: [
@@ -501,10 +528,21 @@ test("renderCustomMedia supports direct and delayed transitions with cleanup and
           signal,
           onReady,
           onError,
+          setActions,
         }) => {
           if (gallery.id === "direct") {
             container.append(new FakeElement("canvas"));
             onReady(640, 480);
+            setActions?.([
+              {
+                label: "downloadAnimated",
+                async run(onProgress) {
+                  actionRuns++;
+                  onProgress(50);
+                  return true;
+                },
+              },
+            ]);
             return () => {
               if (signal.aborted) cleanedDirect++;
             };
@@ -525,7 +563,10 @@ test("renderCustomMedia supports direct and delayed transitions with cleanup and
       {
         settings: () => settings,
         subscribeSettings: () => {},
-        download: async () => "completed",
+        download: async (input) => {
+          downloads.push(input.url);
+          return "completed";
+        },
       }
     );
 
@@ -533,7 +574,9 @@ test("renderCustomMedia supports direct and delayed transitions with cleanup and
     const stage = panel.children[0];
     const custom = panel.children[1];
     const header = panel.children[3];
-    const [, counter, downloadBtn] = header.children;
+    const [, counter] = header.children;
+    let actionBtn;
+    let downloadBtn;
 
     const dispatchPointerMove = (target) => {
       const event = new Event("pointermove");
@@ -548,14 +591,24 @@ test("renderCustomMedia supports direct and delayed transitions with cleanup and
       doc.dispatchEvent(event);
     };
 
-    // 1) Direct custom media
+    // 1) Direct custom media keeps the original download available
     dispatchPointerMove(targetDirect);
     await new Promise((r) => setTimeout(r, 20));
+    actionBtn = header.children[2];
+    downloadBtn = header.children[3];
     assert.equal(panel.hidden, false);
     assert.equal(stage.hidden, true);
     assert.equal(custom.hidden, false);
     assert.equal(counter.hidden, true);
-    assert.equal(downloadBtn.hidden, true);
+    assert.equal(downloadBtn.hidden, false);
+    assert.equal(actionBtn.children[0].textContent, "downloadAnimated");
+    actionBtn.dispatchEvent(new Event("click"));
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(actionRuns, 1);
+    assert.equal(actionBtn.children[0].textContent, "downloaded");
+    downloadBtn.dispatchEvent(new Event("click"));
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(downloads, ["https://example.com/direct.png"]);
 
     // 2) Switch to late-detected custom media: direct is cleaned up, late initially shows static stage
     dispatchPointerMove(targetLate);
@@ -576,12 +629,12 @@ test("renderCustomMedia supports direct and delayed transitions with cleanup and
     assert.equal(custom.hidden, true);
     assert.equal(downloadBtn.hidden, false);
 
-    // Fire onReady -> swaps to custom canvas and hides pagination + download
+    // Fire onReady -> swaps to custom canvas and hides pagination, keeping download
     lateOnReady();
     assert.equal(stage.hidden, true);
     assert.equal(custom.hidden, false);
     assert.equal(counter.hidden, true);
-    assert.equal(downloadBtn.hidden, true);
+    assert.equal(downloadBtn.hidden, false);
 
     lateOnError();
     assert.equal(stage.hidden, false);

@@ -64,7 +64,7 @@
 - **THEN** 预览引擎 SHALL 重新计算最佳尺寸与位置以防止内容溢出屏幕
 
 ### Requirement: Top-right pagination counter and original download trigger
-预览窗口右上角 SHALL 按需显示当前页码/总页数徽章（单图时自动隐藏）与原图下载按钮，窗口尺寸确认后（包括依据预获取宽高预渲染时）即显示而无需等待原图解码完成；点击下载按钮 SHALL 触发当前页原图下载，实时展示下载进度并在完成或失败后给出状态提示，提示在配置时长后自动恢复；翻页或切换作品时按钮状态 SHALL 重置。
+预览窗口右上角 SHALL 按需显示当前页码/总页数徽章（单图时自动隐藏）与原图下载按钮，窗口尺寸确认后（包括依据预获取宽高预渲染时）即显示而无需等待原图解码完成；点击下载按钮 SHALL 触发当前页原图下载，实时展示下载进度并在完成或失败后给出状态提示，提示在配置时长后自动恢复；翻页或切换作品时按钮状态 SHALL 重置。自定义媒体替换静态图片时，只要平台提供了当前下载项，原图下载按钮 SHALL 保持可见；平台注册的额外下载操作 SHALL 显示在原图下载按钮左侧，并使用相同的进度与完成提示。
 
 #### Scenario: Download current page with progress feedback
 - **WHEN** 用户在多图预览的第 2 页点击右上角原图下载按钮
@@ -73,6 +73,14 @@
 #### Scenario: Single-page artwork hides pagination badge
 - **WHEN** 当前预览的作品仅包含 1 张图片
 - **THEN** 右上角页码指示器 SHALL 保持隐藏，仅展示原图下载按钮
+
+#### Scenario: Keep original download beside custom media
+- **WHEN** 动图等自定义媒体替换静态图片，且平台能够解析当前作品的原图下载项
+- **THEN** 原图下载按钮 SHALL 保持可见，并在点击后下载该下载项，而不是被自定义媒体隐藏
+
+#### Scenario: Render additional custom media download actions
+- **WHEN** 平台在依赖就绪后为当前自定义媒体注册额外下载操作
+- **THEN** 预览引擎 SHALL 在原图下载按钮左侧显示对应按钮，点击后展示进度并在成功时短暂提示已保存
 
 ### Requirement: Asynchronous top-left metadata and extension hooks
 预览引擎 SHALL 允许平台提供异步非阻塞元信息加载能力，在图片先就绪的情况下随后向左上角补渲染收藏/点赞数与当前用户已收藏状态及可选自定义徽章，并通过配置控制收藏数显隐；收藏/点赞徽章 SHALL 在平台提供切换回调时渲染为可点击控件，点击后调用平台实现完成收藏/取消收藏或点赞/取消点赞并更新计数与状态；同时提供可选自定义媒体渲染替换钩子以供接入动态媒体。

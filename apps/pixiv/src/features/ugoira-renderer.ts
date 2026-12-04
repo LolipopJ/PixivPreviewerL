@@ -20,6 +20,29 @@ export function setUgoiraMetaCacheMaxEntries(maxEntries: number) {
   ugoiraMetaCache.setMaxSize(maxEntries);
 }
 
+export async function getUgoiraMetadata(
+  galleryId: string,
+  signal?: AbortSignal
+): Promise<GetUgoiraMetaResponseData> {
+  const cached = ugoiraMetaCache.get(galleryId);
+  if (cached) return cached;
+
+  const response = await fetch(getUgoiraMetadataRequestUrl(galleryId), {
+    signal,
+    credentials: "same-origin",
+  });
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+  const data = (await response.json()) as GetUgoiraMetaResponse;
+  if (data.error || !data.body) {
+    throw new Error(data.message || "Invalid Ugoira metadata");
+  }
+  ugoiraMetaCache.setMaxSize(getSettings().previewCacheMaxEntries);
+  ugoiraMetaCache.set(galleryId, data.body);
+  return data.body;
+}
+
 export function renderPixivUgoira({
   galleryId,
   container,
@@ -58,23 +81,7 @@ export function renderPixivUgoira({
       const settings = getSettings();
       ugoiraMetaCache.setMaxSize(settings.previewCacheMaxEntries);
 
-      let metadata = ugoiraMetaCache.get(galleryId);
-      if (!metadata) {
-        const response = await fetch(getUgoiraMetadataRequestUrl(galleryId), {
-          signal,
-          credentials: "same-origin",
-        });
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
-        }
-        const data = (await response.json()) as GetUgoiraMetaResponse;
-        if (data.error || !data.body) {
-          throw new Error(data.message || "Invalid Ugoira metadata");
-        }
-        metadata = data.body;
-        ugoiraMetaCache.setMaxSize(getSettings().previewCacheMaxEntries);
-        ugoiraMetaCache.set(galleryId, metadata);
-      }
+      const metadata = await getUgoiraMetadata(galleryId, signal);
 
       if (disposed || signal.aborted) return;
 

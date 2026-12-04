@@ -2,7 +2,7 @@
 
 ## Purpose
 
-提供基于独立存储键与浏览器锁协调的跨标签原图下载引擎、基于实际下载进度的 30 秒停滞超时机制、页面内最多 5 条并发传输的排队机制，以及固定于页面右下角的下载列表管理面板。
+提供基于独立存储键与浏览器锁协调的跨标签下载引擎（原图与本地生成文件）、基于实际下载进度的 30 秒停滞超时机制、页面内最多 5 条并发传输的排队机制，以及固定于页面右下角的下载列表管理面板。
 
 ## Requirements
 
@@ -53,6 +53,17 @@
 #### Scenario: Trim oldest terminal records at capacity
 - **WHEN** 已完成记录数量超过配置上限
 - **THEN** 引擎 SHALL 仅淘汰最旧的已完成记录，保持正在下载与可重试记录不受影响
+
+### Requirement: Locally generated downloads join the same history
+下载引擎 SHALL 支持以异步生成任务创建下载记录：任务开始即写入 `downloading` 记录并上报 0-100 进度，生成完成后经同一保存与子目录回退流程写入磁盘并标记 `completed`；此类记录 SHALL NOT 出现在重试流程中，但仍可通过单条移除或历史裁剪清理。
+
+#### Scenario: Generated GIF appears with conversion progress
+- **WHEN** 平台以生成任务发起一个无法预先确定字节数的文件下载，并上报 40% 进度
+- **THEN** 下载列表 SHALL 立即显示该记录、百分比进度与取消操作，生成完成后显示文件大小与完成时间
+
+#### Scenario: Generated download failure is not retried
+- **WHEN** 生成任务失败或被取消
+- **THEN** 记录 SHALL 保留失败/取消状态并允许单条移除，但「重试所有失败项」与单条重试 SHALL NOT 尝试重新执行生成任务
 
 ### Requirement: Bottom-right download dock button and management panel
 当下载管理界面启用时，底座 SHALL 在右下角 Dock 挂载带活动下载计数徽章及异常红点提醒的入口按钮；点击后打开下载列表面板，展示汇总计数、单条进度条与取消/重试/移除操作，以及批量清空已完成、重试失败项、忽略待重试项按钮，支持 Escape 与点击面板外关闭。

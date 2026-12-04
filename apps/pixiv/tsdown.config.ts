@@ -30,6 +30,7 @@ export default defineConfig({
     VERSION: packageJson.version,
     BUG_REPORT_PAGE: packageJson.bugs.url,
   },
+  // gifenc 只发布 CommonJS 构建，data URL require 先为它注入 exports。
   banner: {
     js: `// ==UserScript==
 // @name                Pixiv Previewer L
@@ -68,12 +69,16 @@ export default defineConfig({
 // @grant               GM.xmlHttpRequest
 // @grant               GM_xmlhttpRequest
 // @grant               GM_download
+// @connect             i.pximg.net
 // @grant               unsafeWindow
 // @icon                https://t0.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&size=32&url=https://www.pixiv.net
 // @icon64              https://t0.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&size=64&url=https://www.pixiv.net
 // @require             https://update.greasyfork.org/scripts/515994/1478507/gh_2215_make_GM_xhr_more_parallel_again.js
 // @require             https://code.jquery.com/jquery-4.0.0.min.js
 // @require             https://code.jquery.com/jquery-migrate-4.0.2.min.js
+// @require             data:text/javascript,exports%3Dwindow.__pixivPreviewerGifenc%3D%7B%7D
+// @require             https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js#sha256=c3b34f2e9f5e74d4d7d64e01cac7a0c01954c6c406414d42185c7b53d6875ddf
+// @require             https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.js#sha256=ab1ff6a05a05ddb85f642ae4c3f96d9e69e56fcfc472982172b088344e0fdb59
 // @run-at              document-start
 // ==/UserScript==`,
   },

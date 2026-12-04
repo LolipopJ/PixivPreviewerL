@@ -192,6 +192,7 @@ const {
   resetLocalTagVisitTrackingOnPath,
   syncLocalTagVisitForPath,
 } = await import("../src/features/local-tags");
+const { buildApng } = await import("../src/features/apng");
 const { default: Texts, setLocale } = await import("../src/i18n");
 const { requestWithRetry } = await import("../src/services/request");
 const {
@@ -212,8 +213,8 @@ const saveSettings = async (edits: Record<string, unknown>) => {
   return draft.save();
 };
 
-// --- 1. 51-field Pixiv schema & independent internal version ---
-assert.equal(pixivSettingsSchema.fields.length, 51);
+// --- 1. 52-field Pixiv schema & independent internal version ---
+assert.equal(pixivSettingsSchema.fields.length, 52);
 assert.equal(Object.hasOwn(pixivSettingsSchema.defaults, "version"), false);
 assert.equal(
   Object.hasOwn(pixivSettingsSchema.defaults, "downloadHeartbeatMs"),
@@ -232,6 +233,17 @@ assert.equal(
   false
 );
 assert.equal(pixivSettingsSchema.defaults.showFavoriteCount, true);
+assert.equal(pixivSettingsSchema.defaults.ugoiraDownloadFormat, "gif");
+const formatField = pixivSettingsSchema.fields.find(
+  (field) => field.key === "ugoiraDownloadFormat"
+);
+assert.equal(formatField?.kind, "select");
+assert.deepEqual(
+  formatField?.kind === "select"
+    ? formatField.options.map((option) => option.value)
+    : [],
+  ["gif", "apng"]
+);
 assert.equal(pixivSettingsSchema.defaults.downloadStallTimeoutMs, 30_000);
 assert.equal(IllustSortOrder.BY_BOOKMARK_COUNT, "bookmark");
 assert.equal(IllustSortOrder.BY_DATE, "date");
@@ -580,6 +592,92 @@ try {
   (g as { setTimeout: unknown }).setTimeout = realSetTimeout;
 }
 
+// --- APNG muxer ---
+const pngSignature = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+]);
+const pngChunk = (type: string, data: Uint8Array) => {
+  const chunk = new Uint8Array(12 + data.length);
+  chunk[0] = (data.length >>> 24) & 0xff;
+  chunk[1] = (data.length >>> 16) & 0xff;
+  chunk[2] = (data.length >>> 8) & 0xff;
+  chunk[3] = data.length & 0xff;
+  chunk.set(new TextEncoder().encode(type), 4);
+  chunk.set(data, 8);
+  return chunk;
+};
+const ihdr = new Uint8Array(13);
+ihdr[3] = 2;
+ihdr[7] = 2;
+ihdr[8] = 8;
+ihdr[9] = 6;
+const testPng = (idat: number[]) => {
+  const parts = [
+    pngSignature,
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", new Uint8Array(idat)),
+    pngChunk("IEND", new Uint8Array()),
+  ];
+  const result = new Uint8Array(
+    parts.reduce((total, part) => total + part.length, 0)
+  );
+  let offset = 0;
+  for (const part of parts) {
+    result.set(part, offset);
+    offset += part.length;
+  }
+  return result;
+};
+const apngBytes = buildApng([
+  { data: testPng([1, 2, 3]), delay: 100 },
+  { data: testPng([4, 5]), delay: 40 },
+]);
+const chunkTypes: string[] = [];
+const sequenceNumbers: number[] = [];
+let apngOffset = 8;
+while (apngOffset + 12 <= apngBytes.length) {
+  const length =
+    ((apngBytes[apngOffset] << 24) |
+      (apngBytes[apngOffset + 1] << 16) |
+      (apngBytes[apngOffset + 2] << 8) |
+      apngBytes[apngOffset + 3]) >>>
+    0;
+  const type = String.fromCharCode(
+    apngBytes[apngOffset + 4],
+    apngBytes[apngOffset + 5],
+    apngBytes[apngOffset + 6],
+    apngBytes[apngOffset + 7]
+  );
+  chunkTypes.push(type);
+  if (type === "fcTL" || type === "fdAT") {
+    const sequenceOffset = apngOffset + 8;
+    sequenceNumbers.push(
+      ((apngBytes[sequenceOffset] << 24) |
+        (apngBytes[sequenceOffset + 1] << 16) |
+        (apngBytes[sequenceOffset + 2] << 8) |
+        apngBytes[sequenceOffset + 3]) >>>
+        0
+    );
+  }
+  apngOffset += 12 + length;
+}
+assert.deepEqual(chunkTypes, [
+  "IHDR",
+  "acTL",
+  "fcTL",
+  "IDAT",
+  "fcTL",
+  "fdAT",
+  "IEND",
+]);
+assert.deepEqual(sequenceNumbers, [0, 1, 2]);
+assert.throws(() =>
+  buildApng([
+    { data: testPng([1]), delay: 10 },
+    { data: new Uint8Array([1, 2, 3]), delay: 10 },
+  ])
+);
+
 console.log(
-  "Pixiv regression verification passed (schema, version isolation, sync, i18n, interceptor, downloads, derived caches)."
+  "Pixiv regression verification passed (schema, version isolation, sync, i18n, interceptor, downloads, derived caches, APNG)."
 );

@@ -44,6 +44,7 @@ const zh = {
   preview_original: "原图",
   preview_tags: "标签",
   preview_ugoira: "动图",
+  preview_downloadUgoira: "动图",
   preview_previous: "上一张",
   preview_next: "下一张",
   preview_loading: "正在加载…",
@@ -155,6 +156,11 @@ const zh = {
   settings_field_enablePreview_desc: "关闭后停止弹出作品与动图预览",
   settings_field_enableAnimePreview_label: "预览动图",
   settings_field_enableAnimePreview_desc: "受“启用作品预览”总开关约束",
+  settings_field_ugoiraDownloadFormat_label: "动图下载格式",
+  settings_field_ugoiraDownloadFormat_desc:
+    "GIF 兼容性最好；APNG 对 PNG 动图无损且转换更快",
+  settings_option_ugoiraFormatGif: "GIF",
+  settings_option_ugoiraFormatApng: "APNG",
   settings_field_showFavoriteCount_label: "显示收藏数",
   settings_field_showFavoriteCount_desc:
     "在预览窗口左上角显示作品收藏数及收藏状态",

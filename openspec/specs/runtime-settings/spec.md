@@ -8,7 +8,7 @@
 
 ### Requirement: Preview and artwork download settings
 
-作品预览 SHALL 提供整个预览功能总开关（默认开启）、动图预览（开启）、显示收藏数（开启）、悬停延迟（300 ms）、新标签页打开作品（开启）、长按固定预览时间（300 ms）、翻页加载遮罩延迟（120 ms）和下载成功提示时长（3 秒）。动图预览与显示收藏数 SHALL 受总开关约束。
+作品预览 SHALL 提供整个预览功能总开关（默认开启）、动图预览（开启）、动图下载格式（GIF，可选 APNG）、显示收藏数（开启）、悬停延迟（300 ms）、新标签页打开作品（开启）、长按固定预览时间（300 ms）、翻页加载遮罩延迟（120 ms）和下载成功提示时长（3 秒）。动图预览与显示收藏数 SHALL 受总开关约束。
 
 #### Scenario: Enable preview after starting disabled
 
@@ -34,6 +34,11 @@
 
 - **WHEN** 用户在设置中关闭显示收藏数并保存
 - **THEN** 后续悬浮预览左上角 SHALL 不再渲染收藏数徽章，但不影响 R-18/AI/动图徽章与图片预览
+
+#### Scenario: Choose APNG for Ugoira downloads
+
+- **WHEN** 用户将动图下载格式设为 APNG 并保存，然后下载动图
+- **THEN** 保存的文件 SHALL 使用 `.apng` 扩展名和 `image/apng` 类型，默认 GIF 行为保持不变
 
 ### Requirement: Sorting settings retain their scope
 

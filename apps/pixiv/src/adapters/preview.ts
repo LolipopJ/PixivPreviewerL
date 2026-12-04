@@ -17,6 +17,10 @@ import {
   type IllustPages,
 } from "../databases";
 import {
+  createUgoiraAnimation,
+  getUgoiraDownloadTools,
+} from "../features/ugoira-download";
+import {
   renderPixivUgoira,
   setUgoiraMetaCacheMaxEntries,
 } from "../features/ugoira-renderer";
@@ -174,6 +178,42 @@ pixiv-icon[name="24/Play"] {
   const pagesCache = createLru<IllustPages>(initialCacheMax);
   setUgoiraMetaCacheMaxEntries(initialCacheMax);
 
+  async function loadIllustPages(illustId: string, signal?: AbortSignal) {
+    const memoryCached = pagesCache.get(illustId);
+    if (memoryCached) return memoryCached;
+
+    const persisted = await getCachedIllustPages(illustId).catch(() => null);
+    if (persisted) {
+      pagesCache.set(illustId, persisted);
+      return persisted;
+    }
+
+    const response = await fetch(getIllustPagesRequestUrl(illustId), {
+      signal,
+      credentials: "same-origin",
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const data = (await response.json()) as GetIllustPagesResponse;
+    if (data.error) {
+      iLog.e(
+        `An error occurred while requesting preview urls of illust ${illustId}: ${data.message}`
+      );
+      return null;
+    }
+
+    const pages = {
+      regularUrls: data.body.map((item) => item.urls.regular),
+      originalUrls: data.body.map((item) => item.urls.original),
+      widths: data.body.map((item) => item.width),
+      heights: data.body.map((item) => item.height),
+    };
+    pagesCache.set(illustId, pages);
+    void cacheIllustPages(illustId, pages);
+    return pages;
+  }
+
   document.addEventListener(
     "pointermove",
     (event) => {
@@ -222,7 +262,24 @@ pixiv-icon[name="24/Play"] {
 
       if (directUgoira) {
         disableUgoiraPlayOverlay(target);
-        return { id: illustId, items: [], context };
+        return {
+          id: illustId,
+          items: [],
+          context,
+          async resolveDownloadItem() {
+            try {
+              const pages = await loadIllustPages(illustId);
+              const [item] = pages ? buildItems(illustId, pages) : [];
+              return item ?? null;
+            } catch (error) {
+              iLog.e(
+                `Failed to request the Ugoira cover of illust ${illustId}:`,
+                error
+              );
+              return null;
+            }
+          },
+        };
       }
 
       const memoryCached = pagesCache.get(illustId);
@@ -236,44 +293,8 @@ pixiv-icon[name="24/Play"] {
       }
 
       return (async () => {
-        const persisted = await getCachedIllustPages(illustId).catch(
-          () => null
-        );
-        if (signal.aborted) return null;
-        if (persisted) {
-          pagesCache.set(illustId, persisted);
-          return {
-            id: illustId,
-            items: buildItems(illustId, persisted),
-            explicitIndex,
-            context,
-          };
-        }
-
-        const response = await fetch(getIllustPagesRequestUrl(illustId), {
-          signal,
-          credentials: "same-origin",
-        });
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
-        }
-        const data = (await response.json()) as GetIllustPagesResponse;
-        if (data.error) {
-          iLog.e(
-            `An error occurred while requesting preview urls of illust ${illustId}: ${data.message}`
-          );
-          return null;
-        }
-
-        const pages = {
-          regularUrls: data.body.map((item) => item.urls.regular),
-          originalUrls: data.body.map((item) => item.urls.original),
-          widths: data.body.map((item) => item.width),
-          heights: data.body.map((item) => item.height),
-        };
-        pagesCache.set(illustId, pages);
-        void cacheIllustPages(illustId, pages);
-        if (signal.aborted) return null;
+        const pages = await loadIllustPages(illustId, signal);
+        if (signal.aborted || !pages) return null;
         return {
           id: illustId,
           items: buildItems(illustId, pages),
@@ -330,11 +351,62 @@ pixiv-icon[name="24/Play"] {
         background: getBookmarkColor(details.bookmarkUserTotal),
       };
     },
-    renderCustomMedia({ gallery, container, signal, onReady, onError }) {
+    renderCustomMedia({
+      gallery,
+      container,
+      signal,
+      onReady,
+      onError,
+      setActions,
+    }) {
       if (!getSettings().enableAnimePreview) return false;
       const details = gallery.context?.resolved;
       if (gallery.items.length && (!details || !isUgoiraArtwork(details)))
         return false;
+
+      const tools = getUgoiraDownloadTools();
+      if (tools) {
+        setActions?.([
+          {
+            label: "preview_downloadUgoira",
+            async run(onProgress) {
+              const format = getSettings().ugoiraDownloadFormat;
+              let tags = gallery.context?.resolved?.tags;
+              if (!tags) {
+                void gallery.context?.details.then((details) => {
+                  tags = details?.tags ?? [];
+                });
+              }
+              try {
+                const status = await downloadManager.startGenerated(
+                  {
+                    filename: `${gallery.id}_ugoira.${format}`,
+                    recordLink: `https://www.pixiv.net/artworks/${gallery.id}`,
+                    resolveDirectory: () => getDownloadDirectory(tags ?? []),
+                    createBlob: (report, signal) =>
+                      createUgoiraAnimation({
+                        tools,
+                        galleryId: gallery.id,
+                        format,
+                        onProgress: report,
+                        signal,
+                      }),
+                  },
+                  onProgress
+                );
+                return status === "completed";
+              } catch (error) {
+                iLog.e(
+                  `Failed to download Ugoira ${gallery.id} as ${format.toUpperCase()}:`,
+                  error
+                );
+                return false;
+              }
+            },
+          },
+        ]);
+      }
+
       return renderPixivUgoira({
         galleryId: gallery.id,
         container,

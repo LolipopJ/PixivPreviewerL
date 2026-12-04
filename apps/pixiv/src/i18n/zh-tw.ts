@@ -47,6 +47,7 @@ export default {
   preview_original: "原圖",
   preview_tags: "標籤",
   preview_ugoira: "動圖",
+  preview_downloadUgoira: "動圖",
   preview_previous: "上一張",
   preview_next: "下一張",
   preview_loading: "正在載入…",
@@ -158,6 +159,11 @@ export default {
   settings_field_enablePreview_desc: "關閉後停止彈出作品與動圖預覽",
   settings_field_enableAnimePreview_label: "預覽動圖",
   settings_field_enableAnimePreview_desc: "受「啟用作品預覽」總開關約束",
+  settings_field_ugoiraDownloadFormat_label: "動圖下載格式",
+  settings_field_ugoiraDownloadFormat_desc:
+    "GIF 相容性最好；APNG 對 PNG 動圖無損且轉換更快",
+  settings_option_ugoiraFormatGif: "GIF",
+  settings_option_ugoiraFormatApng: "APNG",
   settings_field_showFavoriteCount_label: "顯示收藏數",
   settings_field_showFavoriteCount_desc:
     "在預覽視窗左上角顯示作品收藏數及收藏狀態",

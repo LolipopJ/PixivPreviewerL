@@ -63,13 +63,13 @@ function readNumber(value, fallback) {
 }
 const downloadConcurrency = 5;
 function isRetryable(record) {
-	return record.status !== "downloading" && record.status !== "completed";
+	return !record.generated && record.status !== "downloading" && record.status !== "completed";
 }
 function saveWithTampermonkey(blob, name, signal) {
 	return new Promise((resolve, reject) => {
 		const fail = () => reject(/* @__PURE__ */ new Error("Unable to save to the requested directory"));
 		function settle(callback) {
-			signal.removeEventListener("abort", abort);
+			signal?.removeEventListener("abort", abort);
 			callback();
 		}
 		function abort() {
@@ -83,23 +83,23 @@ function saveWithTampermonkey(blob, name, signal) {
 			onerror: () => settle(fail),
 			ontimeout: () => settle(fail)
 		});
-		signal.addEventListener("abort", abort, { once: true });
+		signal?.addEventListener("abort", abort, { once: true });
 	});
 }
-async function saveOriginal(blob, record, signal, onDirectoryFallback) {
-	if (record.directory) {
+async function saveDownloadBlob({ blob, filename, directory, signal, onDirectoryFallback }) {
+	if (directory) {
 		if (typeof GM_download === "function" && globalThis.GM_info?.downloadMode !== "native" && globalThis.GM_info?.downloadMode !== "disabled") try {
-			await saveWithTampermonkey(blob, record.directory + "/" + record.filename, signal);
+			await saveWithTampermonkey(blob, directory + "/" + filename, signal);
 			return;
 		} catch {
-			if (signal.aborted) return;
+			if (signal?.aborted) return;
 		}
-		onDirectoryFallback?.(record.directory);
+		onDirectoryFallback?.(directory);
 	}
 	const url = URL.createObjectURL(blob);
 	const link = document.createElement("a");
 	link.href = url;
-	link.download = record.filename;
+	link.download = filename;
 	link.hidden = true;
 	document.body.append(link);
 	try {
@@ -108,6 +108,15 @@ async function saveOriginal(blob, record, signal, onDirectoryFallback) {
 		link.remove();
 		setTimeout(() => URL.revokeObjectURL(url), 1e3);
 	}
+}
+async function saveOriginal(blob, record, signal, onDirectoryFallback) {
+	return saveDownloadBlob({
+		blob,
+		filename: record.filename,
+		directory: record.directory,
+		signal,
+		onDirectoryFallback
+	});
 }
 function createDownloadManager(options) {
 	const prefix = options.namespace + ".download.";
@@ -172,21 +181,21 @@ function createDownloadManager(options) {
 	GM_addValueChangeListener(changed, (_key, _old, _new, remote) => {
 		if (remote) update();
 	});
-	async function transfer(record, resolveDirectory, progress) {
+	async function transfer(record, resolveDirectory, progress, load) {
 		const slot = acquireSlot();
 		const release = typeof slot === "function" ? slot : await slot;
 		try {
-			return await runTransfer(record, resolveDirectory, progress);
+			return await runTransfer(record, resolveDirectory, progress, load);
 		} finally {
 			pending.delete(record.id);
 			release();
 		}
 	}
-	function runTransfer(record, resolveDirectory, progress) {
+	function runTransfer(record, resolveDirectory, progress, load) {
 		return new Promise((resolve) => {
 			let timer;
-			let request;
 			let persisted = Date.now();
+			const loadSignal = new AbortController();
 			const saveSignal = new AbortController();
 			const owns = () => active.get(record.id) === stop && read(record.id)?.attempt === record.attempt;
 			function finish(status, error) {
@@ -202,6 +211,7 @@ function createDownloadManager(options) {
 							error,
 							completedAt: status === "completed" ? Date.now() : record.completedAt
 						};
+						if (status === "completed") delete result.progress;
 						write(result);
 						progress?.(result);
 					}
@@ -213,7 +223,7 @@ function createDownloadManager(options) {
 				try {
 					finish(status, error);
 				} finally {
-					request?.abort();
+					loadSignal.abort();
 					saveSignal.abort();
 				}
 			}
@@ -221,26 +231,30 @@ function createDownloadManager(options) {
 				clearTimeout(timer);
 				timer = setTimeout(() => stop("failed", "timeout"), getStallTimeoutMs());
 			}
+			function report(update) {
+				if (!owns()) return;
+				if (update.loaded !== void 0) {
+					if (update.loaded <= record.loaded) return;
+					record.loaded = update.loaded;
+					record.total = update.total ?? null;
+				}
+				if (update.progress !== void 0) record.progress = Math.min(100, Math.max(0, Math.round(update.progress)));
+				const now = Date.now();
+				record.expiresAt = now + getStallTimeoutMs() + 5e3;
+				resetTimer();
+				if (now - persisted >= getProgressPersistMs()) {
+					persisted = now;
+					write(record);
+				}
+				progress?.({ ...record });
+			}
 			active.set(record.id, stop);
 			try {
 				write(record);
 				progress?.({ ...record });
 				trimHistory();
 				resetTimer();
-				request = requestBlob(record.url, options.buildRequestOptions?.(record) ?? {}, (loaded, total) => {
-					if (loaded <= record.loaded || !owns()) return;
-					const now = Date.now();
-					record.loaded = loaded;
-					record.total = total;
-					record.expiresAt = now + getStallTimeoutMs() + 5e3;
-					resetTimer();
-					if (now - persisted >= getProgressPersistMs()) {
-						persisted = now;
-						write(record);
-					}
-					progress?.({ ...record });
-				});
-				request.promise.then(async (blob) => {
+				load(report, loadSignal.signal).then(async (blob) => {
 					if (!owns()) return;
 					if (!(blob instanceof Blob) || blob.type && !blob.type.startsWith("image/") && blob.type !== "application/octet-stream") {
 						finish("failed", "request");
@@ -248,6 +262,7 @@ function createDownloadManager(options) {
 					}
 					clearTimeout(timer);
 					record.loaded = record.total = blob.size;
+					record.progress = 100;
 					const directory = record.directory ?? resolveDirectory?.();
 					if (directory) {
 						record.directory = directory;
@@ -276,7 +291,7 @@ function createDownloadManager(options) {
 	}
 	async function trimHistory() {
 		const snapshot = await records();
-		const excess = [...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status === "completed").slice(getCompletedLimit()), ...snapshot.filter((record) => !pending.has(record.id)).filter(isRetryable).slice(getRetryableLimit())];
+		const excess = [...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status === "completed").slice(getCompletedLimit()), ...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status !== "downloading" && record.status !== "completed").slice(getRetryableLimit())];
 		if (excess.length) await forget(excess);
 	}
 	async function start(id, input, progress) {
@@ -289,7 +304,7 @@ function createDownloadManager(options) {
 			const resolveDirectory = input?.resolveDirectory;
 			const now = Date.now();
 			pending.add(id);
-			return transfer({
+			const record = {
 				url: photo.url,
 				filename: photo.filename,
 				recordLink: photo.recordLink,
@@ -303,7 +318,47 @@ function createDownloadManager(options) {
 				loaded: 0,
 				total: null,
 				error: void 0
-			}, resolveDirectory, progress);
+			};
+			return transfer(record, resolveDirectory, progress, (report, signal) => {
+				const request = requestBlob(record.url, options.buildRequestOptions?.(record) ?? {}, (loaded, total) => report({
+					loaded,
+					total
+				}));
+				signal.addEventListener("abort", () => request.abort(), { once: true });
+				return request.promise;
+			});
+		});
+		if (result) await trimHistory();
+		return result;
+	}
+	async function startGenerated(input, onProgress) {
+		const id = JSON.stringify(["generated", input.filename]);
+		const result = await navigator.locks.request(recordKey(id), { ifAvailable: true }, (lock) => {
+			if (!lock) return;
+			const stored = read(id);
+			if (stored && withStatus(stored).status === "downloading") return;
+			const now = Date.now();
+			pending.add(id);
+			return transfer({
+				url: input.recordLink ?? "",
+				filename: input.filename,
+				recordLink: input.recordLink,
+				directory: input.directory ?? input.resolveDirectory?.(),
+				id,
+				status: "downloading",
+				attempt: crypto.randomUUID(),
+				createdAt: now,
+				completedAt: void 0,
+				expiresAt: now + getStallTimeoutMs() + 5e3,
+				loaded: 0,
+				total: null,
+				progress: 0,
+				generated: true,
+				error: void 0
+			}, input.resolveDirectory, void 0, (report, signal) => input.createBlob((percent) => {
+				report({ progress: percent });
+				onProgress?.(percent);
+			}, signal));
 		});
 		if (result) await trimHistory();
 		return result;
@@ -321,11 +376,17 @@ function createDownloadManager(options) {
 				input.directory ?? ""
 			]), input, progress);
 		},
+		startGenerated(input, onProgress) {
+			return startGenerated(input, onProgress);
+		},
 		retry: (id) => start(id),
 		isLocal: (id) => active.has(id),
 		cancel: (id) => active.get(id)?.("cancelled"),
 		async remove(group, id) {
 			return forget((await records()).filter((record) => (!id || record.id === id) && (group === "completed" ? record.status === "completed" : isRetryable(record))));
+		},
+		async removeRecord(id) {
+			return forget((await records()).filter((record) => record.id === id));
 		},
 		resolveRecordLink: options.resolveRecordLink,
 		subscribe(listener) {
@@ -631,7 +692,7 @@ const css$1 = `
   }
 `;
 function failedDownload(record) {
-	return record.status === "failed" || record.status === "cancelled";
+	return !record.generated && (record.status === "failed" || record.status === "cancelled");
 }
 function mountDownloadPanel(host, manager, i18n, options = {}) {
 	addShadowStyle(host.root, css$1);
@@ -713,7 +774,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 			manager.retry(id);
 		});
 		const remove = iconButton(trashIcon, "pp-download-remove", () => {
-			manager.remove("retryable", id);
+			manager.removeRecord(id);
 		});
 		item.append(info, abort, retry, remove);
 		return {
@@ -730,10 +791,12 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 		const running = record.status === "downloading";
 		const local = running && manager.isLocal(record.id);
 		const retryable = isRetryable(record);
+		const removable = retryable || record.generated === true && !running && record.status !== "completed";
 		row.link.href = manager.resolveRecordLink?.(record) ?? record.url;
 		row.link.textContent = record.filename;
 		row.abort.hidden = !local;
-		row.retry.hidden = row.remove.hidden = !retryable;
+		row.retry.hidden = !retryable;
+		row.remove.hidden = !removable;
 		labelButton(row.abort, i18n.format("abortDownload", record.filename));
 		labelButton(row.retry, i18n.format("retryDownload", record.filename));
 		labelButton(row.remove, i18n.format("removeDownload", record.filename));
@@ -742,7 +805,11 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 			case "downloading": {
 				row.progress.setAttribute("aria-label", i18n.format("downloadProgress", record.filename));
 				let progressText = formatBytes(record.loaded);
-				if (record.total) {
+				if (record.progress !== void 0) {
+					const percent = Math.min(100, Math.max(0, Math.round(record.progress)));
+					row.progress.value = percent;
+					progressText = `${percent}%`;
+				} else if (record.total) {
 					const percent = Math.min(100, Math.floor(record.loaded / record.total * 100));
 					row.progress.value = percent;
 					progressText = `${percent}% · ${progressText} / ${formatBytes(record.total)}`;
@@ -795,7 +862,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 	function draw() {
 		const active = records.filter(({ status }) => status === "downloading").length;
 		const attention = records.filter(isRetryable).length;
-		const completed = records.length - active - attention;
+		const completed = records.filter(({ status }) => status === "completed").length;
 		count.textContent = String(active);
 		count.hidden = active === 0;
 		toggle.dataset.active = String(active > 0);
@@ -1047,7 +1114,7 @@ const messages = {
 		tags: "标签",
 		hideFavorited: "过滤已收藏",
 		downloads: "下载管理",
-		download: "下载原图",
+		download: "原图",
 		previous: "上一张",
 		next: "下一张",
 		close: "关闭",
@@ -1528,6 +1595,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	let displayed;
 	let imageLoading = false;
 	let downloadState = "download";
+	let mediaActions = [];
 	let viewportWidth = doc.documentElement.clientWidth;
 	let viewportHeight = doc.documentElement.clientHeight;
 	let positionFrame;
@@ -1578,12 +1646,77 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		holdTimer = void 0;
 		press.hidden = true;
 	}
+	function hasDownloadTarget(current = session) {
+		if (!current || !options.download) return false;
+		return Boolean(current.gallery.items[current.requestedIndex] || current.gallery.resolveDownloadItem);
+	}
 	function resetNotice() {
 		win.clearTimeout(noticeTimer);
 		downloadState = "download";
 		downloadText.textContent = i18n.t(downloadState);
 		download.dataset.downloading = "false";
-		download.disabled = !session?.gallery.items[session.requestedIndex];
+		download.disabled = !hasDownloadTarget();
+	}
+	function setMediaActionText(item) {
+		const key = item.phase === "running" ? "downloading" : item.phase === "done" ? "downloaded" : item.action.label;
+		item.text.textContent = i18n.t(key);
+		labelButton(item.button, i18n.t(item.action.label));
+	}
+	function clearMediaActions() {
+		for (const item of mediaActions) {
+			item.phase = "idle";
+			win.clearTimeout(item.resetTimer);
+			item.button.remove();
+		}
+		mediaActions = [];
+	}
+	function addMediaAction(action) {
+		const text = doc.createElement("span");
+		const control = button(downloadIcon, text);
+		const item = {
+			action,
+			button: control,
+			text,
+			phase: "idle"
+		};
+		setMediaActionText(item);
+		control.addEventListener("click", async () => {
+			if (item.phase === "running") return;
+			win.clearTimeout(item.resetTimer);
+			item.phase = "running";
+			control.disabled = true;
+			control.dataset.downloading = "true";
+			control.style.setProperty("background-size", "0% 100%");
+			setMediaActionText(item);
+			let completed = false;
+			try {
+				completed = await action.run((percent) => {
+					control.style.setProperty("background-size", Math.min(100, Math.max(0, percent)) + "% 100%");
+				});
+			} catch {}
+			if (item.phase !== "running") return;
+			control.disabled = false;
+			control.dataset.downloading = "false";
+			if (completed) {
+				item.phase = "done";
+				setMediaActionText(item);
+				item.resetTimer = win.setTimeout(() => {
+					item.phase = "idle";
+					control.style.setProperty("background-size", "");
+					setMediaActionText(item);
+				}, options.settings().downloadNoticeMs);
+			} else {
+				item.phase = "idle";
+				control.style.setProperty("background-size", "");
+				setMediaActionText(item);
+			}
+		});
+		mediaActions.push(item);
+		header.insertBefore(control, download);
+	}
+	function setMediaActions(actions) {
+		clearMediaActions();
+		for (const action of actions) addMediaAction(action);
 	}
 	function showLoading(overlay, state = "loading") {
 		loading.dataset.overlay = typeof overlay === "boolean" ? String(overlay) : overlay;
@@ -1594,6 +1727,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	function clearCustomMedia() {
 		disposeMedia?.();
 		disposeMedia = void 0;
+		clearMediaActions();
 		custom.replaceChildren();
 		custom.hidden = true;
 		stage.hidden = false;
@@ -1634,7 +1768,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		const hidden = !custom.hidden;
 		const items = session?.gallery.items.length ?? 0;
 		counter.hidden = hidden || items < 2;
-		download.hidden = hidden || items === 0 || !options.download;
+		download.hidden = !hasDownloadTarget();
 	}
 	function updateMeta() {
 		updateMediaControls();
@@ -1739,6 +1873,10 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			container: custom,
 			meta: current.meta,
 			signal,
+			setActions(actions) {
+				if (signal.aborted || stopped) return;
+				setMediaActions(actions);
+			},
 			onReady(w, h) {
 				if (signal.aborted || stopped) return;
 				stage.hidden = true;
@@ -1891,9 +2029,21 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	}
 	download.addEventListener("click", async () => {
 		const current = session;
-		const item = current?.gallery.items[current.requestedIndex];
-		if (!page || !current || !item || !options.download || download.hidden || download.disabled) return;
+		if (!page || !current || !options.download || download.hidden || download.disabled) return;
 		const signal = page.signal;
+		let item = current.gallery.items[current.requestedIndex];
+		if (!item) {
+			if (!current.gallery.resolveDownloadItem) return;
+			download.disabled = true;
+			try {
+				item = await current.gallery.resolveDownloadItem() ?? void 0;
+			} catch {}
+			if (!item) {
+				if (!signal.aborted && session === current) resetNotice();
+				return;
+			}
+			if (signal.aborted || session !== current) return;
+		}
 		const url = (item.loadImage ? decoded.get(item.previewUrl ?? item.originalUrl)?.src : void 0) || item.originalUrl;
 		const file = {
 			url,
@@ -2015,6 +2165,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		spinner.setAttribute("aria-label", i18n.t("loading"));
 		labelButton(retry, i18n.t("retry"));
 		downloadText.textContent = i18n.t(downloadState);
+		for (const item of mediaActions) setMediaActionText(item);
 		updateMeta();
 	}
 	i18n.subscribe(translate);

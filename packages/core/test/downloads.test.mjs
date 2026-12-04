@@ -259,3 +259,64 @@ test("starts at most five transfers and queues the rest", async () => {
   for (let index = 1; index < 6; index++) pending[index].complete();
   assert.deepEqual(await Promise.all(results), Array(6).fill("completed"));
 });
+
+test("generated downloads report percent progress and complete into history", async () => {
+  const manager = createDownloadManager({
+    namespace: "generated",
+    progressPersistMs: () => 0,
+  });
+  let release;
+  let signal;
+  const result = manager.startGenerated({
+    filename: "42_ugoira.gif",
+    recordLink: "https://www.pixiv.net/artworks/42",
+    createBlob: async (report, nextSignal) => {
+      report(40);
+      signal = nextSignal;
+      await new Promise((resolve) => (release = resolve));
+      return new Blob(["gif"], { type: "image/gif" });
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const [active] = await manager.records();
+  assert.equal(active.status, "downloading");
+  assert.equal(active.progress, 40);
+  assert.equal(active.generated, true);
+  assert.equal(active.recordLink, "https://www.pixiv.net/artworks/42");
+  assert.equal(manager.isLocal(active.id), true);
+
+  release();
+  assert.equal(await result, "completed");
+  assert.equal(signal.aborted, false);
+
+  const [done] = await manager.records();
+  assert.equal(done.status, "completed");
+  assert.equal(done.progress, undefined);
+  assert.equal(done.loaded, 3);
+
+  await manager.removeRecord(done.id);
+  assert.equal((await manager.records()).length, 0);
+});
+
+test("failed generated downloads cannot be retried but can be removed", async () => {
+  const manager = createDownloadManager({ namespace: "generated-failed" });
+  assert.equal(
+    await manager.startGenerated({
+      filename: "43_ugoira.gif",
+      recordLink: "https://www.pixiv.net/artworks/43",
+      createBlob: async () => {
+        throw new Error("encode failed");
+      },
+    }),
+    "failed"
+  );
+
+  const [record] = await manager.records();
+  assert.equal(record.status, "failed");
+  assert.equal(record.generated, true);
+  assert.equal(await manager.retry(record.id), undefined);
+
+  await manager.removeRecord(record.id);
+  assert.equal((await manager.records()).length, 0);
+});

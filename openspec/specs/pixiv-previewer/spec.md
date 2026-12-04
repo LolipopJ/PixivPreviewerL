@@ -37,22 +37,38 @@ Pixiv 预览适配 SHALL 通过 `@previewer/core/preview` 提供 `/artworks/<id>
 - **THEN** 预览窗口 SHALL 先展示图像，待详情返回后在左上角补渲染对应分级配色收藏数及 R-18/AI/动图徽章
 
 ### Requirement: Ugoira playback through custom media hook
-Pixiv 动图预览 SHALL 通过预览引擎的 `renderCustomMedia` 扩展点挂载动图播放器，支持封面直出动图与详情返回后由静态封面无缝切换至动图 Canvas；进入动图渲染时 SHALL 隐藏分页计数与原图下载按钮，并在用户关闭动图预览开关时立即关闭正在加载或播放的动图窗口。
+Pixiv 动图预览 SHALL 通过预览引擎的 `renderCustomMedia` 扩展点挂载动图播放器，支持封面直出动图与详情返回后由静态封面无缝切换至动图 Canvas；进入动图渲染时 SHALL 隐藏分页计数并保留下载封面帧原图的原图下载按钮，同时在 `fflate`、`gifenc` 经 Tampermonkey `@require` 加载成功且原生 `ImageDecoder` 可用后，于原图下载按钮左侧显示下载动图按钮，将动图转换为设置所选的 GIF 或 APNG 写入下载记录并保存到本地；依赖不可用时 SHALL NOT 显示下载动图按钮。用户关闭动图预览开关时 SHALL 立即关闭正在加载或播放的动图窗口。
 
 #### Scenario: Late-detected Ugoira transitions from static image to Canvas
 - **WHEN** 某作品悬停时封面未带播放标记，先以静图打开预览，随后详情返回表明其属于动图且动图预览开启
-- **THEN** 预览窗口 SHALL 保持静图展示直至动图首帧解码就绪再无缝切换为 Canvas 播放，同时隐藏分页与原图按钮
+- **THEN** 预览窗口 SHALL 保持静图展示直至动图首帧解码就绪再无缝切换为 Canvas 播放，同时隐藏分页计数并保留原图下载按钮
+
+#### Scenario: Download the cover frame's original image
+- **WHEN** 动图预览显示期间用户点击原图下载按钮
+- **THEN** 系统 SHALL 下载该动图封面帧的原图；封面直出的动图 SHALL 按需请求作品分页取得封面原图
+
+#### Scenario: Download Ugoira in the selected format after CDN dependencies load
+- **WHEN** 动图预览已显示，且 `fflate`、`gifenc` 经 `@require` 加载成功并具备原生 `ImageDecoder`
+- **THEN** 原图下载按钮左侧 SHALL 显示下载动图按钮，点击后 SHALL 下载动图 ZIP、逐帧解码并编码为设置所选的 GIF 或 APNG，转换进度与保存结果 SHALL 写入下载列表
+
+#### Scenario: Hide the GIF action when dependencies fail
+- **WHEN** `@require` 加载失败或 `ImageDecoder` 不可用
+- **THEN** 预览窗口 SHALL NOT 显示下载动图按钮，但仍保留下载封面帧原图的原图下载按钮
 
 #### Scenario: Disable anime preview while Ugoira is active
 - **WHEN** 正在播放动图预览时用户在设置面板关闭动图预览开关并保存
 - **THEN** 正在展示的动图预览窗口 SHALL 立即关闭并停止播放器
 
-### Requirement: Pixiv original downloads via core download manager
-Pixiv 原图下载 SHALL 接入 `@previewer/core/downloads`，自动附带 `https://www.pixiv.net/` Referer、按作品标签计算 `r18` 或 `r18-g` 保存子目录（不可用或失败时回退默认下载目录并输出告警日志）、规范化原图文件名、将列表记录跳转链接解析为 `/artworks/<id>#<page>`，并动态采用配置中的历史保留上限、进度落盘间隔与 30 秒进度停滞超时。
+### Requirement: Pixiv downloads via core download manager
+Pixiv 原图下载 SHALL 接入 `@previewer/core/downloads`，自动附带 `https://www.pixiv.net/` Referer、按作品标签计算 `r18` 或 `r18-g` 保存子目录（不可用或失败时回退默认下载目录并输出告警日志）、规范化原图文件名、将列表记录跳转链接解析为 `/artworks/<id>#<page>`，并动态采用配置中的历史保留上限、进度落盘间隔与 30 秒进度停滞超时；动图生成下载（GIF/APNG）SHALL 复用同一管理器的生成下载通道记录百分比进度与保存结果，且记录链接指向对应作品页。
 
 #### Scenario: Download R-18 artwork to subdirectory and link back to page
 - **WHEN** 用户在带有 `R-18` 标签的作品第 3 页点击下载原图
 - **THEN** 下载任务 SHALL 以 `r18` 子目录保存，下载列表记录的跳转链接指向 `/artworks/<id>#3`，且受 30 秒进度停滞超时与跨标签同步保护
+
+#### Scenario: Record the Ugoira download in the download list
+- **WHEN** 用户点击下载动图并在转换过程中打开下载记录
+- **THEN** 下载列表 SHALL 显示该动图记录的百分比进度，完成后显示文件大小，且记录链接指向对应作品页
 
 ### Requirement: One-way on-demand hide favorites on all Pixiv pages
 Pixiv 隐藏已收藏功能 SHALL 通过 `@previewer/core/fav-filter` 在所有匹配页面显示右下角操作按钮；每次用户点击按钮时以纯 DOM 扫描并单向隐藏当前页面中已收藏作品条目，不维持常驻开关状态、不监听滚动自动隐藏，也不因再次点击取消已隐藏条目。
