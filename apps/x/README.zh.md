@@ -1,19 +1,55 @@
+<div align="center">
+  <a href="https://greasyfork.org/zh-CN/scripts/608992">
+    <img src="https://img.shields.io/badge/tampermonkey-%2300485B.svg?style=for-the-badge&logo=tampermonkey&logoColor=white" alt="Tampermonkey">
+  </a>
+  <a href="https://github.com/LolipopJ/PixivPreviewerL">
+    <img src="https://img.shields.io/github/stars/LolipopJ/PixivPreviewerL" alt="Github">
+  </a>
+</div>
+
+---
+
+[English](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/x/README.md) | 中文
+
 # XPreviewer
 
-[English](README.md) · [更新日志](CHANGELOG.md)
+XPreviewer 为 X（Twitter）网页添加图片悬浮预览：打开推文原图画廊，点赞、过滤已爱心推文，并跨标签页管理下载。
 
-XPreviewer 需要 Chrome 107 更新版本，支持 X、Twitter、移动版 Twitter 和 `pbs.twimg.com/media/` 图片直链。
+## 功能
 
-[安装 XPreviewer](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/x/dist/x-previewer.user.js)
+- **原图画廊。** 悬停推文图片即可打开该推文的原图画廊，并从当前悬浮的图片开始。
+- **单手模式。** 按住 `Ctrl`/`Command` 或长按鼠标左键保持预览窗口显示。这时可以在页面任意位置滚动滚轮翻页，也可以使用方向键或点击预览图片翻页；按 `Esc` 或点击预览窗口外部退出。
+- **加载失败重试。** 画廊翻页加载失败时会保留上一张图片，并显示重试按钮。
+- **点赞。** 预览窗口显示推文当前的爱心数与本人点赞状态，点击爱心数即可点赞或取消点赞。
+- **记忆页码。** 在个人主页的 `/media` 页，预览会按推文记住上次查看的页码；其他页面从当前悬浮的图片开始。
+- **过滤已爱心。** 在个人主页的 `/media` 页点击「过滤已爱心」隐藏当前已加载的爱心推文，滚动加载更多后再次点击即可继续过滤。
+- **跨标签页下载。** 预览窗口的下载按钮保存当前选中的原图，加载期间也可以点击。右下角工具栏的「下载管理」按钮打开下载记录，可查看进度、取消或重试；列表为每条记录显示缩略图，悬浮缩略图即可预览大图。包括「全部重试」在内，下载最多同时进行五条。
+- **回到顶部。** 右下角工具栏与 Pixiv 保持相同的按钮尺寸和右侧对齐（底部偏移 48 像素）；回到顶部按钮保持可见，页面向下滚动 400 像素后才可用。
+- **设置。** 在 Tampermonkey 菜单打开「设置」，可调整预览开关、悬停延迟、长按时长、翻页加载进度条延迟、下载提示时长、爱心数显示和语言。
 
-- 悬停推文图片即可查看原图画廊。按住 Ctrl/Meta 或长按缩略图可操作预览窗口。这时可以在页面任意位置滚动鼠标，也可以用方向键或点击预览图片翻页。
-- 画廊翻页加载失败时会保留上一张图片，并显示重试按钮。
-- 在个人主页的 `/media` 页，预览窗口会按推文记住上次查看的页码；其他页面以当前悬停的图片页码为准。
-- 预览窗口可以显示当前爱心数及自己的爱心状态，点击爱心数即可点赞或取消点赞。在 Tampermonkey 菜单打开「设置」可调整显示选项、语言和预览时长。
-- 预览窗口的下载按钮会保存当前选中的原图，加载期间也可以点击。右下角的下载按钮可打开跨标签下载管理，查看进度或取消下载；列表会为每条图片记录显示缩略图，悬浮缩略图即可预览大图。包括「重试失败项」在内，下载最多同时进行五条。
-- 在个人主页的 `/media` 页点击「过滤已爱心」即可隐藏当前已加载的爱心作品。滚动加载更多作品后可以再次点击。
-- 右下角悬浮按钮与 Pixiv 保持相同的按钮尺寸和右侧对齐（底部偏移 48 像素），页面向下滚动前回到顶部按钮保持置灰。
+## 兼容性
+
+Chrome 107 或更新版本。支持 X、Twitter、移动版 Twitter 和 `pbs.twimg.com/media/` 图片直链。
+
+## 安装
+
+在 Greasy Fork 安装 [XPreviewer](https://greasyfork.org/zh-CN/scripts/608992)，或直接在 Tampermonkey 中导入已打包的脚本 [`dist/x-previewer.user.js`](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/x/dist/x-previewer.user.js)。
+
+## 限制
+
+- 预览仅针对推文中的图片，暂不支持视频内容。
+- `pbs.twimg.com/media/` 图片直链页面只提供预览；点赞、过滤、下载和回到顶部仅在 X 站内可用。
 
 ## 开发
 
-在仓库根目录运行 `pnpm --filter x-previewer test` 检查画廊和时间线解析，或运行 `pnpm --filter x-previewer run build` 生成脚本。参见 [发布流程](../../README.zh.md#发布) 和 [Tampermonkey 实机验收清单](../../README.zh.md#tampermonkey-实机验收)。
+在仓库根目录运行以下命令。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter x-previewer typecheck
+pnpm --filter x-previewer lint
+pnpm --filter x-previewer test
+pnpm --filter x-previewer run build
+```
+
+在本目录编辑 [X 源码](src/) 和 [油猴脚本元数据](tsdown.config.ts)。构建结果为 [X 油猴脚本](dist/x-previewer.user.js)。参见 [更新日志](CHANGELOG.md) 和 [工作区发布说明](../../README.zh.md#发布)。

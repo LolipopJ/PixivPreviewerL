@@ -4,11 +4,11 @@
 
 这些脚本需要 Chrome 107 或更新版本。
 
-| 应用              | 功能                                                       | 文档                                                                        |
-| ----------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Pixiv Previewer L | 悬浮预览插画、漫画和动图，支持收藏排序、原图下载与本地标签 | [Pixiv 说明](apps/pixiv/README.zh.md) · [更新日志](apps/pixiv/CHANGELOG.md) |
-| XPreviewer        | 原图画廊、爱心数展示、按需过滤已爱心推文和下载管理         | [X 说明](apps/x/README.zh.md) · [更新日志](apps/x/CHANGELOG.md)             |
-| WeiboPreviewer    | 微博原图与 Live 图预览、当前页下载和原生浮动快捷按钮       | [微博说明](apps/weibo/README.zh.md) · [更新日志](apps/weibo/CHANGELOG.md)   |
+| 应用                                                           | 功能                                                       | 文档                                                                  |
+| -------------------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------- |
+| [Pixiv Previewer](https://greasyfork.org/zh-CN/scripts/533844) | 悬浮预览插画、漫画和动图，支持收藏排序、原图下载与本地标签 | [介绍](apps/pixiv/README.zh.md) · [更新日志](apps/pixiv/CHANGELOG.md) |
+| [X Previewer](https://greasyfork.org/zh-CN/scripts/608992)     | 原图画廊、爱心数展示、按需过滤已爱心推文和下载管理         | [介绍](apps/x/README.zh.md) · [更新日志](apps/x/CHANGELOG.md)         |
+| [Weibo Previewer](https://greasyfork.org/zh-CN/scripts/608994) | 微博原图与 Live 图预览、当前页下载和原生浮动快捷按钮       | [介绍](apps/weibo/README.zh.md) · [更新日志](apps/weibo/CHANGELOG.md) |
 
 ## 工作区
 

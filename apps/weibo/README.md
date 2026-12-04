@@ -1,27 +1,61 @@
+<div align="center">
+  <a href="https://greasyfork.org/en/scripts/608994">
+    <img src="https://img.shields.io/badge/tampermonkey-%2300485B.svg?style=for-the-badge&logo=tampermonkey&logoColor=white" alt="Tampermonkey">
+  </a>
+  <a href="https://github.com/LolipopJ/PixivPreviewerL">
+    <img src="https://img.shields.io/github/stars/LolipopJ/PixivPreviewerL" alt="Github">
+  </a>
+</div>
+
+---
+
+English | [中文](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/weibo/README.zh.md)
+
 # WeiboPreviewer
 
-[简体中文](README.zh.md) · [Changelog](CHANGELOG.md)
+WeiboPreviewer adds hover previews for Weibo photos: open a post's original gallery, play Live photos, and save the current page through a cross-tab download manager.
 
-WeiboPreviewer requires Chrome 107 or newer. It supports Weibo feed pages and the album tab of user profiles on `weibo.com`.
-
-### Page support
+## Page support
 
 - Feed pages are detected from page markup rather than a route list: the script enables previews and shortcuts when the page renders Weibo posts (`article`, `[action-type='feed_list_item']`, or `.vue-feed-item`), covering the home feed, hot feed, group feeds such as `/mygroups?gid=...`, profile feeds, and post detail pages.
-- Album routes: profile paths with `?tabtype=album`, including `/u/<uid>?tabtype=album`.
-- Gallery items are `img.woo-picture-img`, focus-cropped `img[class*="_focusImg_"]`, animated-poster `img[class*="_customPoster_"]`, or autoplaying-GIF `video[poster]` elements inside `.woo-picture-main`; avatars, play overlays, and statuses without photos are ignored.
-- Shortcuts attach above the native back-to-top control: inside `woo-panel-main[node-type="scrollToTop"]` on legacy markup, and anchored directly above the current `_backTop_` control while leaving that control untouched. The button reuses Weibo's floating-panel shell and `woo-font` icon so it matches the site's own controls.
-- Album image-wall entries provide one `mid` per tile in display order. The script scopes tiles to the `_album_` grid, pairs them with those entries, and loads a status detail once for the full gallery, Live photo motion, and like state.
+- Album pages are profile URLs with `?tabtype=album`, including `/u/<uid>?tabtype=album`.
+- Gallery items are `img.woo-picture-img`, focus-cropped `img[class*="_focusImg_"]`, animated-poster `img[class*="_customPoster_"]`, or autoplaying GIF `video[poster]` elements inside `.woo-picture-main`. Avatars, play overlays, and standalone videos never open a preview.
+- Album image-wall tiles are matched to one `mid` each in display order. The script reads a status detail once for the full gallery, Live photo motion, and like state.
 - Media and like state come from Weibo JSON (`pic_ids`/`pic_infos`, Live photo `video`, and `attitudes_status`).
 
-[Install WeiboPreviewer](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/weibo/dist/weibo-previewer.user.js)
+## Features
 
-- Hover a post photo to open its gallery at that photo. Hold Ctrl/Meta or long-press the thumbnail to use the preview controls. Turn pages using the wheel, the arrow keys, or a click on the preview.
-- The home feed and album tab never read or remember the last page. Every preview starts at the thumbnail you hovered.
-- Live photos count as one gallery page. Once the motion is ready, the page plays it muted on a loop and keeps the page counter, paging, and current-page download available. If the motion is missing or cannot play, the preview keeps the static photo.
-- The preview download button saves the static original of the page you are viewing, including while a Live photo plays. The download button in the native panel opens the cross-tab list with progress and cancellation; each photo shows a thumbnail, and hovering it previews the larger image. GIF entries use their static cover frame as the thumbnail.
-- The **Downloads** button sits directly above the native **Back to top** control on both supported pages.
-- Open **Settings** in the Tampermonkey menu to change the display, language, and preview timings. The preview shows the Weibo like count and your like state when the page data provides them.
+- **Original gallery.** Hover a post photo to open its gallery at that photo. The home feed and album pages never read or remember the last page, so every preview starts at the thumbnail you hovered.
+- **One-handed mode.** Hold `Ctrl`/`Command` or long-press the primary mouse button to keep the preview open. Turn pages with the wheel anywhere on the page, the arrow keys, or a click on the preview. Press `Esc` or click outside the preview to exit.
+- **Live photos.** A Live photo counts as one gallery page. Once the motion is ready, the page plays it muted on a loop while the page counter, paging, and current-page download stay available. If the motion is missing or cannot play, the preview keeps the static photo.
+- **Likes.** The preview shows the Weibo like count and your like state when the page data provides them.
+- **Cross-tab downloads.** The preview download button saves the static original of the page you are viewing, including while a Live photo plays. The **Downloads** button in the native panel opens the cross-tab list with progress, cancellation, and retries. Each record shows a thumbnail you can hover to preview the larger image, and GIF records use their static cover frame as the thumbnail.
+- **Native shortcuts.** The **Downloads** button sits directly above Weibo's native **Back to top** control and reuses the site's floating-panel shell and `woo-font` icon so it matches the site's own controls.
+- **Settings.** Open **Settings** in the Tampermonkey menu to turn previews on or off, and change the hover delay, long-press duration, page-loading bar delay, download message duration, like count display, and language.
+
+## Compatibility
+
+Requires Chrome 107 or newer. Supports desktop `weibo.com`.
+
+## Installation
+
+Install [WeiboPreviewer on Greasy Fork](https://greasyfork.org/en/scripts/608994), or import the prebuilt userscript [`dist/weibo-previewer.user.js`](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/weibo/dist/weibo-previewer.user.js) directly into Tampermonkey.
+
+## Limitations
+
+- Mobile `m.weibo.cn` is not supported.
+- Previews cover photos and Live photos; standalone videos are not previewed.
 
 ## Development
 
-From the repository root, run `pnpm --filter weibo-previewer test` for the media and session-index tests, or `pnpm --filter weibo-previewer run build` to generate the userscript. Use `--out-dir <temporary-directory>` to inspect a build without writing `apps/weibo/dist/`. See the [release workflow](../../README.md#release) and the [Tampermonkey checklist](../../README.md#tampermonkey-acceptance).
+Run these commands from the repository root.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter weibo-previewer typecheck
+pnpm --filter weibo-previewer lint
+pnpm --filter weibo-previewer test
+pnpm --filter weibo-previewer run build
+```
+
+Edit [the Weibo source](src/) and [userscript metadata](tsdown.config.ts) in this directory. The build writes [the Weibo userscript](dist/weibo-previewer.user.js). Use `--out-dir <temporary-directory>` to inspect a build without writing `dist/`. See the [changelog](CHANGELOG.md) and [workspace release instructions](../../README.md#release).

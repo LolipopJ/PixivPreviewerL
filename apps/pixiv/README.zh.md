@@ -1,6 +1,6 @@
 <h3 align="center">
   <a name="readme-top"></a>
-  <img src="https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/logo.jpg">
+  <img src="https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/docs/logo.jpg">
 </h3>
 
 <div align="center">
@@ -14,7 +14,7 @@
 
 ---
 
-[English](https://github.com/LolipopJ/PixivPreviewerL/blob/master/README.md) | 中文
+[English](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/pixiv/README.md) | 中文
 
 # Pixiv Previewer (LolipopJ Edition)
 
@@ -22,7 +22,7 @@
 
 我是 Pixiv 中度仓鼠症，Ocrosoft/PixivPreviewer 带给我很大的效率提升，是我的浏览器的必备插件之一，因而我 Fork 了该项目并进行了现代前端工程化改造，并彻底按照**自己的喜好**对此项目进行开发维护。
 
-![作品预览](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/preview.png)
+![作品预览](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/docs/preview.png)
 
 😥 由于我的自以为是，相比原项目，此项目里的插件有如下退化：
 
@@ -38,14 +38,14 @@
 🤗 另外，相比原插件，我额外添加了如下满足自身需要的功能：
 
 - **在作品预览窗口显示元数据信息。** 目前会在作品预览窗口左上角展示分级、动图、AI 标签与收藏数徽章，点击收藏数徽章即可收藏或取消收藏作品。
-  ![包含元信息的作品预览](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/preview-meta.png)
+  ![包含元信息的作品预览](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/docs/preview-meta.png)
 - **作品预览添加单手模式。** 显示作品预览窗口时，鼠标长按进入单手模式，相当于长按 `Ctrl`/`Command` 键，保持窗口显示。按 `Esc` 或点击预览窗口外部退出。
-- **图片原图与动图 GIF 下载记录面板。** 点击右下角工具栏的“下载记录”按钮，可以追踪原图下载与动图 GIF 转换的进度，对因网络断连或网页关闭导致的下载中断问题，能快速发起重试。下载状态在所有 Pixiv 标签页之间共享。预览会下载当前选中的页码。列表会在每条记录前显示缩略图，悬浮缩略图即可预览大图；动图 GIF 使用封面帧作为缩略图。包括「重试失败项」在内，下载最多同时进行五条。
-  ![下载记录](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/download-record.png)
+- **图片原图与动图 GIF 下载记录面板。** 点击右下角工具栏的“下载记录”按钮，可以追踪原图下载与动图 GIF 转换的进度，对因网络断连或网页关闭导致的下载中断问题，能快速发起重试。
+  ![下载记录](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/docs/download-record.png)
 - **下载不同分级原图到对应子目录。** 当启用 Tampermonkey 的「浏览器 API」下载模式时，下载会立即开始；保存时若已取得作品分级，则保存到默认下载文件夹下的 `r18` 或 `r18-g` 子目录，否则保存到默认下载文件夹。
 - **过滤当前页面已收藏的作品。** 点击右下角工具栏的“过滤收藏”按钮，可以隐藏当前页面里已标注爱心的作品，提升发现更多优质作品的效率。
-- **本地标签管理。** 支持在多个 Pixiv 标签页中共享和管理本地标签，省去普通用户 10 个收藏标签的限制。悬浮本地标签即可查看标签详情及相比上次访问新增的作品数。
-  ![本地标签管理](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/local-tags.png)
+- **本地标签管理。** 支持在多个 Pixiv 中管理本地标签，省去普通用户 10 个收藏标签的限制。悬浮本地标签即可查看标签详情及相比上次访问新增的作品数。
+  ![本地标签管理](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/docs/local-tags.png)
 - **优化后的缓存能力。** 插件默认按以下策略在本地缓存数据（可在设置面板「高级设置 → 缓存」中调整）：
 
   | 数据                                   | 存储位置          | 默认有效期   | 默认上限                              |

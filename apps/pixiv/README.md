@@ -1,6 +1,6 @@
 <h3 align="center">
   <a name="readme-top"></a>
-  <img src="https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/logo.jpg">
+  <img src="https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/docs/logo.jpg">
 </h3>
 
 <div align="center">
@@ -14,7 +14,7 @@
 
 ---
 
-English | [中文](https://github.com/LolipopJ/PixivPreviewerL/blob/master/README.zh.md)
+English | [中文](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/pixiv/README.zh.md)
 
 # Pixiv Previewer (LolipopJ Edition)
 
@@ -22,7 +22,7 @@ English | [中文](https://github.com/LolipopJ/PixivPreviewerL/blob/master/READM
 
 As a moderate Pixiv digital hoarder, Ocrosoft/PixivPreviewer has been a huge productivity booster and one of my essential browser extensions. I forked the project, modernized its frontend tooling, and now maintain it strictly according to **my own preferences**.
 
-![Artwork preview](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/preview.png)
+![Artwork preview](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/docs/preview.png)
 
 😥 Because of my opinionated choices, this fork has the following trade-offs compared to the original project:
 
@@ -38,14 +38,14 @@ As a moderate Pixiv digital hoarder, Ocrosoft/PixivPreviewer has been a huge pro
 🤗 In addition, I added the following features for my own workflow:
 
 - **Metadata in the preview window.** Displays bookmark counts, ratings, Ugoira, and AI badges at the top of the preview window. Click the bookmark count to bookmark or unbookmark the artwork.
-  ![Artwork preview with metadata](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/preview-meta.png)
+  ![Artwork preview with metadata](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/docs/preview-meta.png)
 - **One-handed preview mode.** Long-press the mouse button while a preview window is open to enter one-handed mode—equivalent to holding `Ctrl`/`Command`—keeping the preview open after releasing the mouse. Press `Esc` or click outside the preview window to exit.
-- **Download history panel for originals and Ugoira GIFs.** Click the "Download history" button in the bottom-right toolbar to track original-image downloads and Ugoira GIF conversion, and quickly retry downloads interrupted by network drops or closed tabs. Download state is shared across all open Pixiv tabs. The preview downloads the selected page. The list shows a thumbnail for each image and previews the larger image when you hover a thumbnail; Ugoira GIF thumbnails use the cover frame. Downloads, including **Retry failed**, run up to five at a time.
-  ![Download history](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/download-record.png)
+- **Download history panel for originals and Ugoira GIFs.** Click the "Download history" button in the bottom-right toolbar to track original-image downloads and Ugoira GIF conversion, and quickly retry downloads interrupted by network drops or closed tabs.
+  ![Download history](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/docs/download-record.png)
 - **Rating-based subdirectories for original-image downloads.** When Tampermonkey's "Download Mode" is set to "Browser API", the download starts immediately; when the artwork rating is known by the time the image is saved, the file goes into the `r18` or `r18-g` subdirectory under your default downloads folder, otherwise it stays in the default downloads folder.
 - **Hide bookmarked artworks on the current page.** Click the "Hide bookmarked artworks" button in the bottom-right toolbar to hide artworks already marked with a heart on the current page, making it easier to discover new works.
-- **Local tag management.** Save and organize favorite tags locally across Pixiv tabs without Pixiv's 10-tag limit for free accounts. Hover over any tag to view its details and see how many new works were added since your last visit.
-  ![Local tag management](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/docs/local-tags.png)
+- **Local tag management.** Save and organize favorite tags locally without Pixiv's 10-tag limit for free accounts. Hover over any tag to view its details and see how many new works were added since your last visit.
+  ![Local tag management](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/docs/local-tags.png)
 - **Multi-layered local caching.** By default, data is cached locally using the following policies (configurable under "Settings → Advanced settings → Cache"):
 
   | Data                                                      | Storage              | Default TTL   | Default Limit                                               |

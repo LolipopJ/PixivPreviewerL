@@ -4,11 +4,11 @@
 
 These userscripts require Chrome 107 or newer.
 
-| App               | Features                                                                                                  | Documentation                                                               |
-| ----------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Pixiv Previewer L | Hover previews for illustrations, manga, and Ugoira, bookmark sorting, original downloads, and local tags | [Pixiv README](apps/pixiv/README.md) · [Changelog](apps/pixiv/CHANGELOG.md) |
-| XPreviewer        | Original photo galleries, like counts, on-demand filtering of liked posts, and download management        | [X README](apps/x/README.md) · [Changelog](apps/x/CHANGELOG.md)             |
-| WeiboPreviewer    | Original photo and Live photo previews, current-page downloads, and native floating shortcuts             | [Weibo README](apps/weibo/README.md) · [Changelog](apps/weibo/CHANGELOG.md) |
+| App                                                         | Features                                                                                                  | Documentation                                                         |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| [Pixiv Previewer](https://greasyfork.org/en/scripts/533844) | Hover previews for illustrations, manga, and Ugoira, bookmark sorting, original downloads, and local tags | [README](apps/pixiv/README.md) · [Changelog](apps/pixiv/CHANGELOG.md) |
+| [X Previewer](https://greasyfork.org/en/scripts/608992)     | Original photo galleries, like counts, on-demand filtering of liked posts, and download management        | [README](apps/x/README.md) · [Changelog](apps/x/CHANGELOG.md)         |
+| [Weibo Previewer](https://greasyfork.org/en/scripts/608994) | Original photo and Live photo previews, current-page downloads, and native floating shortcuts             | [README](apps/weibo/README.md) · [Changelog](apps/weibo/CHANGELOG.md) |
 
 ## Workspace
 
