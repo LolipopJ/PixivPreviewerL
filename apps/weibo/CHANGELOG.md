@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Limit comment photo previews to the hovered comment's own images and hide the post's like metadata there, so comment paging no longer includes the main post and the preview only shows the page counter and download button.
+
 ## [2026.1204.0] - 2026-12-04
 
 ### Added

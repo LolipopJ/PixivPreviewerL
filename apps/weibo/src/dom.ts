@@ -5,6 +5,7 @@ export const pictureImageSelector =
 const pictureTargetSelector = `${pictureImageSelector}, video[poster]`;
 const pictureContainerSelector = ".woo-picture-main";
 const postSelector = "article, [action-type='feed_list_item'], .vue-feed-item";
+const commentSelector = ".item1 .con1";
 
 export type WeiboPictureTarget = HTMLImageElement | HTMLVideoElement;
 
@@ -82,6 +83,11 @@ export function findPostScope(element: Element) {
   return element.closest<HTMLElement>(postSelector);
 }
 
+/** 评论正文容器；嵌套回复各自位于自己的 `.item1` 内。 */
+export function findCommentScope(element: Element) {
+  return element.closest<HTMLElement>(commentSelector);
+}
+
 export function findAlbumScope(element: Element) {
   return element.closest<HTMLElement>('[class*="_album_"]');
 }
@@ -93,12 +99,22 @@ export function hasFeedSurface(scope: ParentNode = document) {
   );
 }
 
-export function collectPostImages(image: WeiboPictureTarget, album: boolean) {
-  if (album) return [image];
-  const scope =
+export function findGalleryScope(
+  image: WeiboPictureTarget,
+  album: boolean
+): ParentNode {
+  if (album) return document;
+  return (
+    findCommentScope(image) ??
     findPostScope(image) ??
     image.closest(pictureContainerSelector)?.parentElement ??
-    document;
+    document
+  );
+}
+
+export function collectPostImages(image: WeiboPictureTarget, album: boolean) {
+  if (album) return [image];
+  const scope = findGalleryScope(image, album);
   return Array.from(scope.querySelectorAll(pictureTargetSelector))
     .filter((candidate) => {
       const container = candidate.closest(pictureContainerSelector);

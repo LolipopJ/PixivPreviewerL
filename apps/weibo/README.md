@@ -22,6 +22,7 @@ WeiboPreviewer adds hover previews for Weibo photos: open a post's original gall
 - Gallery items are `img.woo-picture-img`, focus-cropped `img[class*="_focusImg_"]`, animated-poster `img[class*="_customPoster_"]`, or autoplaying GIF `video[poster]` elements inside `.woo-picture-main`. Avatars, play overlays, and standalone videos never open a preview.
 - Album image-wall tiles are matched to one `mid` each in display order. The script reads a status detail once for the full gallery, Live photo motion, and like state.
 - Media and like state come from Weibo JSON (`pic_ids`/`pic_infos`, Live photo `video`, and `attitudes_status`).
+- Comment photos preview inside their own comment: paging only covers that comment's images, and the preview hides like metadata, keeping just the page counter and download button.
 
 ## Features
 

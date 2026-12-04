@@ -9,6 +9,8 @@ import {
   collectPostImages,
   findAlbumImages,
   findAlbumScope,
+  findCommentScope,
+  findGalleryScope,
   findPictureTarget,
   findPostScope,
   findStatusKey,
@@ -24,6 +26,8 @@ export interface WeiboPreviewContext {
   statusId?: string;
   record?: WeiboStatusRecord;
   pictures: WeiboPicture[];
+  /** 评论区画廊只包含本条评论的图片，且不读取微博主体的点赞信息。 */
+  comment?: boolean;
 }
 
 interface AdapterOptions {
@@ -50,7 +54,8 @@ function buildGallery(
   const hoveredId = hovered ? pictureId(hovered) : undefined;
   if (!hovered || !hoveredId) return null;
 
-  const indexed = record?.pictures ?? [];
+  const comment = album ? undefined : findCommentScope(target);
+  const indexed = comment ? [] : (record?.pictures ?? []);
   let pictures = indexed.length
     ? indexed
     : collectPostImages(target, album)
@@ -61,7 +66,7 @@ function buildGallery(
     pictures = [{ id: hoveredId, url: hovered }, ...pictures];
   }
 
-  const scope = album ? document : (findPostScope(target) ?? document);
+  const scope = findGalleryScope(target, album);
   const sizes = new Map<string, { width: number; height: number }>();
   const candidates = album
     ? findAlbumImages()
@@ -108,7 +113,12 @@ function buildGallery(
       height: picture.height,
     })),
     initialIndex,
-    context: { statusId: statusId ?? record?.id, record, pictures },
+    context: {
+      statusId: statusId ?? record?.id,
+      record,
+      pictures,
+      ...(comment ? { comment: true } : {}),
+    },
     customMediaPaging: true,
   };
 }
@@ -132,6 +142,7 @@ export function createWeiboPreviewAdapter(
           position >= 0 ? index.get(index.albumStatusAt(position)) : undefined;
         return ordered?.video ? null : target;
       }
+      if (findCommentScope(target)) return target;
       const key = findStatusKey(target);
       if (key && index.get(key)?.video) return null;
       return findPostScope(target) ? target : null;
@@ -148,6 +159,9 @@ export function createWeiboPreviewAdapter(
       const url = readTargetUrl(target);
       const id = url ? pictureId(url) : undefined;
       if (!id) return null;
+
+      if (findCommentScope(target))
+        return buildGallery(undefined, undefined, target, false);
 
       const key = findStatusKey(target);
       const album = Boolean(findAlbumScope(target));
@@ -169,6 +183,7 @@ export function createWeiboPreviewAdapter(
       return buildGallery(record, record?.id ?? statusKey, target, album);
     },
     async loadMeta(_image, galleryId, signal, context) {
+      if (context?.comment) return null;
       if (options.showFavoriteCount && !options.showFavoriteCount())
         return null;
       const statusId = context?.statusId ?? context?.record?.id ?? galleryId;
@@ -189,6 +204,7 @@ export function createWeiboPreviewAdapter(
       return meta;
     },
     subscribeFavorite(context, signal, onChange) {
+      if (context?.comment) return;
       if (options.showFavoriteCount && !options.showFavoriteCount()) return;
       const statusId = context?.statusId ?? context?.record?.id;
       if (!statusId) return;

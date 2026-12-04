@@ -43,6 +43,17 @@
 - **WHEN** 用户关闭 Live 图预览或通过站内导航离开正在预览的页面
 - **THEN** 脚本 SHALL 停止播放。旧媒体的延迟响应 SHALL NOT 恢复已关闭的播放器或改变新预览
 
+### Requirement: Comment photos preview within their comment
+评论中的配图 SHALL 在悬停时打开预览，画廊页码 SHALL 只包含该条评论的图片，SHALL NOT 把微博主体或其他评论的图片计入翻页。评论区预览 SHALL NOT 显示点赞数或标签等元数据，仅保留页码（存在多图时）和下载原图按钮。嵌套回复的图片 SHALL 各自归属到所在回复。
+
+#### Scenario: Preview a multi-image comment
+- **WHEN** 用户悬停于一条多图评论中的图片
+- **THEN** 预览 SHALL 从该图片打开，页码总数等于该评论的图片数，且翻页 SHALL NOT 进入微博主体或其他评论的图片
+
+#### Scenario: Hide post like metadata in comments
+- **WHEN** 用户在评论区打开图片预览
+- **THEN** 预览 SHALL NOT 显示微博主体的点赞数或点赞状态，只显示页码（存在多图时）和下载原图按钮
+
 ### Requirement: Weibo shortcuts sit above the native back-to-top control
 脚本 SHALL 将下载快捷按钮放在与原生「回到顶部」关联的 `woo-panel-main` 组件内或其上方，并复用微博浮动项的 `woo-box` 外壳与 `woo-font` 图标呈现。信息流页面和用户相册 SHALL 都只显示「下载管理」「回到顶部」。原生按钮 SHALL 保持可操作。设置 SHALL 通过 Tampermonkey 菜单打开。
 

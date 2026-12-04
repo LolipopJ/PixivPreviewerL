@@ -22,6 +22,7 @@ WeiboPreviewer 为微博桌面版添加图片悬浮预览：打开微博原图�
 - 画廊项是 `.woo-picture-main` 内的 `img.woo-picture-img`、焦点裁切图 `img[class*="_focusImg_"]`、动图封面 `img[class*="_customPoster_"]` 或自动播放动图的 `video[poster]`；头像、播放覆盖层和独立视频不会触发预览。
 - 相册图片墙按显示顺序为每个图块匹配一个 `mid`，并按需读取一次微博详情以取得完整画廊、Live 动效和点赞状态。
 - 媒体与点赞状态来自微博 JSON（`pic_ids`/`pic_infos`、Live 图的 `video` 和 `attitudes_status`）。
+- 评论配图在所在评论内预览：页码只包含这条评论的图片，并且不显示点赞等信息，仅保留页码（多图时）和下载原图按钮。
 
 ## 功能
 
