@@ -110,6 +110,8 @@ const hostStyle = `
     pointer-events: auto;
   }
   .dock-button:hover { background: rgba(0, 0, 0, .75); }
+  .dock-button:disabled { opacity: .45; cursor: default; }
+  .dock-button:disabled:hover { background: rgba(0, 0, 0, .55); }
   .dock-button:focus-visible { outline: 3px solid #0096fa; outline-offset: 3px; }
   .dock-button svg { display: block; width: 24px; height: 24px; }
   .dock-button[aria-busy="true"] svg { animation: pp-toolbar-pulse 1s ease-in-out infinite; }
@@ -1672,6 +1674,16 @@ const css = `
   #pp-downloads-panel a { display: block; color: var(--pp-download-fg); overflow-wrap: anywhere; text-decoration: none; }
   #pp-downloads-panel a:hover { text-decoration: underline; }
   #pp-downloads-panel small { display: block; color: var(--pp-download-muted); overflow-wrap: anywhere; }
+  #pp-downloads-panel .pp-download-thumb {
+    flex-shrink: 0; width: 48px; height: 48px; border-radius: 8px;
+    background: var(--pp-download-border); object-fit: cover;
+  }
+  #pp-downloads-panel .pp-download-thumb[hidden] { display: none; }
+  .pp-download-preview {
+    position: fixed; z-index: 100001; max-width: min(360px, 45vw);
+    max-height: 60vh; border-radius: 8px; background: #fff;
+    box-shadow: 0 8px 32px #0005; pointer-events: none;
+  }
   #pp-downloads-panel progress { display: block; width: 100%; height: 6px; margin-top: 8px; accent-color: #0096fa; }
   #pp-downloads-panel .pp-download-icon {
     display: inline-flex; align-items: center; justify-content: center;
@@ -1691,6 +1703,7 @@ const css = `
     #pp-downloads-panel { --pp-download-bg: #222; --pp-download-fg: #eee;
       --pp-download-muted: #bbb; --pp-download-border: #444; --pp-download-action: #72c5ff;
       --pp-download-danger: #ff6b6b; --pp-download-danger-hover: rgba(255, 107, 107, .16); }
+    .pp-download-preview { background: #222; }
   }
 `;
 function failedDownload(record) {
@@ -1728,6 +1741,20 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 	const menuContents = doc.createElement("div");
 	menuContents.className = "pp-download-menu-content";
 	const list = doc.createElement("ul");
+	const preview = options.recordImages ? doc.createElement("img") : void 0;
+	let previewAnchor;
+	if (preview) {
+		preview.className = "pp-download-preview";
+		preview.alt = "";
+		preview.decoding = "async";
+		preview.hidden = true;
+		preview.addEventListener("load", () => {
+			if (!previewAnchor) return;
+			preview.hidden = false;
+			positionPreview();
+		});
+		host.root.append(preview);
+	}
 	let records = [];
 	let retryingFailed = false;
 	let formatterLocale;
@@ -1760,6 +1787,32 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 		action.innerHTML = icon;
 		return action;
 	}
+	function hidePreview() {
+		previewAnchor = void 0;
+		if (preview) preview.hidden = true;
+	}
+	function positionPreview() {
+		if (!preview || !previewAnchor) return;
+		const anchor = previewAnchor.getBoundingClientRect();
+		const { width, height } = preview.getBoundingClientRect();
+		let left = anchor.left - width - 12;
+		if (left < 12) left = anchor.right + 12;
+		preview.style.left = Math.max(12, Math.min(left, win.innerWidth - width - 12)) + "px";
+		preview.style.top = Math.max(12, Math.min(anchor.top + anchor.height / 2 - height / 2, win.innerHeight - height - 12)) + "px";
+	}
+	function showPreview(url, anchor) {
+		if (!preview) return;
+		previewAnchor = anchor;
+		if (preview.getAttribute("src") !== url) {
+			preview.hidden = true;
+			preview.src = url;
+			return;
+		}
+		if (preview.complete && preview.naturalWidth > 0) {
+			preview.hidden = false;
+			positionPreview();
+		}
+	}
 	function createRow(id) {
 		const item = doc.createElement("li");
 		const info = doc.createElement("div");
@@ -1771,6 +1824,15 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 		const progress = doc.createElement("progress");
 		progress.max = 100;
 		info.append(link, status, progress);
+		const thumb = options.recordImages ? doc.createElement("img") : void 0;
+		if (thumb) {
+			thumb.className = "pp-download-thumb";
+			thumb.alt = "";
+			thumb.loading = "lazy";
+			thumb.decoding = "async";
+			thumb.hidden = true;
+			item.append(thumb);
+		}
 		const abort = iconButton(stopIcon, "pp-download-abort", () => manager.cancel(id));
 		const retry = iconButton(retryIcon, "pp-download-retry", () => {
 			manager.retry(id);
@@ -1779,21 +1841,38 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 			manager.removeRecord(id);
 		});
 		item.append(info, abort, retry, remove);
-		return {
+		const row = {
 			item,
 			link,
 			status,
 			progress,
 			abort,
 			retry,
-			remove
+			remove,
+			thumb,
+			record: void 0
 		};
+		thumb?.addEventListener("pointerenter", (event) => {
+			const images = row.record && options.recordImages?.(row.record);
+			if (event.pointerType === "mouse" && images) showPreview(images.preview, thumb);
+		});
+		thumb?.addEventListener("pointerleave", hidePreview);
+		return row;
 	}
 	function drawRow(row, record) {
+		row.record = record;
 		const running = record.status === "downloading";
 		const local = running && manager.isLocal(record.id);
 		const retryable = isRetryable(record);
 		const removable = retryable || record.generated === true && !running && record.status !== "completed";
+		const images = options.recordImages?.(record);
+		if (row.thumb) {
+			row.thumb.hidden = !images;
+			if (images && row.thumb.getAttribute("src") !== images.thumbnail) {
+				hidePreview();
+				row.thumb.src = images.thumbnail;
+			}
+		}
 		row.link.href = manager.resolveRecordLink?.(record) ?? record.url;
 		row.link.textContent = record.filename;
 		row.abort.hidden = !local;
@@ -1883,6 +1962,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 			if (ids.has(id)) continue;
 			row.item.remove();
 			rows.delete(id);
+			if (row.thumb === previewAnchor) hidePreview();
 		}
 		let existing = list.firstElementChild;
 		for (const record of records) {
@@ -1917,6 +1997,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 	}
 	function close(restoreFocus = false) {
 		menu.open = false;
+		hidePreview();
 		panel.hidden = true;
 		toggle.setAttribute("aria-expanded", "false");
 		if (restoreFocus) toggle.focus();
@@ -1953,7 +2034,12 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 			more.focus();
 		} else close(true);
 	});
-	new ResizeObserver(positionPanel).observe(panel, { box: "border-box" });
+	new ResizeObserver(() => {
+		positionPanel();
+		if (preview && previewAnchor && !preview.hidden) positionPreview();
+	}).observe(panel, { box: "border-box" });
+	list.addEventListener("scroll", hidePreview, { passive: true });
+	win.addEventListener("resize", hidePreview);
 	win.addEventListener("resize", positionPanel);
 	manager.subscribe((snapshot) => {
 		records = snapshot;
@@ -1986,6 +2072,7 @@ const messages = {
 		hideFavorited: "Hide favorites",
 		downloads: "Downloads",
 		download: "Download original",
+		backToTop: "Back to top",
 		previous: "Previous image",
 		next: "Next image",
 		close: "Close",
@@ -2059,6 +2146,7 @@ const messages = {
 		hideFavorited: "过滤已收藏",
 		downloads: "下载管理",
 		download: "原图",
+		backToTop: "回到顶部",
 		previous: "上一张",
 		next: "下一张",
 		close: "关闭",
@@ -4610,6 +4698,8 @@ function getDecodedCacheCapacity(preloadCount) {
 	return Math.max(1, Math.floor(preloadCount)) * 2;
 }
 const previewGap = 20;
+/** 进度环最晚在按住这么久后出现，较长按时间时按一半时长提前显示。 */
+const pressRevealLimit = 200;
 function readTargetImageSize(target) {
 	const image = target.tagName === "IMG" ? target : typeof target.querySelector === "function" ? target.querySelector("img") : null;
 	if (!image) return;
@@ -4753,6 +4843,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	let hoverTimer;
 	let overlayTimer;
 	let holdTimer;
+	let pressTimer;
 	let noticeTimer;
 	let pointerX = 0;
 	let pointerY = 0;
@@ -4814,9 +4905,15 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		press.style.left = pointerX - 16 + "px";
 		press.style.top = pointerY - 16 + "px";
 	}
+	function showPress(remaining) {
+		press.style.setProperty("--hold-duration", remaining + "ms");
+		movePress();
+		press.hidden = false;
+	}
 	function resetHold() {
 		win.clearTimeout(holdTimer);
-		holdTimer = void 0;
+		win.clearTimeout(pressTimer);
+		holdTimer = pressTimer = void 0;
 		press.hidden = true;
 	}
 	function hasDownloadTarget(current = session) {
@@ -5309,14 +5406,13 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		suppressClick = false;
 		if (pinned || modifier || panel.hidden || !target || adapter.findTarget(resolveEventTarget(event)) !== target) return;
 		const duration = options.settings().holdDelay;
-		press.style.setProperty("--hold-duration", duration + "ms");
-		movePress();
-		press.hidden = false;
 		holdTimer = win.setTimeout(() => {
 			resetHold();
 			pinned = suppressClick = true;
 			updateInteractive();
 		}, duration);
+		const revealDelay = Math.min(duration / 2, pressRevealLimit);
+		pressTimer = win.setTimeout(() => showPress(duration - revealDelay), revealDelay);
 	}, true);
 	doc.addEventListener("pointerup", resetHold, true);
 	doc.addEventListener("pointercancel", resetHold, true);

@@ -28,6 +28,8 @@ const hostStyle = `
     pointer-events: auto;
   }
   .dock-button:hover { background: rgba(0, 0, 0, .75); }
+  .dock-button:disabled { opacity: .45; cursor: default; }
+  .dock-button:disabled:hover { background: rgba(0, 0, 0, .55); }
   .dock-button:focus-visible { outline: 3px solid #0096fa; outline-offset: 3px; }
   .dock-button svg { display: block; width: 24px; height: 24px; }
   .dock-button[aria-busy="true"] svg { animation: pp-toolbar-pulse 1s ease-in-out infinite; }

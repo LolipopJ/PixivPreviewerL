@@ -1432,3 +1432,78 @@ test("a page turn keeps the displayed image's ratio until the next image loads",
     restore();
   }
 });
+
+test("the long-press ring appears after half the hold delay, capped at 200 ms", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("img");
+    target.dataset.id = "ring";
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (t) => (t instanceof FakeElement ? t : null),
+        getTargetId: (t) => t.dataset.id ?? null,
+        resolveGallery: () => ({
+          id: "ring",
+          items: [
+            {
+              originalUrl: "https://example.com/a.png",
+              loadImage: async () =>
+                Object.assign(new FakeElement("img"), {
+                  naturalWidth: 400,
+                  naturalHeight: 400,
+                }),
+            },
+          ],
+        }),
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          holdDelay: 400,
+          overlayDelay: 0,
+          downloadNoticeMs: 1000,
+          showFavoriteCount: true,
+        }),
+        subscribeSettings() {},
+      }
+    );
+
+    const panel = host.root.children[0];
+    const press = host.root.children[1];
+    const dispatch = (type, extra = {}) => {
+      const event = new Event(type);
+      Object.assign(event, {
+        pointerType: "mouse",
+        clientX: 100,
+        clientY: 100,
+        ctrlKey: false,
+        metaKey: false,
+        ...extra,
+      });
+      Object.defineProperty(event, "target", { value: target });
+      doc.dispatchEvent(event);
+    };
+
+    dispatch("pointermove");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(panel.hidden, false);
+
+    dispatch("pointerdown", { button: 0 });
+    assert.equal(press.hidden, true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(press.hidden, true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(press.hidden, true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(press.hidden, false);
+    assert.equal(press.style.getPropertyValue("--hold-duration"), "200ms");
+
+    doc.dispatchEvent(new Event("pointerup"));
+    assert.equal(press.hidden, true);
+  } finally {
+    restore();
+  }
+});

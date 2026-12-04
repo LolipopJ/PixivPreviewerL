@@ -19,6 +19,7 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ### Changed
 
+- Show the long-press progress ring only after half of the configured hold delay (capped at 200 ms), so a single click no longer flashes the preview-mode animation.
 - Keep the semi-transparent overlay while a hover preview swaps pages, replacing its center spinner with a top progress bar, and keep the expanded, pre-sized window free of the center spinner.
 - Keep the original download button in Ugoira hover previews so it saves the cover frame's original image, and place the GIF download action to its left.
 - Show the page counter and original download button as soon as pre-fetched dimensions size the hover preview, instead of waiting for the image to decode.

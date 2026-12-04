@@ -243,6 +243,8 @@ interface MediaActionState {
 }
 
 const previewGap = 20;
+/** 进度环最晚在按住这么久后出现，较长按时间时按一半时长提前显示。 */
+const pressRevealLimit = 200;
 
 function readTargetImageSize(target: Element) {
   const image =
@@ -443,6 +445,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   let hoverTimer: number | undefined;
   let overlayTimer: number | undefined;
   let holdTimer: number | undefined;
+  let pressTimer: number | undefined;
   let noticeTimer: number | undefined;
   let pointerX = 0;
   let pointerY = 0;
@@ -519,9 +522,17 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     press.style.top = pointerY - 16 + "px";
   }
 
+  function showPress(remaining: number) {
+    // 进度环延迟出现，动画只覆盖剩余的按住时长。
+    press.style.setProperty("--hold-duration", remaining + "ms");
+    movePress();
+    press.hidden = false;
+  }
+
   function resetHold() {
     win.clearTimeout(holdTimer);
-    holdTimer = undefined;
+    win.clearTimeout(pressTimer);
+    holdTimer = pressTimer = undefined;
     press.hidden = true;
   }
 
@@ -1209,14 +1220,16 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         return;
 
       const duration = options.settings().holdDelay;
-      press.style.setProperty("--hold-duration", duration + "ms");
-      movePress();
-      press.hidden = false;
       holdTimer = win.setTimeout(() => {
         resetHold();
         pinned = suppressClick = true;
         updateInteractive();
       }, duration);
+      const revealDelay = Math.min(duration / 2, pressRevealLimit);
+      pressTimer = win.setTimeout(
+        () => showPress(duration - revealDelay),
+        revealDelay
+      );
     },
     true
   );
