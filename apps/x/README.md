@@ -10,8 +10,9 @@ XPreviewer requires Chrome 107 or newer. It supports X, Twitter, mobile Twitter,
 - If a photo fails to load when paging through a gallery, the preview keeps the previous photo and shows a retry button.
 - On a profile’s `/media` page, the preview remembers the last page you viewed for each post. Other pages open the photo you hovered.
 - The preview can show the current like count and whether you liked the post. Click the like count to like or unlike the post. Open **Settings** in the Tampermonkey menu to change the display, language, and preview timings.
-- Use the preview download button to save the selected photo, including while it loads. The download button at the bottom right opens the cross-tab list with progress and cancellation. Downloads, including **Retry failed**, run up to five at a time.
+- Use the preview download button to save the selected photo, including while it loads. The download button at the bottom right opens the cross-tab list with progress and cancellation, where each photo shows a thumbnail you can hover to preview the larger image. Downloads, including **Retry failed**, run up to five at a time.
 - On a profile’s `/media` page, click **Hide liked posts** to hide currently loaded likes. Click it again after scrolling to apply the filter to newly loaded posts.
+- The dock uses the same button size and right-edge alignment as Pixiv, and adds a back-to-top button that stays visible but is disabled until you scroll down.
 
 ## Development
 

@@ -4,6 +4,8 @@
 
 ### Added
 
+- Show a thumbnail for each image in the download list and preview the larger photo by hovering its thumbnail.
+- Add a back-to-top dock button that stays visible and is disabled until the page is scrolled down.
 - Like or unlike a post by clicking the like count in the hover preview.
 - Remember the last viewed gallery page on a profile’s `/media` page.
 - Pre-size hover previews from post media dimensions before the original photo loads.
@@ -15,6 +17,8 @@
 
 ### Changed
 
+- Reveal the long-press progress ring only after half of the configured hold delay (capped at 200 ms), so a single click no longer flashes the preview-mode animation.
+- Place the hide-liked dock button above downloads to match Pixiv's dock order.
 - Keep the semi-transparent overlay while a hover preview swaps photos, replacing its center spinner with a top progress bar, and keep the expanded, pre-sized window free of the center spinner.
 - Show the page counter and original download button as soon as pre-fetched dimensions size the hover preview, instead of waiting for the image to decode.
 - Hide post hashtag rows in the hover preview for now.

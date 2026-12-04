@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { readGallery } from "../src/photos.ts";
+import { mediaImage, readGallery } from "../src/photos.ts";
 
 const origin = "https://x.com";
 const status = "123";
@@ -92,4 +92,16 @@ test("a regular post still uses its ordered photo links", () => {
     ["one", "two"]
   );
   assert.equal(gallery.start, 1);
+});
+
+test("media image variants swap the size hint and reject other hosts", () => {
+  assert.equal(
+    mediaImage("https://pbs.twimg.com/media/abc.jpg?name=orig", "360x360"),
+    "https://pbs.twimg.com/media/abc.jpg?name=360x360"
+  );
+  assert.equal(
+    mediaImage("https://example.com/media/abc.jpg?name=orig", "large"),
+    undefined
+  );
+  assert.equal(mediaImage("", "large"), undefined);
 });

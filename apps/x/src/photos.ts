@@ -184,6 +184,14 @@ export function readGallery(
   return { photos, start: photos.indexOf(first), rendered };
 }
 
+export function mediaImage(url: string, name: string) {
+  if (!url.startsWith(mediaPrefix)) return;
+  const parsed = new URL(url);
+  if (!mediaPath.test(parsed.pathname)) return;
+  parsed.searchParams.set("name", name);
+  return parsed.href;
+}
+
 export function originalSources(photo: Photo): Original[] {
   const hint = photo.format?.toLowerCase().replace(/^jpeg$/, "jpg") ?? "";
   // A thumbnail may use a different encoding from the one available at name=orig.

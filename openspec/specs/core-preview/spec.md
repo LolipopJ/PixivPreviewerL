@@ -18,7 +18,7 @@
 - **THEN** 右下角浮动栏 SHALL 仅渲染已注册且当前允许显示的按钮，并保持统一间距与可达性
 
 ### Requirement: Hover, modifier-hold, and long-press one-handed interaction
-当用户鼠标悬停在目标作品元素并经过配置的悬停延迟后，预览窗口 SHALL 打开并随鼠标移动定位；按住 Ctrl 或 Meta 键时窗口 SHALL 保持打开且可交互；在未固定状态下左键长按目标达到设定时长时 SHALL 显示环形进度指示并进入固定单手模式，同时抑制本次抬手触发的链接跳转，按 Escape 或点击窗口外区域可退出。
+当用户鼠标悬停在目标作品元素并经过配置的悬停延迟后，预览窗口 SHALL 打开并随鼠标移动定位；按住 Ctrl 或 Meta 键时窗口 SHALL 保持打开且可交互；在未固定状态下左键按下后，进度环 SHALL 在 `min(长按时长 / 2, 200 毫秒)` 后出现（避免单击时瞬间闪烁），按住达到设定时长后进入固定单手模式，同时抑制本次抬手触发的链接跳转，按 Escape 或点击窗口外区域可退出。
 
 #### Scenario: Hover trigger and pointer leave dismiss
 - **WHEN** 鼠标移入目标作品停留超过悬停延迟后移出到非预览区域，且未按住 Ctrl/Meta 或进入单手模式

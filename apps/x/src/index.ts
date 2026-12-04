@@ -1,3 +1,4 @@
+import type { DownloadRecord } from "@previewer/core/downloads";
 import {
   createDownloadManager,
   mountDownloadPanel,
@@ -22,6 +23,7 @@ import type { Photo } from "./photos";
 import {
   findPhotoAnchor,
   loadOriginalPhoto,
+  mediaImage,
   originalSources,
   photoLink,
   readGallery,
@@ -29,6 +31,7 @@ import {
   readPostTweet,
   withDimensions,
 } from "./photos";
+import { createBackToTop } from "./scroll-top";
 import { captureTweets } from "./tweets";
 
 const isDirectMedia = location.hostname === "pbs.twimg.com";
@@ -149,6 +152,12 @@ function hideLikedTiles() {
   }
 }
 
+function downloadImages(record: DownloadRecord) {
+  const thumbnail = mediaImage(record.url, "360x360");
+  const preview = mediaImage(record.url, "large");
+  return thumbnail && preview ? { thumbnail, preview } : undefined;
+}
+
 onDomReady(() => {
   const settings = createSettingsStore("xpreviewer", schema);
   const i18n = createI18n(settings.value.language, {
@@ -171,7 +180,9 @@ onDomReady(() => {
     attributeFilter: ["lang"],
   });
 
-  const host = createUiHost();
+  const host = createUiHost(document, {
+    dockOffset: { bottom: 48 },
+  });
   const openSettings = mountSettingsPanel(host, settings, i18n);
   const menu = GM_registerMenuCommand(i18n.t("settings"), openSettings);
   i18n.subscribe(() => {
@@ -186,7 +197,6 @@ onDomReady(() => {
         resolveRecordLink: (record) => record.recordLink,
       });
   if (downloads) {
-    mountDownloadPanel(host, downloads, i18n);
     createFavoriteFilter(
       host,
       i18n,
@@ -196,6 +206,10 @@ onDomReady(() => {
       },
       unsafeWindow
     );
+    mountDownloadPanel(host, downloads, i18n, {
+      recordImages: downloadImages,
+    });
+    createBackToTop(host, i18n, unsafeWindow);
   }
 
   createPreviewEngine(host, preview, i18n, {

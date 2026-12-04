@@ -59,8 +59,15 @@ X 适配器 SHALL 仅在用户主页照片页（`/<handle>/media`）路由显示
 - **THEN** 右下角过滤已爱心按钮 SHALL 自动隐藏
 
 ### Requirement: X original downloads and schema-driven settings panel
-`apps/x` SHALL 使用匿名请求模式（`anonymous: true`）通过底座下载引擎下载 `pbs.twimg.com` 原图并配置 30 秒进度停滞超时；Tampermonkey「设置」菜单 SHALL 打开统一配置面板，仅展示 X 平台实际接入的设置项（语言、启用预览、悬停延迟、长按时长、显示爱心数等）。
+`apps/x` SHALL 使用匿名请求模式（`anonymous: true`）通过底座下载引擎下载 `pbs.twimg.com` 原图并配置 30 秒进度停滞超时；下载列表 SHALL 为 `pbs.twimg.com` 记录显示 360×360 缩略图，并在悬浮缩略图时预览 `name=large` 大图；Tampermonkey「设置」菜单 SHALL 打开统一配置面板，仅展示 X 平台实际接入的设置项（语言、启用预览、悬停延迟、长按时长、显示爱心数等）。
 
 #### Scenario: Open settings panel on X
 - **WHEN** 用户点击 Tampermonkey 菜单中的设置入口
 - **THEN** 右下角打开 Shadow DOM 配置面板，展示 X 平台已接入的配置字段并隐藏高级设置区，保存后立即生效无需刷新页面
+
+### Requirement: Pixiv-consistent dock buttons and back-to-top on X
+X 的右下角垂直 Dock SHALL 使用与 Pixiv 相同的 48 像素圆形按钮尺寸与右侧偏移，并将底部偏移设为 48 像素；过滤已爱心按钮 SHALL 位于下载管理按钮之上，Dock 底部 SHALL 始终显示回到顶部按钮，页面向下滚动一定距离前保持置灰且不可点击，可点击时点击后平滑滚动至页面顶部。
+
+#### Scenario: Return to top after scrolling
+- **WHEN** 用户向下滚动 X 时间线超过一屏后点击 Dock 中的回到顶部按钮
+- **THEN** 页面 SHALL 平滑滚动回顶部，回到顶部后该按钮 SHALL 恢复置灰并可再次滚动使用
