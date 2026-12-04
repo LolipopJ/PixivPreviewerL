@@ -8,8 +8,8 @@ This pnpm workspace maintains Tampermonkey userscripts for Pixiv, X, and Weibo o
 - `apps/x/src/` contains X photo gallery adapters, GraphQL tweet indexing, and X-specific settings, filtering, and translations.
 - `apps/weibo/src/` contains desktop Weibo route and media parsing, passive JSON indexing, Live photo rendering, and the native floating-panel mount. The [Weibo README](apps/weibo/README.md) covers supported pages and behavior.
 - `packages/core/src/` contains shared Shadow DOM UI and Dock, preview, downloads, settings, localization, favorite filtering, and browser utilities. Keep Core free of runtime dependencies.
-- `apps/<app>/tsdown.config.ts` holds each userscript’s build config and metadata banner. Each app owns its version, `CHANGELOG.md`, and `dist/` output.
-- `scripts/release.mjs` and `.github/workflows/release.yml` release one app at a time. `docs/` holds Pixiv README images.
+- `apps/<app>/tsdown.config.ts` holds each userscript’s build config and metadata banner. Each app owns its `CHANGELOG.md` and `dist/` output. The root `package.json` owns the shared version.
+- `scripts/release.mjs` and `.github/workflows/release.yml` release all userscripts together. `docs/` holds Pixiv README images.
 
 ## Checks
 
@@ -27,8 +27,8 @@ Run the relevant lint checks on touched files. Build any userscript with `pnpm -
 ## Build and release
 
 - Build userscripts with tsdown targeting `chrome107`, using CJS and `minify: false`. Keep each result a single userscript file. Update metadata in the app’s tsdown banner and add grants there for any additional Tampermonkey API.
-- Use the workflow’s `app` and `version` inputs. A release updates the chosen app’s package version, changelog, and distributable and creates an `<app>-v<version>` tag. Move shipped entries from `Unreleased` to `## [x.y.z] - YYYY-MM-DD` and keep comparison links up to date.
-- The Pixiv dist file is tracked. Rebuild it for releases or when requested and generate all distributables with tsdown. The Pixiv version also drives the upgrade dialog.
+- Run the Release workflow from the default branch. It assigns a shared `YYYY.MDD.N` version in Asia/Shanghai, updates the root manifest and app changelogs, and publishes all userscripts under one `v<version>` tag. Move shipped entries from `Unreleased` to `## [<version>] - YYYY-MM-DD` and keep comparison links up to date.
+- Name each tracked dist file `<package-name>.user.js`. Generate the distributables with tsdown for releases or when requested. The shared version also drives the Pixiv upgrade dialog.
 - Declare Pixiv build-time values such as `VERSION` and `BUG_REPORT_PAGE` in its tsdown `env`.
 
 ## Conventions
@@ -38,7 +38,7 @@ Run the relevant lint checks on touched files. Build any userscript with `pnpm -
 - Keep userscript UI strings in the relevant i18n module. Follow the site language by default and fall back to English. Match surrounding comments and reserve comments for behavior or platform quirks that need explanation.
 - Use per-record download keys and browser locks for shared downloads. Keep GM writes idempotent. The X interceptor observes timeline JSON in memory, leaving page request results intact.
 - Prefer stable platform selectors. Handle missing or changed markup using the app’s logger.
-- Follow Conventional Commits and use `release <app>-v<version>` for release commits.
+- Follow Conventional Commits and use `release v<version>` for release commits.
 
 ### Pixiv
 

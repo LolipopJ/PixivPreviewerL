@@ -31,8 +31,10 @@ Run `pnpm build` to build all userscripts. To check a build temporarily, run `pn
 
 ## Release
 
-From the default branch, open **Actions → Release → Run workflow**, select `pixiv`, `x`, or `weibo`, and enter the next version. The workflow updates the selected app’s package and changelog, builds and verifies its userscript, and publishes an app-specific tag such as `pixiv-v1.10.3`, `x-v0.1.1`, or `weibo-v0.1.1`. Tampermonkey update URLs point to each app’s file in `apps/<app>/dist/`. If GitHub Release publication fails after the tag is pushed, rerun the workflow with the same app and version.
+From the default branch, open **Actions → Release → Run workflow**. The workflow updates the root `package.json` and app changelogs, builds and verifies all userscripts, and publishes them as assets of a single GitHub Release. Tampermonkey update URLs point to each app’s file in `apps/<app>/dist/`.
+
+Versions follow `YYYY.MDD.N` in the Asia/Shanghai time zone. Combine the month and two-digit day into one number, such as `105` for January 5. `N` starts at 0 each day. For example, `v2026.1204.0` is the first release on December 4, 2026, and `v2026.1204.1` is the second. If publishing fails after the tag is pushed, rerun the same workflow run to finish publishing that version.
 
 ```sh
-node scripts/release.mjs --app weibo --version 0.1.1 --dry-run
+node scripts/release.mjs --dry-run
 ```

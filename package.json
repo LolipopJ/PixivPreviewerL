@@ -1,7 +1,12 @@
 {
   "name": "previewer-workspace",
+  "version": "2026.1204.0",
   "private": true,
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LolipopJ/PixivPreviewerL.git"
+  },
   "scripts": {
     "build": "pnpm -r --if-present run build",
     "typecheck": "pnpm -r run typecheck",

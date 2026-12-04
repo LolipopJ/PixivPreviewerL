@@ -18,6 +18,7 @@
 
 ### Changed
 
+- Use the workspace calendar version for X builds and the shared GitHub Release.
 - Reveal the long-press progress ring only after half of the configured hold delay (capped at 200 ms), so a single click no longer flashes the preview-mode animation.
 - Place the hide-liked dock button above downloads to match Pixiv's dock order.
 - Keep the semi-transparent overlay while a hover preview swaps photos, replacing its center spinner with a top progress bar, and keep the expanded, pre-sized window free of the center spinner.

@@ -31,8 +31,10 @@ pnpm --filter pixiv-previewer-l verify:regression
 
 ## 发布
 
-从默认分支打开 **Actions → Release → Run workflow**，选择 `pixiv`、`x` 或 `weibo` 并输入下一个版本号。工作流会更新该应用的包版本和更新日志，构建并验证油猴脚本，再用 `pixiv-v1.10.3`、`x-v0.1.1` 或 `weibo-v0.1.1` 形式的标签发布。Tampermonkey 更新地址指向各应用在 `apps/<app>/dist/` 中的文件。标签已推送但 GitHub Release 发布失败时，使用相同应用和版本重跑。
+从默认分支打开 **Actions → Release → Run workflow**。工作流会更新根目录的 `package.json` 和各应用的更新日志，构建并验证全部油猴脚本，然后在同一个 GitHub Release 中上传所有脚本。Tampermonkey 更新地址指向各应用在 `apps/<app>/dist/` 中的文件。
+
+版本采用上海时区的 `YYYY.MDD.N`。月份与两位日期合为一个数字，例如 1 月 5 日为 `105`。`N` 每天从 0 开始。以 2026 年 12 月 4 日为例，首次发布为 `v2026.1204.0`，第二次为 `v2026.1204.1`。若标签已推送但发布失败，重跑同一次工作流即可继续发布该版本。
 
 ```sh
-node scripts/release.mjs --app weibo --version 0.1.1 --dry-run
+node scripts/release.mjs --dry-run
 ```

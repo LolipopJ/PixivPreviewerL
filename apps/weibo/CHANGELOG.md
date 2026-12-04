@@ -13,7 +13,7 @@
 - Download the static original of the current gallery page through the shared cross-tab download manager.
 - Place the download button above Weibo’s native back-to-top control, styled with the site’s floating-panel shell and `woo-font` icon.
 - Show the Weibo like count and your like state when the page data provides them, with settings text in the UI languages.
-- Build and release WeiboPreviewer as a separate workspace app.
+- Publish Weibo Previewer in the shared GitHub Release with the workspace calendar version.
 
 ### Fixed
 

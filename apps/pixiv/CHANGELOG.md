@@ -1,6 +1,6 @@
 # Changelog
 
-This file records notable changes to PixivPreviewerL. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and version headings use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+This file records notable changes to PixivPreviewerL. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and workspace releases use calendar versions.
 
 For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://greasyfork.org/scripts/533844-pixiv-previewer-l/versions).
 
@@ -12,7 +12,7 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 - Add a **Download Ugoira** button to Ugoira hover previews that converts the animation to a GIF in the browser with `fflate` and `gifenc`, loaded through Tampermonkey `@require`, plus the native `ImageDecoder` API; the button appears only when those dependencies are available, and conversion progress plus the saved GIF are recorded in the download history.
 - Make the bookmark count badge in the hover preview toggle the artwork bookmark and update its count, state, and color.
 - Pre-size hover previews from cached artwork page dimensions before the original image finishes loading.
-- Build and publish Pixiv from the manual GitHub Actions workflow using its own version, update URL, and pixiv-prefixed release tag.
+- Publish Pixiv via the manual GitHub Actions workflow using the shared workspace version.
 - Add the **Show bookmark count** (`showFavoriteCount`) setting to control bookmark count badges in hover previews while keeping `R-18`/`R-18G`, Ugoira, and AI badges visible.
 - Add a **Ugoira download format** setting (`ugoiraDownloadFormat`, default `gif`) with GIF and APNG options; APNG reuses original PNG frames when possible and falls back to native PNG encoding.
 - Isolate script version metadata under the dedicated storage key `pixiv-previewer-l.internal.version`.

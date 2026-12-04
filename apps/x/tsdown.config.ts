@@ -1,5 +1,6 @@
 import { defineConfig } from "tsdown";
 
+import workspace from "../../package.json" with { type: "json" };
 import pkg from "./package.json" with { type: "json" };
 
 const filename = "x-previewer.user.js";
@@ -27,7 +28,7 @@ export default defineConfig({
 // @name:de             X Previewer
 // @name:fr             X Previewer
 // @namespace           ${pkg.homepage}
-// @version             ${pkg.version}
+// @version             ${workspace.version}
 // @description         ${pkg.description}
 // @description:zh-CN   悬浮预览并下载 X 推文原图。
 // @description:zh-TW   懸浮預覽並下載 X 推文原圖。

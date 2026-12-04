@@ -1,23 +1,10 @@
 name: Release
 on:
   workflow_dispatch:
-    inputs:
-      app:
-        description: "Userscript to release"
-        required: true
-        type: choice
-        options:
-          - pixiv
-          - x
-          - weibo
-      version:
-        description: "Release version (e.g. 1.10.3 or v1.10.3)"
-        required: true
-        type: string
 
 concurrency:
   group: release
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   release:
@@ -25,7 +12,6 @@ jobs:
     permissions:
       contents: write
     env:
-      TZ: Asia/Shanghai
       HUSKY: "0"
     steps:
       - name: Check release branch
@@ -46,40 +32,33 @@ jobs:
           package-manager-cache: false
       - name: Prepare release files
         id: prepare
-        env:
-          APP: ${{ inputs.app }}
-          INPUT_VERSION: ${{ inputs.version }}
-        run: node scripts/release.mjs --app "$APP" --version "$INPUT_VERSION"
+        run: node scripts/release.mjs
       - uses: pnpm/action-setup@v6
         if: steps.prepare.outputs.resume == 'false'
         with:
           version: 12
-      - name: Build userscript
+      - name: Build userscripts
         if: steps.prepare.outputs.resume == 'false'
-        env:
-          PACKAGE_NAME: ${{ steps.prepare.outputs.packageName }}
         run: |
           pnpm install --frozen-lockfile
-          pnpm --filter "$PACKAGE_NAME" run build
-      - name: Verify userscript and push release commit and tag
+          pnpm build
+      - name: Verify userscripts and push release commit and tag
         env:
-          APP: ${{ steps.prepare.outputs.app }}
-          VERSION: ${{ steps.prepare.outputs.version }}
+          FILES: ${{ steps.prepare.outputs.files }}
           TAG: ${{ steps.prepare.outputs.tag }}
           RESUME: ${{ steps.prepare.outputs.resume }}
-          PACKAGE_FILE: ${{ steps.prepare.outputs.packageFile }}
-          CHANGELOG_FILE: ${{ steps.prepare.outputs.changelogFile }}
-          USERSCRIPT: ${{ steps.prepare.outputs.userscript }}
         run: |
           if [[ "$RESUME" == true ]]; then
             git switch --detach "refs/tags/$TAG"
           fi
-          node scripts/release.mjs --app "$APP" --version "$VERSION" --verify
+          node scripts/release.mjs --verify
           if [[ "$RESUME" == false ]]; then
+            paths="$(jq -er '.[]' <<< "$FILES")"
+            mapfile -t files <<< "$paths"
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -- "$PACKAGE_FILE" "$CHANGELOG_FILE" "$USERSCRIPT"
-            git commit -m "release $TAG"
+            git add -- "${files[@]}"
+            git commit -m "release $TAG" -m "GitHub-Run-Id: $GITHUB_RUN_ID"
             git tag -a "$TAG" -m "release $TAG"
             git push --atomic origin "HEAD:$GITHUB_REF" "refs/tags/$TAG"
           fi
@@ -87,20 +66,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.prepare.outputs.tag }}
-          USERSCRIPT: ${{ steps.prepare.outputs.userscript }}
+          LATEST: ${{ steps.prepare.outputs.latest }}
+          USERSCRIPTS: ${{ steps.prepare.outputs.userscripts }}
         run: |
+          paths="$(jq -er '.[]' <<< "$USERSCRIPTS")"
+          mapfile -t userscripts <<< "$paths"
           if release="$(gh release view "$TAG" --json isDraft,assets 2>/dev/null)"; then
             if [[ "$(jq -r '.isDraft' <<< "$release")" == true ]]; then
-              gh release upload "$TAG" "$USERSCRIPT" --clobber
-              gh release edit "$TAG" --draft=false --verify-tag
-            elif ! jq -e --arg asset "${USERSCRIPT##*/}" 'any(.assets[]; .name == $asset and .state == "uploaded")' <<< "$release" > /dev/null; then
-              echo "::error::Release $TAG is already published without ${USERSCRIPT##*/}."
-              exit 1
+              gh release upload "$TAG" "${userscripts[@]}" --clobber
+              gh release edit "$TAG" --draft=false --verify-tag --latest="$LATEST"
+            else
+              for userscript in "${userscripts[@]}"; do
+                if ! jq -e --arg asset "${userscript##*/}" 'any(.assets[]; .name == $asset and .state == "uploaded")' <<< "$release" > /dev/null; then
+                  echo "::error::Release $TAG is already published without ${userscript##*/}."
+                  exit 1
+                fi
+              done
             fi
           else
             notes=(--notes-file "$RUNNER_TEMP/release-notes.md")
             if [[ ! -s "$RUNNER_TEMP/release-notes.md" ]]; then
               notes=(--generate-notes)
             fi
-            gh release create "$TAG" "$USERSCRIPT" --title "$TAG" --verify-tag "${notes[@]}"
+            gh release create "$TAG" "${userscripts[@]}" --title "$TAG" --verify-tag --latest="$LATEST" "${notes[@]}"
           fi

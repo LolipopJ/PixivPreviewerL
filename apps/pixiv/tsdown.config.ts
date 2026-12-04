@@ -1,14 +1,8 @@
 import svg from "rollup-plugin-svg";
 import { defineConfig } from "tsdown";
 
+import workspace from "../../package.json" with { type: "json" };
 import packageJson from "./package.json" with { type: "json" };
-
-const formatBuildDate = (date = new Date()) => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}${month}${day}`;
-};
 
 export default defineConfig({
   entry: ["src/index.ts"],
@@ -27,7 +21,7 @@ export default defineConfig({
   clean: true,
   plugins: [svg()],
   env: {
-    VERSION: packageJson.version,
+    VERSION: workspace.version,
     BUG_REPORT_PAGE: packageJson.bugs.url,
   },
   // gifenc 只发布 CommonJS 构建，data URL require 先为它注入 exports。
@@ -42,7 +36,7 @@ export default defineConfig({
 // @name:de             Pixiv Previewer L
 // @name:fr             Pixiv Previewer L
 // @namespace           ${packageJson.homepage}
-// @version             ${packageJson.version}-${formatBuildDate()}
+// @version             ${workspace.version}
 // @description         ${packageJson.description}
 // @description:zh-CN   Pixiv 油猴脚本。鼠标悬停即可预览插画、漫画和动图。支持按收藏数排序、原图下载与进度追踪、隐藏已收藏作品和本地标签管理。
 // @description:zh-TW   Pixiv 油猴腳本。滑鼠懸停即可預覽插畫、漫畫與動圖。支援依收藏數排序、原圖下載與進度追蹤、隱藏已收藏作品和本地標籤管理。
