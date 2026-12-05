@@ -2,12 +2,12 @@
 
 ## Purpose
 
-提供基于独立存储键与浏览器锁协调的跨标签下载引擎（原图与本地生成文件）、基于实际下载进度的 30 秒停滞超时机制、页面内最多 5 条并发传输的排队机制，以及固定于页面右下角的下载列表管理面板。
+提供基于独立存储键与浏览器锁协调的跨标签下载引擎（原图与本地生成文件）、基于实际下载进度的 30 秒停滞超时与基于浏览器锁的跨标签存活判定、页面内最多 5 条并发传输的排队机制，以及固定于页面右下角的下载列表管理面板。
 
 ## Requirements
 
 ### Requirement: Per-record cross-tab storage and lock coordination
-下载引擎 SHALL 按平台命名空间隔离记录，为每条下载任务分配独立 GM 存储键并通过 `navigator.locks` 串行化启动、重试与清理操作；状态变更时 SHALL 通知其他同源标签页实时同步，避免多标签同时下载不同图片时发生记录互相覆盖。
+下载引擎 SHALL 按平台命名空间与页面来源（`location.origin`）隔离下载记录与变更通知键，使 GM 存储的作用域与 Web Locks 一致：同一来源的标签页共享记录，不同来源（如 `weibo.com` 与 `www.weibo.com`）互不可见；引擎 SHALL 为每条下载任务分配独立 GM 存储键并通过 `navigator.locks` 串行化启动、重试与清理操作；状态变更时 SHALL 通知其他同源标签页实时同步，避免多标签同时下载不同图片时发生记录互相覆盖。
 
 #### Scenario: Concurrent downloads across two tabs
 - **WHEN** 用户在两个同源标签页几乎同时发起不同图片的原图下载
@@ -17,16 +17,24 @@
 - **WHEN** 两个标签页同时对同一条待重试记录点击重试
 - **THEN** 仅获取锁的标签页 SHALL 发起网络传输，另一标签页不重复下载
 
-### Requirement: Progress-driven 30s stall timeout and cross-tab expiry
-下载传输期间，每当已下载字节数 `loaded` 发生正向推进时，引擎 SHALL 重置 30 秒（或配置值）的本地停滞计时器并节流刷新记录的存活边界时间 `expiresAt`；若进度（含首包等待）停滞在同一字节数满 30 秒仍无推进，引擎 SHALL 主动中止请求并将记录标记为 `failed`（超时）；其他标签页检测到 `downloading` 记录超过 `expiresAt` 时 SHALL 将其视为 `interrupted` 可重试，且不引入空闲轮询；关闭非 bfcache 页面时 SHALL 立即将本页活动下载标为 `interrupted`。
+#### Scenario: Different origins never claim each other's transfers
+- **WHEN** 同一脚本在 `weibo.com` 与 `www.weibo.com` 两个来源上同时运行
+- **THEN** 两个来源 SHALL 各自维护独立的记录与锁，任一侧都不得把另一侧仍在进行的下载判为中断，也不得重复发起或覆盖对方的记录
+
+### Requirement: Progress-driven 30s stall timeout and lock-based cross-tab liveness
+下载传输期间，每当已下载字节数 `loaded` 发生正向推进时，引擎 SHALL 重置 30 秒（或配置值）的本地停滞计时器；若进度（含首包等待）停滞在同一字节数满 30 秒仍无推进，引擎 SHALL 主动中止请求并将记录标记为 `failed`（超时）。记录的存活 SHALL 以该任务的浏览器锁为准：仍被持有的 `downloading` 记录视为进行中，锁已释放的记录 SHALL 立即视为 `interrupted` 可重试而不等待任何过期时间；仅在存在非本页面持有的 `downloading` 记录时按固定间隔复查锁状态，不引入空闲轮询；关闭非 bfcache 页面时 SHALL 立即将本页活动下载标为 `interrupted`。
 
 #### Scenario: Long download with steady progress succeeds
 - **WHEN** 某张大图总耗时 60 秒，但每隔 2 秒均有新的字节进度推进
-- **THEN** 停滞计时器与存活边界持续顺延，下载 SHALL 正常完成而不会被 30 秒限制误杀
+- **THEN** 停滞计时器持续顺延，下载 SHALL 正常完成而不会被 30 秒限制误杀
 
 #### Scenario: Stalled download aborts after 30s without progress
 - **WHEN** 下载在首包前或传输中途连续 30 秒字节进度停滞不变
 - **THEN** 引擎 SHALL 中止请求，将任务状态更新为超时失败并允许用户后续重试
+
+#### Scenario: Reloaded tab shows its unfinished download as interrupted
+- **WHEN** 下载仍处于进行中状态时用户刷新页面
+- **THEN** 重新加载后的下载列表 SHALL 立即把该记录显示为中断状态并提供重试操作
 
 #### Scenario: Owner tab closed interrupts download for other tabs
 - **WHEN** 正在下载的标签页被用户关闭（或触发卸载）

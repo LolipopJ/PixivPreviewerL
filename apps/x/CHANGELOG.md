@@ -8,6 +8,8 @@
 
 ### Fixed
 
+- Show a download left unfinished by a page reload or closed tab as interrupted right away, so it can be retried from the download list instead of waiting out the old 35-second grace period without any action.
+- Keep download records and their locks in the same per-origin scope, so `x.com` and `twitter.com` pages no longer mark each other's running downloads as interrupted or download the same photo twice.
 - Nudge preview badge text down by 1 px for X's Western font stack so labels sit optically centered in their pills, keeping the download and page icons aligned with the text.
 
 ## [2026.1204.0] - 2026-12-04

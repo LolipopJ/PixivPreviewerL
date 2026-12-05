@@ -49,7 +49,6 @@ export interface DownloadRecord extends Omit<
   status: DownloadStatus;
   createdAt: number;
   completedAt?: number;
-  expiresAt: number | null;
   loaded: number;
   total: number | null;
   /** 生成下载的 0-100 进度；普通下载使用 `loaded` / `total`。 */
@@ -80,6 +79,7 @@ function readNumber(value: DynamicNumber | undefined, fallback: number) {
 }
 
 const downloadConcurrency = 5;
+const lockPollMs = 1_000;
 
 interface TransferUpdate {
   loaded?: number;
@@ -192,8 +192,11 @@ async function saveOriginal(
 }
 
 export function createDownloadManager(options: Options) {
-  const prefix = options.namespace + ".download.";
-  const changed = options.namespace + ".downloads.changed";
+  // Web Locks 按来源隔离，记录与变更通知必须跟着来源分键；否则另一来源的页面
+  // 看不到这把锁，会把仍在进行的下载判为中断并再发一次请求覆盖原记录。
+  const scope = options.namespace + "." + location.origin;
+  const prefix = scope + ".download.";
+  const changed = scope + ".downloads.changed";
   const getStallTimeoutMs = () =>
     Math.max(1, readNumber(options.stallTimeoutMs, 30_000));
   const getProgressPersistMs = () =>
@@ -236,8 +239,7 @@ export function createDownloadManager(options: Options) {
     record: DownloadRecord,
     locked = false
   ): DownloadRecord =>
-    record.status === "downloading" &&
-    (record.expiresAt === null ? !locked : Date.now() >= record.expiresAt)
+    record.status === "downloading" && !locked
       ? { ...record, status: "interrupted" }
       : record;
 
@@ -247,10 +249,7 @@ export function createDownloadManager(options: Options) {
     const snapshot = Object.values(
       GM_getValues<Record<string, DownloadRecord | undefined>>(keys)
     ).filter((record) => record !== undefined);
-    const hasWrites = snapshot.some(
-      (record) => record.status === "downloading" && record.expiresAt === null
-    );
-    const held = hasWrites
+    const held = snapshot.some((record) => record.status === "downloading")
       ? new Set((await navigator.locks.query()).held?.map(({ name }) => name))
       : undefined;
     return snapshot
@@ -264,16 +263,13 @@ export function createDownloadManager(options: Options) {
     if (!listeners.size) return;
     const snapshot = await records();
     if (id !== updateId || !listeners.size) return;
-    const nextLockCheck = Date.now() + 1_000;
-    const next = snapshot.reduce(
-      (min, record) =>
-        record.status === "downloading"
-          ? Math.min(min, record.expiresAt ?? nextLockCheck)
-          : min,
-      Infinity
-    );
-    if (Number.isFinite(next))
-      expiry = setTimeout(update, Math.max(1, next - Date.now()));
+    // 其他标签页的传输只能通过它的锁判断存活，因此正在下载的记录要定期复查。
+    if (
+      snapshot.some(
+        (record) => record.status === "downloading" && !pending.has(record.id)
+      )
+    )
+      expiry = setTimeout(update, lockPollMs);
     for (const listener of listeners) listener(snapshot);
   }
 
@@ -295,8 +291,7 @@ export function createDownloadManager(options: Options) {
     progress: ((record: DownloadRecord) => void) | undefined,
     load: TransferLoader
   ) {
-    // 先在历史中登记排队记录；过期时间要等真正开始传输时再设置。
-    record.expiresAt = null;
+    // 排队中的任务也先登记，此时仍持有该任务的锁，其他标签页不会接管。
     write(record);
     void trimHistory();
     const slot = acquireSlot();
@@ -379,7 +374,6 @@ export function createDownloadManager(options: Options) {
           );
         }
         const now = Date.now();
-        record.expiresAt = now + getStallTimeoutMs() + 5_000;
         resetTimer();
         if (now - persisted >= getProgressPersistMs()) {
           persisted = now;
@@ -390,7 +384,6 @@ export function createDownloadManager(options: Options) {
 
       active.set(record.id, stop);
       try {
-        record.expiresAt = Date.now() + getStallTimeoutMs() + 5_000;
         write(record);
         progress?.({ ...record });
         void trimHistory();
@@ -408,8 +401,6 @@ export function createDownloadManager(options: Options) {
             const directory = record.directory ?? resolveDirectory?.();
             if (directory) {
               record.directory = directory;
-              // The record's lock stays held while Tampermonkey writes to disk.
-              record.expiresAt = null;
               write(record);
             }
             await saveOriginal(
@@ -544,7 +535,6 @@ export function createDownloadManager(options: Options) {
           attempt: crypto.randomUUID(),
           createdAt: now,
           completedAt: undefined,
-          expiresAt: null,
           loaded: 0,
           total: null,
           error: undefined,
@@ -585,7 +575,6 @@ export function createDownloadManager(options: Options) {
           attempt: crypto.randomUUID(),
           createdAt: now,
           completedAt: undefined,
-          expiresAt: null,
           loaded: 0,
           total: null,
           progress: 0,

@@ -6,6 +6,10 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ## [Unreleased]
 
+### Fixed
+
+- Mark a download left running by a reloaded or closed tab as interrupted immediately, so the download list offers retry instead of showing it as still in progress.
+
 ## [2026.1204.0] - 2026-12-04
 
 ### Added

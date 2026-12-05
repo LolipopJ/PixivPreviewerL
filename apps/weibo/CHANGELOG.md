@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Turn a download left running by a reloaded or closed tab into an interrupted record right away, so the download list can retry it instead of showing it as active.
+- Scope download records, change notifications, and locks to the page origin, so `weibo.com` and `www.weibo.com` pages no longer interrupt or duplicate each other's running downloads.
 - Limit comment photo previews to the hovered comment's own images and hide the post's like metadata there, so comment paging no longer includes the main post and the preview only shows the page counter and download button.
 
 ## [2026.1204.0] - 2026-12-04

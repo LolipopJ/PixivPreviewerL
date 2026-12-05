@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createDownloadManager } from "../src/downloads/manager.ts";
+import {
+  createDownloadManager,
+  isRetryable,
+} from "../src/downloads/manager.ts";
 
 function arrange() {
   const storage = new Map();
@@ -9,6 +12,7 @@ function arrange() {
   const held = new Set();
   Object.assign(globalThis, {
     window: new EventTarget(),
+    location: { origin: "https://x.com" },
     document: {
       createElement: () => ({ click() {}, remove() {} }),
       body: { append() {} },
@@ -69,8 +73,14 @@ function arrange() {
     url: "https://pbs.twimg.com/media/" + name,
     filename: name + ".png",
   });
-  return { pending, item };
+  // 触发页面卸载：浏览器会释放该文档持有的 Web Locks。
+  const closePage = () => held.clear();
+  return { pending, item, closePage };
 }
+
+const flush = async () => {
+  for (let index = 0; index < 20; index++) await Promise.resolve();
+};
 
 test("tabs write independent records and the same retry starts only once", async () => {
   const { pending, item } = arrange();
@@ -352,7 +362,7 @@ test("failed generated downloads cannot be retried but can be removed", async ()
   assert.equal((await manager.records()).length, 0);
 });
 
-test("queued downloads enter history before starting and expire only from their start", async (t) => {
+test("queued downloads enter history before starting and stay owned until a slot frees", async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
   const { pending, item } = arrange();
   const manager = createDownloadManager({ namespace: "queued-history" });
@@ -364,7 +374,7 @@ test("queued downloads enter history before starting and expire only from their 
     (record) => record.filename === "queued-5.png"
   );
   assert.equal(queued.status, "downloading");
-  assert.equal(queued.expiresAt, null);
+  assert.equal(isRetryable(queued), false);
 
   for (let second = 1; second <= 40; second++) {
     for (let index = 0; index < 5; index++) pending[index].progress(second);
@@ -384,10 +394,67 @@ test("queued downloads enter history before starting and expire only from their 
     (record) => record.filename === "queued-5.png"
   );
   assert.equal(started.status, "downloading");
-  assert.equal(started.expiresAt, 75_000);
 
   for (let index = 1; index < 6; index++) pending[index].complete();
   assert.deepEqual(await Promise.all(results), Array(6).fill("completed"));
+});
+
+test("a closed page's download reaches subscribers as interrupted after a lock re-check", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const { pending, item, closePage } = arrange();
+  const page = createDownloadManager({ namespace: "reload" });
+  const abandoned = page.start(item("stuck"));
+  await flush();
+
+  const reloaded = createDownloadManager({ namespace: "reload" });
+  const statuses = [];
+  const unsubscribe = reloaded.subscribe((records) =>
+    statuses.push(records.map(({ status }) => status).join())
+  );
+  await flush();
+  assert.equal(statuses.at(-1), "downloading");
+
+  closePage();
+  t.mock.timers.tick(1_000);
+  await flush();
+  assert.equal(statuses.at(-1), "interrupted");
+  assert.equal(isRetryable((await reloaded.records())[0]), true);
+
+  const record = (await reloaded.records())[0];
+  const retry = reloaded.retry(record.id);
+  await flush();
+  assert.equal(pending.length, 2);
+  pending[1].complete();
+  assert.equal(await retry, "completed");
+
+  // 关闭页面的遗留任务不得覆盖重试后已完成的记录。
+  page.cancel(record.id);
+  assert.equal(await abandoned, "interrupted");
+  assert.equal((await reloaded.records())[0].status, "completed");
+  unsubscribe();
+});
+
+test("records and locks stay separate per page origin", async () => {
+  const { pending, item } = arrange();
+  globalThis.location = { origin: "https://weibo.com" };
+  const main = createDownloadManager({ namespace: "weibo" });
+  const running = main.start(item("cross"));
+  await flush();
+  assert.equal((await main.records())[0].status, "downloading");
+
+  globalThis.location = { origin: "https://www.weibo.com" };
+  const other = createDownloadManager({ namespace: "weibo" });
+  assert.deepEqual(await other.records(), []);
+  const duplicate = other.start(item("cross"));
+  await flush();
+  assert.equal(pending.length, 2);
+  pending[1].complete();
+  assert.equal(await duplicate, "completed");
+  assert.equal((await other.records())[0].status, "completed");
+
+  assert.equal((await main.records())[0].status, "downloading");
+  pending[0].complete();
+  assert.equal(await running, "completed");
 });
 
 test("a failed source falls back to an alternate and keeps its filename", async () => {
