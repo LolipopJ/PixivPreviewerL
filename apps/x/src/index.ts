@@ -6,7 +6,7 @@ import {
 import { createFavoriteFilter } from "@previewer/core/fav-filter";
 import { createUiHost } from "@previewer/core/host";
 import { createI18n, languageOptions } from "@previewer/core/i18n";
-import { onDomReady } from "@previewer/core/infra/dom";
+import { addShadowStyle, onDomReady } from "@previewer/core/infra/dom";
 import type {
   PreviewAdapter,
   PreviewGalleryItem,
@@ -20,6 +20,7 @@ import {
 
 import { messages } from "./i18n";
 import { setTweetLike } from "./likes";
+import { mountNativeDock } from "./native-dock";
 import type { Photo } from "./photos";
 import {
   findPhotoAnchor,
@@ -38,6 +39,12 @@ import { captureTweets } from "./tweets";
 const isDirectMedia = location.hostname === "pbs.twimg.com";
 const tweets = isDirectMedia ? undefined : captureTweets(unsafeWindow);
 const isMediaPage = (url: URL) => /^\/[a-z\d_]+\/media\/?$/i.test(url.pathname);
+
+// X 的西文字体栈让行框基线偏高，给徽章顶部补 2px 让文字下移 1px，图标同步上移抵消。
+const badgeBaselineStyle = `
+  .preview-header .preview-badge { padding: 2px 8px 0; }
+  .preview-header .preview-badge > svg { transform: translateY(-1px); }
+`;
 
 const schema = composeSettingsSchema([
   {
@@ -164,9 +171,8 @@ onDomReady(() => {
     attributeFilter: ["lang"],
   });
 
-  const host = createUiHost(document, {
-    dockOffset: { bottom: 48 },
-  });
+  const host = createUiHost(document);
+  addShadowStyle(host.root, badgeBaselineStyle);
   const openSettings = mountSettingsPanel(host, settings, i18n);
   const menu = GM_registerMenuCommand(i18n.t("settings"), openSettings);
   i18n.subscribe(() => {
@@ -194,6 +200,7 @@ onDomReady(() => {
       recordImages: downloadImages,
     });
     createBackToTop(host, i18n, unsafeWindow);
+    mountNativeDock(host, unsafeWindow);
   }
 
   createPreviewEngine(host, preview, i18n, {

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Show the dock above X's bottom-right floating buttons (Grok, chat, messages) on wide layouts, inheriting their size, shape, colors, and shadow, and move it with them as they appear or disappear; narrow layouts keep the fixed Pixiv-style 48 px buttons.
+
+### Fixed
+
+- Nudge preview badge text down by 1 px for X's Western font stack so labels sit optically centered in their pills, keeping the download and page icons aligned with the text.
+
 ## [2026.1204.0] - 2026-12-04
 
 ### Added

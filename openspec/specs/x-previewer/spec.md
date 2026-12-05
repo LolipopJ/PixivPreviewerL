@@ -18,7 +18,7 @@
 - **THEN** 预览引擎正常运行，而右下角下载列表按钮与过滤已爱心按钮 SHALL 不予挂载
 
 ### Requirement: X photo gallery resolution and original preview
-X 适配器 SHALL 从推文链接 DOM、React Fiber Redux 状态及内存推文索引中解析完整多图画廊顺序、初始页码与媒体原始宽高，将 `pbs.twimg.com/media/*` 图片按原图格式探测回退（原始 hint / `jpg` / `png` + `name=orig`）加载并通过底座预览引擎呈现；仅在个人主页 `/media` 图片网格页启用按推文记忆上次预览页码，其余页面以当前悬停缩略图对应页码为准；已知宽高时预览窗口 SHALL 在原图下载完成前按比例预渲染尺寸。
+X 适配器 SHALL 从推文链接 DOM、React Fiber Redux 状态及内存推文索引中解析完整多图画廊顺序、初始页码与媒体原始宽高，将 `pbs.twimg.com/media/*` 图片按原图格式探测回退（原始 hint / `jpg` / `png` + `name=orig`）加载并通过底座预览引擎呈现；仅在个人主页 `/media` 图片网格页启用按推文记忆上次预览页码，其余页面以当前悬停缩略图对应页码为准；已知宽高时预览窗口 SHALL 在原图下载完成前按比例预渲染尺寸。X 使用西文字体栈，预览徽章 SHALL 补偿行框基线，让徽章文字与图标在原高度内视觉垂直居中。
 
 #### Scenario: Resolve multi-photo tweet from media grid tile
 - **WHEN** 用户在 X 用户 `/media` 网格页将鼠标悬停于仅渲染了首图缩略图的多图推文卡片上
@@ -65,8 +65,16 @@ X 适配器 SHALL 仅在用户主页照片页（`/<handle>/media`）路由显示
 - **WHEN** 用户点击 Tampermonkey 菜单中的设置入口
 - **THEN** 右下角打开 Shadow DOM 配置面板，展示 X 平台已接入的配置字段并隐藏高级设置区，保存后立即生效无需刷新页面
 
-### Requirement: Pixiv-consistent dock buttons and back-to-top on X
-X 的右下角垂直 Dock SHALL 使用与 Pixiv 相同的 48 像素圆形按钮尺寸与右侧偏移，并将底部偏移设为 48 像素；过滤已爱心按钮 SHALL 位于下载管理按钮之上，Dock 底部 SHALL 始终显示回到顶部按钮，页面向下滚动一定距离前保持置灰且不可点击，可点击时点击后平滑滚动至页面顶部。
+### Requirement: Native-aware dock buttons and back-to-top on X
+X 的垂直 Dock SHALL 在检测到站点右下角浮动按钮（Grok、聊天、私信）时，对齐显示在这些按钮上方 12 像素处，并沿用其按钮尺寸、圆角、背景色、图标颜色与阴影；找不到这些按钮时 SHALL 退回与 Pixiv 相同的 48 像素圆形按钮样式，固定在右下角（右侧 28 像素、底部偏移 48 像素）。过滤已爱心按钮 SHALL 位于下载管理按钮之上，Dock 底部 SHALL 始终显示回到顶部按钮，页面向下滚动一定距离前保持置灰且不可点击，可点击时点击后平滑滚动至页面顶部。
+
+#### Scenario: Dock follows X's floating buttons
+- **WHEN** 宽屏布局下 X 在右下角显示 Grok、聊天或私信浮动按钮，且用户在会话间或缩放窗口后改变了可见的浮动按钮
+- **THEN** Dock SHALL 移动到底部最上方的浮动按钮之上，右侧对齐，并使用与该按钮一致的尺寸、圆角、配色与阴影
+
+#### Scenario: Dock falls back without floating buttons
+- **WHEN** 窄屏布局或页面未显示任何右下角浮动按钮
+- **THEN** Dock SHALL 使用 48 像素圆形按钮样式固定在右下角
 
 #### Scenario: Return to top after scrolling
 - **WHEN** 用户向下滚动 X 时间线超过一屏后点击 Dock 中的回到顶部按钮
