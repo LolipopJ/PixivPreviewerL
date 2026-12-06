@@ -8,7 +8,7 @@
 // @name:de             X Previewer
 // @name:fr             X Previewer
 // @namespace           https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/x
-// @version             2026.1204.0
+// @version             2026.1206.0
 // @description         Hover to preview and download original photos on X.
 // @description:zh-CN   悬浮预览并下载 X 推文原图。
 // @description:zh-TW   懸浮預覽並下載 X 推文原圖。
@@ -75,43 +75,99 @@ function readNumber(value, fallback) {
 	return typeof resolved === "number" && Number.isFinite(resolved) ? resolved : fallback;
 }
 const downloadConcurrency = 5;
+const lockPollMs = 1e3;
+function isFinished(status) {
+	return status === "completed" || status === "sent";
+}
 function isRetryable(record) {
-	return !record.generated && record.status !== "downloading" && record.status !== "completed";
+	return !record.generated && record.status !== "downloading" && !isFinished(record.status);
+}
+function canRetry(record) {
+	return !record.generated && (isRetryable(record) || record.status === "sent");
 }
 function isImageBlob(blob) {
 	return blob instanceof Blob && (!blob.type || blob.type.startsWith("image/") || blob.type === "application/octet-stream");
 }
+const fallbackSaveErrors = /* @__PURE__ */ new Set([
+	"not_enabled",
+	"not_whitelisted",
+	"not_permitted",
+	"not_supported"
+]);
+var TampermonkeyDownloadError = class extends Error {
+	reason;
+	details;
+	constructor(reason, details) {
+		super(details || reason || "Unable to save");
+		this.reason = reason;
+		this.details = details;
+	}
+};
 function saveWithTampermonkey(blob, name, signal) {
 	return new Promise((resolve, reject) => {
-		const fail = () => reject(/* @__PURE__ */ new Error("Unable to save to the requested directory"));
+		let settled = false;
+		let request;
 		function settle(callback) {
+			if (settled) return;
+			settled = true;
 			signal?.removeEventListener("abort", abort);
 			callback();
 		}
 		function abort() {
-			request?.abort();
-			settle(fail);
+			try {
+				request?.abort();
+			} finally {
+				settle(() => reject(new TampermonkeyDownloadError("aborted")));
+			}
 		}
-		const request = GM_download({
-			url: blob,
-			name,
-			onload: () => settle(resolve),
-			onerror: () => settle(fail),
-			ontimeout: () => settle(fail)
-		});
+		if (signal?.aborted) {
+			abort();
+			return;
+		}
 		signal?.addEventListener("abort", abort, { once: true });
+		try {
+			request = GM_download({
+				url: blob,
+				name,
+				onload: () => settle(resolve),
+				onerror: (res) => settle(() => reject(new TampermonkeyDownloadError(res?.error, res?.details))),
+				ontimeout: () => settle(() => reject(new TampermonkeyDownloadError("timeout")))
+			});
+		} catch (error) {
+			settle(() => reject(error));
+			return;
+		}
+		if (signal?.aborted) abort();
 	});
 }
+function isUserCancelledSave(error) {
+	return error instanceof TampermonkeyDownloadError && typeof error.details === "string" && /cancel/i.test(error.details);
+}
+function isUnavailableTampermonkeySave(error) {
+	return !(error instanceof TampermonkeyDownloadError) || error.reason !== void 0 && fallbackSaveErrors.has(error.reason);
+}
 async function saveDownloadBlob({ blob, filename, directory, signal, onDirectoryFallback }) {
-	if (directory) {
-		if (typeof GM_download === "function" && globalThis.GM_info?.downloadMode !== "native" && globalThis.GM_info?.downloadMode !== "disabled") try {
+	if (typeof GM_download === "function" && globalThis.GM_info?.downloadMode !== "native" && globalThis.GM_info?.downloadMode !== "disabled") {
+		if (directory) try {
 			await saveWithTampermonkey(blob, directory + "/" + filename, signal);
-			return;
-		} catch {
-			if (signal?.aborted) return;
+			return "completed";
+		} catch (error) {
+			if (signal?.aborted || isUserCancelledSave(error)) throw error;
+			onDirectoryFallback?.(directory);
+			if (!isUnavailableTampermonkeySave(error)) try {
+				await saveWithTampermonkey(blob, filename, signal);
+				return "completed";
+			} catch (innerError) {
+				if (signal?.aborted || !isUnavailableTampermonkeySave(innerError)) throw innerError;
+			}
 		}
-		onDirectoryFallback?.(directory);
-	}
+		else try {
+			await saveWithTampermonkey(blob, filename, signal);
+			return "completed";
+		} catch (error) {
+			if (signal?.aborted || !isUnavailableTampermonkeySave(error)) throw error;
+		}
+	} else if (directory) onDirectoryFallback?.(directory);
 	const url = URL.createObjectURL(blob);
 	const link = document.createElement("a");
 	link.href = url;
@@ -124,6 +180,7 @@ async function saveDownloadBlob({ blob, filename, directory, signal, onDirectory
 		link.remove();
 		setTimeout(() => URL.revokeObjectURL(url), 1e3);
 	}
+	return "sent";
 }
 async function saveOriginal(blob, record, signal, onDirectoryFallback) {
 	return saveDownloadBlob({
@@ -135,8 +192,9 @@ async function saveOriginal(blob, record, signal, onDirectoryFallback) {
 	});
 }
 function createDownloadManager(options) {
-	const prefix = options.namespace + ".download.";
-	const changed = options.namespace + ".downloads.changed";
+	const scope = options.namespace + "." + location.origin;
+	const prefix = scope + ".download.";
+	const changed = scope + ".downloads.changed";
 	const getStallTimeoutMs = () => Math.max(1, readNumber(options.stallTimeoutMs, 3e4));
 	const getProgressPersistMs = () => Math.max(0, readNumber(options.progressPersistMs, 250));
 	const getCompletedLimit = () => Math.max(0, Math.floor(readNumber(options.completedLimit, 200)));
@@ -148,16 +206,9 @@ function createDownloadManager(options) {
 	let running = 0;
 	const waiting = [];
 	const pending = /* @__PURE__ */ new Set();
-	function acquireSlot() {
-		if (running < downloadConcurrency) {
-			running += 1;
-			return releaseSlot;
-		}
-		return new Promise((resolve) => waiting.push(resolve));
-	}
 	function releaseSlot() {
 		const next = waiting.shift();
-		if (next) next(releaseSlot);
+		if (next) next.grant(releaseSlot);
 		else running -= 1;
 	}
 	const recordKey = (id) => prefix + id;
@@ -165,7 +216,7 @@ function createDownloadManager(options) {
 		const key = recordKey(id);
 		return GM_getValues([key])[key];
 	};
-	const withStatus = (record, locked = false) => record.status === "downloading" && (record.expiresAt === null ? !locked : Date.now() >= record.expiresAt) ? {
+	const withStatus = (record, locked = false) => record.status === "downloading" && !locked ? {
 		...record,
 		status: "interrupted"
 	} : record;
@@ -173,7 +224,7 @@ function createDownloadManager(options) {
 		const keys = GM_listValues().filter((key) => key.startsWith(prefix));
 		if (!keys.length) return [];
 		const snapshot = Object.values(GM_getValues(keys)).filter((record) => record !== void 0);
-		const held = snapshot.some((record) => record.status === "downloading" && record.expiresAt === null) ? new Set((await navigator.locks.query()).held?.map(({ name }) => name)) : void 0;
+		const held = snapshot.some((record) => record.status === "downloading") ? new Set((await navigator.locks.query()).held?.map(({ name }) => name)) : void 0;
 		return snapshot.map((record) => withStatus(record, held?.has(recordKey(record.id)))).sort((a, b) => b.createdAt - a.createdAt);
 	}
 	async function update() {
@@ -182,9 +233,7 @@ function createDownloadManager(options) {
 		if (!listeners.size) return;
 		const snapshot = await records();
 		if (id !== updateId || !listeners.size) return;
-		const nextLockCheck = Date.now() + 1e3;
-		const next = snapshot.reduce((min, record) => record.status === "downloading" ? Math.min(min, record.expiresAt ?? nextLockCheck) : min, 1e400);
-		if (Number.isFinite(next)) expiry = setTimeout(update, Math.max(1, next - Date.now()));
+		if (snapshot.some((record) => record.status === "downloading" && !pending.has(record.id))) expiry = setTimeout(update, lockPollMs);
 		for (const listener of listeners) listener(snapshot);
 	}
 	function write(record) {
@@ -198,16 +247,52 @@ function createDownloadManager(options) {
 		if (remote) update();
 	});
 	async function transfer(record, resolveDirectory, progress, load) {
-		record.expiresAt = null;
-		write(record);
-		trimHistory();
-		const slot = acquireSlot();
-		const release = typeof slot === "function" ? slot : await slot;
+		let release;
 		try {
+			if (running < downloadConcurrency) {
+				running += 1;
+				release = releaseSlot;
+			} else {
+				let queuedResult;
+				let resolveWait;
+				const wait = new Promise((resolve) => {
+					resolveWait = resolve;
+				});
+				const waiter = { grant(nextRelease) {
+					release = nextRelease;
+					resolveWait();
+				} };
+				waiting.push(waiter);
+				const stopQueued = (status, error) => {
+					if (active.get(record.id) !== stopQueued) return;
+					active.delete(record.id);
+					const index = waiting.indexOf(waiter);
+					if (index >= 0) waiting.splice(index, 1);
+					const owned = read(record.id)?.attempt === record.attempt;
+					if (owned) {
+						const result = {
+							...record,
+							status,
+							error
+						};
+						write(result);
+						progress?.(result);
+					}
+					queuedResult = owned ? status : "interrupted";
+					resolveWait();
+				};
+				active.set(record.id, stopQueued);
+				write(record);
+				progress?.({ ...record });
+				trimHistory();
+				await wait;
+				if (queuedResult !== void 0) return queuedResult;
+				if (active.get(record.id) === stopQueued) active.delete(record.id);
+			}
 			return await runTransfer(record, resolveDirectory, progress, load);
 		} finally {
 			pending.delete(record.id);
-			release();
+			release?.();
 		}
 	}
 	function runTransfer(record, resolveDirectory, progress, load) {
@@ -228,9 +313,9 @@ function createDownloadManager(options) {
 							...record,
 							status,
 							error,
-							completedAt: status === "completed" ? Date.now() : record.completedAt
+							completedAt: isFinished(status) ? Date.now() : record.completedAt
 						};
-						if (status === "completed") delete result.progress;
+						if (isFinished(status)) delete result.progress;
 						write(result);
 						progress?.(result);
 					}
@@ -252,6 +337,15 @@ function createDownloadManager(options) {
 			}
 			function report(update) {
 				if (!owns()) return;
+				if (update.reset) {
+					record.loaded = 0;
+					record.total = null;
+					resetTimer();
+					persisted = Date.now();
+					write(record);
+					progress?.({ ...record });
+					return;
+				}
 				if (update.loaded !== void 0) {
 					if (update.loaded <= record.loaded) return;
 					record.loaded = update.loaded;
@@ -259,7 +353,6 @@ function createDownloadManager(options) {
 				}
 				if (update.progress !== void 0) record.progress = Math.min(100, Math.max(0, Math.round(update.progress)));
 				const now = Date.now();
-				record.expiresAt = now + getStallTimeoutMs() + 5e3;
 				resetTimer();
 				if (now - persisted >= getProgressPersistMs()) {
 					persisted = now;
@@ -269,7 +362,6 @@ function createDownloadManager(options) {
 			}
 			active.set(record.id, stop);
 			try {
-				record.expiresAt = Date.now() + getStallTimeoutMs() + 5e3;
 				write(record);
 				progress?.({ ...record });
 				trimHistory();
@@ -286,12 +378,10 @@ function createDownloadManager(options) {
 					const directory = record.directory ?? resolveDirectory?.();
 					if (directory) {
 						record.directory = directory;
-						record.expiresAt = null;
 						write(record);
 					}
-					await saveOriginal(blob, record, saveSignal.signal, options.onDirectoryFallback);
-					finish("completed");
-				}).catch(() => finish("failed", "request"));
+					finish(await saveOriginal(blob, record, saveSignal.signal, options.onDirectoryFallback));
+				}).catch((error) => finish("failed", error instanceof TampermonkeyDownloadError && error.reason === "timeout" ? "timeout" : "request"));
 			} catch {
 				finish("failed", "request");
 			}
@@ -311,7 +401,7 @@ function createDownloadManager(options) {
 	}
 	async function trimHistory() {
 		const snapshot = await records();
-		const excess = [...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status === "completed").slice(getCompletedLimit()), ...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status !== "downloading" && record.status !== "completed").slice(getRetryableLimit())];
+		const excess = [...snapshot.filter((record) => !pending.has(record.id)).filter((record) => isFinished(record.status)).slice(getCompletedLimit()), ...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status !== "downloading" && !isFinished(record.status)).slice(getRetryableLimit())];
 		if (excess.length) await forget(excess);
 	}
 	/** 依次尝试原始地址，成功后改用实际成功的地址与文件名。 */
@@ -322,6 +412,7 @@ function createDownloadManager(options) {
 		}, ...record.alternates ?? []];
 		for (const [index, source] of sources.entries()) {
 			signal.throwIfAborted();
+			if (index > 0) report({ reset: true });
 			const request = requestBlob(source.url, options.buildRequestOptions?.(record) ?? {}, (loaded, total) => report({
 				loaded,
 				total
@@ -350,7 +441,7 @@ function createDownloadManager(options) {
 			if (!lock) return;
 			const stored = read(id);
 			const previous = stored && withStatus(stored);
-			if (previous?.status === "downloading" || !input && (!previous || !isRetryable(previous))) return;
+			if (previous?.status === "downloading" || !input && (!previous || !canRetry(previous))) return;
 			const photo = input ?? previous;
 			const resolveDirectory = input?.resolveDirectory;
 			const now = Date.now();
@@ -367,7 +458,6 @@ function createDownloadManager(options) {
 				attempt: crypto.randomUUID(),
 				createdAt: now,
 				completedAt: void 0,
-				expiresAt: null,
 				loaded: 0,
 				total: null,
 				error: void 0
@@ -396,7 +486,6 @@ function createDownloadManager(options) {
 				attempt: crypto.randomUUID(),
 				createdAt: now,
 				completedAt: void 0,
-				expiresAt: null,
 				loaded: 0,
 				total: null,
 				progress: 0,
@@ -411,7 +500,7 @@ function createDownloadManager(options) {
 		return result;
 	}
 	window.addEventListener("pagehide", (event) => {
-		if (!event.persisted) for (const stop of active.values()) stop("interrupted");
+		if (!event.persisted) for (const stop of [...active.values()]) stop("interrupted");
 	});
 	window.addEventListener("pageshow", update);
 	return {
@@ -430,7 +519,7 @@ function createDownloadManager(options) {
 		isLocal: (id) => active.has(id),
 		cancel: (id) => active.get(id)?.("cancelled"),
 		async remove(group, id) {
-			return forget((await records()).filter((record) => (!id || record.id === id) && (group === "completed" ? record.status === "completed" : isRetryable(record))));
+			return forget((await records()).filter((record) => (!id || record.id === id) && (group === "completed" ? isFinished(record.status) : isRetryable(record))));
 		},
 		async removeRecord(id) {
 			return forget((await records()).filter((record) => record.id === id));
@@ -566,7 +655,7 @@ const downloadIcon = `<svg aria-hidden="true" focusable="false" t="1742281193586
      width="10"
      height="10">
     <path d="M1024 896v128H0v-320h128v192h768v-192h128v192zM576 554.688L810.688 320 896 405.312l-384 384-384-384L213.312 320 448 554.688V0h128v554.688z"
-          fill="#ffffff"
+          fill="currentColor"
           p-id="24409" />
 </svg>`;
 const hideFavoritesIcon = `<svg aria-hidden="true" focusable="false"
@@ -599,7 +688,7 @@ const pageIcon = `<svg aria-hidden="true" focusable="false" viewBox="0 0 10 10"
      width="10"
      height="10">
     <path d="M 8 3 C 8.55228 3 9 3.44772 9 4 L 9 9 C 9 9.55228 8.55228 10 8 10 L 3 10 C 2.44772 10 2 9.55228 2 9 L 6 9 C 7.10457 9 8 8.10457 8 7 L 8 3 Z M 1 1 L 6 1 C 6.55228 1 7 1.44772 7 2 L 7 7 C 7 7.55228 6.55228 8 6 8 L 1 8 C 0.447715 8 0 7.55228 0 7 L 0 2 C 0 1.44772 0.447715 1 1 1 Z"
-          fill="#ffffff" />
+          fill="currentColor" />
 </svg>`;
 const restoreDefaultIcon = `<svg
   xmlns="http://www.w3.org/2000/svg"
@@ -792,7 +881,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 	addShadowStyle(host.root, panelCss);
 	const doc = host.root.ownerDocument;
 	const win = doc.defaultView;
-	const toggle = host.addDockButton(i18n.t("downloads"), options.icon ?? "<svg aria-hidden=\"true\" focusable=\"false\" t=\"1742281193586\"\n     class=\"icon\"\n     viewBox=\"0 0 1024 1024\"\n     version=\"1.1\"\n     xmlns=\"http://www.w3.org/2000/svg\"\n     p-id=\"24408\"\n     width=\"10\"\n     height=\"10\">\n    <path d=\"M1024 896v128H0v-320h128v192h768v-192h128v192zM576 554.688L810.688 320 896 405.312l-384 384-384-384L213.312 320 448 554.688V0h128v554.688z\"\n          fill=\"#ffffff\"\n          p-id=\"24409\" />\n</svg>");
+	const toggle = host.addDockButton(i18n.t("downloads"), options.icon ?? "<svg aria-hidden=\"true\" focusable=\"false\" t=\"1742281193586\"\n     class=\"icon\"\n     viewBox=\"0 0 1024 1024\"\n     version=\"1.1\"\n     xmlns=\"http://www.w3.org/2000/svg\"\n     p-id=\"24408\"\n     width=\"10\"\n     height=\"10\">\n    <path d=\"M1024 896v128H0v-320h128v192h768v-192h128v192zM576 554.688L810.688 320 896 405.312l-384 384-384-384L213.312 320 448 554.688V0h128v554.688z\"\n          fill=\"currentColor\"\n          p-id=\"24409\" />\n</svg>");
 	toggle.id = "pp-downloads-button";
 	toggle.setAttribute("aria-haspopup", "dialog");
 	toggle.setAttribute("aria-expanded", "false");
@@ -942,8 +1031,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 		row.record = record;
 		const running = record.status === "downloading";
 		const local = running && manager.isLocal(record.id);
-		const retryable = isRetryable(record);
-		const removable = retryable || record.generated === true && !running && record.status !== "completed";
+		const removable = isRetryable(record) || record.generated === true && !running && record.status !== "completed" && record.status !== "sent";
 		const images = options.recordImages?.(record);
 		if (row.thumb) {
 			row.thumb.hidden = !images;
@@ -955,7 +1043,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 		row.link.href = manager.resolveRecordLink?.(record) ?? record.url;
 		row.link.textContent = record.filename;
 		row.abort.hidden = !local;
-		row.retry.hidden = !retryable;
+		row.retry.hidden = !canRetry(record);
 		row.remove.hidden = !removable;
 		labelButton(row.abort, i18n.format("abortDownload", record.filename));
 		labelButton(row.retry, i18n.format("retryDownload", record.filename));
@@ -977,8 +1065,9 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 				row.status.textContent = i18n.format(local ? "downloadingHere" : "downloadingElsewhere", progressText);
 				break;
 			}
-			case "completed": {
-				const parts = [i18n.t("completed"), formatBytes(record.loaded)];
+			case "completed":
+			case "sent": {
+				const parts = [i18n.t(record.status === "sent" ? "sentToBrowser" : "completed"), formatBytes(record.loaded)];
 				if (record.completedAt !== void 0) parts.push(formatTime(record.completedAt));
 				row.status.textContent = parts.join(" · ");
 				break;
@@ -1022,7 +1111,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 	function draw() {
 		const active = records.filter(({ status }) => status === "downloading").length;
 		const attention = records.filter(isRetryable).length;
-		const completed = records.filter(({ status }) => status === "completed").length;
+		const completed = records.filter(({ status }) => status === "completed" || status === "sent").length;
 		count.textContent = String(active);
 		count.hidden = active === 0;
 		toggle.dataset.active = String(active > 0);
@@ -1230,6 +1319,7 @@ var de_default$1 = {
 	saveFailed: "Einstellungen konnten nicht gespeichert werden.",
 	loading: "Wird geladen…",
 	downloaded: "Gespeichert",
+	sentToBrowser: "An Browser gesendet",
 	downloading: "Wird geladen",
 	downloadingHere: "Wird geladen %1",
 	downloadingElsewhere: "Lädt in anderem Tab %1",
@@ -1306,6 +1396,7 @@ var en_default$1 = {
 	saveFailed: "Settings could not be saved.",
 	loading: "Loading…",
 	downloaded: "Saved",
+	sentToBrowser: "Sent to browser",
 	downloading: "Downloading",
 	downloadingHere: "Downloading %1",
 	downloadingElsewhere: "Downloading in another tab %1",
@@ -1382,6 +1473,7 @@ var fr_default$1 = {
 	saveFailed: "Impossible d'enregistrer les paramètres.",
 	loading: "Chargement…",
 	downloaded: "Enregistré",
+	sentToBrowser: "Envoyé au navigateur",
 	downloading: "Téléchargement",
 	downloadingHere: "Téléchargement %1",
 	downloadingElsewhere: "Téléchargement dans un autre onglet %1",
@@ -1458,6 +1550,7 @@ var ja_default$1 = {
 	saveFailed: "設定を保存できませんでした。",
 	loading: "読み込み中…",
 	downloaded: "保存済み",
+	sentToBrowser: "ブラウザに送信済み",
 	downloading: "ダウンロード中",
 	downloadingHere: "ダウンロード中 %1",
 	downloadingElsewhere: "別のタブでダウンロード中 %1",
@@ -1534,6 +1627,7 @@ var ko_default$1 = {
 	saveFailed: "설정을 저장하지 못했습니다.",
 	loading: "불러오는 중…",
 	downloaded: "저장됨",
+	sentToBrowser: "브라우저로 전달됨",
 	downloading: "다운로드 중",
 	downloadingHere: "다운로드 중 %1",
 	downloadingElsewhere: "다른 탭에서 다운로드 중 %1",
@@ -1610,6 +1704,7 @@ var ru_default$1 = {
 	saveFailed: "Не удалось сохранить настройки.",
 	loading: "Загрузка…",
 	downloaded: "Сохранено",
+	sentToBrowser: "Передано браузеру",
 	downloading: "Загрузка",
 	downloadingHere: "Загрузка %1",
 	downloadingElsewhere: "Загрузка в другой вкладке %1",
@@ -1686,6 +1781,7 @@ var zh_cn_default$1 = {
 	saveFailed: "设置保存失败。",
 	loading: "正在加载…",
 	downloaded: "已保存",
+	sentToBrowser: "已交给浏览器",
 	downloading: "下载中",
 	downloadingHere: "下载中 %1",
 	downloadingElsewhere: "其他标签页下载中 %1",
@@ -1762,6 +1858,7 @@ var zh_tw_default$1 = {
 	saveFailed: "設定儲存失敗。",
 	loading: "正在載入…",
 	downloaded: "已儲存",
+	sentToBrowser: "已交給瀏覽器",
 	downloading: "下載中",
 	downloadingHere: "下載中 %1",
 	downloadingElsewhere: "其他分頁下載中 %1",
@@ -2369,7 +2466,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		download.disabled = !hasDownloadTarget();
 	}
 	function setMediaActionText(item) {
-		const key = item.phase === "running" ? "downloading" : item.phase === "done" ? "downloaded" : item.action.label;
+		const key = item.phase === "running" ? "downloading" : item.phase === "done" ? "downloaded" : item.phase === "sent" ? "sentToBrowser" : item.action.label;
 		item.text.textContent = i18n.t(key);
 		labelButton(item.button, i18n.t(item.action.label));
 	}
@@ -2399,17 +2496,17 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			control.dataset.downloading = "true";
 			control.style.setProperty("background-size", "0% 100%");
 			setMediaActionText(item);
-			let completed = false;
+			let outcome = false;
 			try {
-				completed = await action.run((percent) => {
+				outcome = await action.run((percent) => {
 					control.style.setProperty("background-size", Math.min(100, Math.max(0, percent)) + "% 100%");
 				});
 			} catch {}
 			if (item.phase !== "running") return;
 			control.disabled = false;
 			control.dataset.downloading = "false";
-			if (completed) {
-				item.phase = "done";
+			if (outcome === "completed" || outcome === "sent") {
+				item.phase = outcome === "completed" ? "done" : "sent";
 				setMediaActionText(item);
 				item.resetTimer = win.setTimeout(() => {
 					item.phase = "idle";
@@ -2690,6 +2787,11 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	}
 	async function open(candidate, current) {
 		try {
+			if (current.signal.aborted) return;
+			if (!candidate.isConnected) {
+				dismiss();
+				return;
+			}
 			viewportWidth = doc.documentElement.clientWidth;
 			viewportHeight = doc.documentElement.clientHeight;
 			const imageSize = readTargetImageSize(candidate);
@@ -2704,7 +2806,11 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				position();
 				gallery = await maybeGallery;
 			} else gallery = maybeGallery;
-			if (current.signal.aborted || !candidate.isConnected) return;
+			if (current.signal.aborted) return;
+			if (!candidate.isConnected) {
+				dismiss();
+				return;
+			}
 			if (!gallery || !gallery.items.length && !adapter.renderCustomMedia) {
 				dismiss();
 				return;
@@ -2810,8 +2916,8 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				download.style.setProperty("background-size", percent + "% 100%");
 			}, current.signal, current.gallery.context);
 			if (signal.aborted) return;
-			if (status === "completed") {
-				downloadState = "downloaded";
+			if (status === "completed" || status === "sent") {
+				downloadState = status === "completed" ? "downloaded" : "sentToBrowser";
 				downloadText.textContent = i18n.t(downloadState);
 				download.dataset.downloading = "false";
 				download.disabled = false;
@@ -3908,11 +4014,13 @@ const messages = {
 const operations = {
 	favorite: {
 		name: "FavoriteTweet",
-		queryId: "lI07N6Otwv1PhnEgXILM7A"
+		queryId: "lI07N6Otwv1PhnEgXILM7A",
+		resultKey: "favorite_tweet"
 	},
 	unfavorite: {
 		name: "UnfavoriteTweet",
-		queryId: "ZYKSe-w7KEslx3JhSIk5LA"
+		queryId: "ZYKSe-w7KEslx3JhSIk5LA",
+		resultKey: "unfavorite_tweet"
 	}
 };
 function csrfToken() {
@@ -3939,8 +4047,152 @@ async function setTweetLike(tweetId, favorited, signal) {
 		})
 	});
 	if (!response.ok) throw new Error(`${operation.name} failed with HTTP ${response.status}`);
-	const data = await response.json().catch(() => void 0);
-	if (Array.isArray(data?.errors) && data.errors.length) throw new Error(`${operation.name} returned an error.`);
+	let payload;
+	try {
+		payload = await response.json();
+	} catch {
+		throw new Error(`${operation.name} returned an unreadable response.`);
+	}
+	const body = typeof payload === "object" && payload !== null && !Array.isArray(payload) ? payload : void 0;
+	if (Array.isArray(body?.errors) && body.errors.length) throw new Error(`${operation.name} returned an error.`);
+	if (body?.data?.[operation.resultKey] !== "Done") throw new Error(`${operation.name} did not confirm the update.`);
+}
+
+// src/native-dock.ts
+const floatingButtonSelector = [
+	"[data-testid=\"GrokDrawer\"] button",
+	"[data-testid=\"GrokDrawerHeader\"]",
+	"[data-testid=\"chat-drawer-root\"] button",
+	"[data-testid=\"chat-drawer-main\"]",
+	"[data-testid=\"DMDrawer\"] button"
+].join(", ");
+const dockGap = 12;
+const fallbackBackground = "rgba(0, 0, 0, .55)";
+const transparentBackground = /^(?:transparent|rgba\(\s*0,\s*0,\s*0,\s*0\s*\))$/;
+/** 宽屏沿用 X 右下角浮动按钮的尺寸、圆角与配色。 */
+const nativeDockStyle = `
+  :host([data-dock-placement="native"]) .dock { gap: 12px; }
+  :host([data-dock-placement="native"]) .dock-button {
+    width: var(--dock-size, 48px); height: var(--dock-size, 48px);
+    margin-top: 0;
+    border-radius: var(--dock-radius, 50%);
+    background: var(--dock-bg, ${fallbackBackground});
+    color: var(--dock-color, #fff);
+    box-shadow: var(--dock-shadow, none);
+  }
+  :host([data-dock-placement="native"]) .dock-button:hover {
+    background: var(--dock-hover-bg, rgba(0, 0, 0, .75));
+  }
+  :host([data-dock-placement="native"]) .dock-button:disabled,
+  :host([data-dock-placement="native"]) .dock-button:disabled:hover {
+    background: var(--dock-bg, ${fallbackBackground});
+  }
+`;
+function hoverBackground(background) {
+	const match = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(background);
+	if (!match) return void 0;
+	const channels = [
+		Number(match[1]),
+		Number(match[2]),
+		Number(match[3])
+	];
+	const light = (channels[0] * 299 + channels[1] * 587 + channels[2] * 114) / 1e3 > 140;
+	const mix = (value) => Math.round(light ? value * .94 : value + (255 - value) * .1);
+	return `rgb(${channels.map(mix).join(", ")})`;
+}
+function findFloatingButton(doc, page) {
+	const viewportHeight = doc.documentElement.clientHeight;
+	let anchor;
+	for (const button of doc.querySelectorAll(floatingButtonSelector)) {
+		const rect = button.getBoundingClientRect();
+		if (rect.width === 0 || rect.height === 0) continue;
+		if (rect.bottom <= 0 || rect.top >= viewportHeight) continue;
+		if (page.getComputedStyle(button).visibility === "hidden") continue;
+		if (!anchor || rect.top < anchor.rect.top) anchor = {
+			button,
+			rect
+		};
+	}
+	return anchor;
+}
+function setVar(element, name, value) {
+	if (value === void 0) element.style.removeProperty(name);
+	else if (element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value);
+}
+/**
+* 宽屏把 Dock 放到 X 右下角浮动按钮（Grok、聊天、私信）上方并沿用其样式；
+* 找不到这些按钮时退回右下角的固定位置。
+*/
+function mountNativeDock(host, page = window) {
+	const doc = host.root.ownerDocument;
+	const root = host.root.host;
+	addShadowStyle(host.dockRoot, nativeDockStyle);
+	let timer;
+	const sync = () => {
+		const anchor = findFloatingButton(doc, page);
+		if (!anchor) {
+			root.dataset.dockPlacement = "default";
+			for (const name of [
+				"--dock-size",
+				"--dock-radius",
+				"--dock-bg",
+				"--dock-hover-bg",
+				"--dock-color",
+				"--dock-shadow"
+			]) setVar(root, name, void 0);
+			setVar(root, "--dock-right", "28px");
+			setVar(root, "--dock-bottom", "48px");
+			return;
+		}
+		const { button, rect } = anchor;
+		const style = page.getComputedStyle(button);
+		const background = transparentBackground.test(style.backgroundColor) ? fallbackBackground : style.backgroundColor;
+		const viewportWidth = doc.documentElement.clientWidth;
+		const viewportHeight = doc.documentElement.clientHeight;
+		root.dataset.dockPlacement = "native";
+		setVar(root, "--dock-right", Math.max(0, viewportWidth - rect.right) + "px");
+		setVar(root, "--dock-bottom", Math.max(0, viewportHeight - rect.top + dockGap) + "px");
+		setVar(root, "--dock-size", Math.round(rect.width) + "px");
+		setVar(root, "--dock-radius", style.borderRadius);
+		setVar(root, "--dock-bg", background);
+		setVar(root, "--dock-hover-bg", hoverBackground(background));
+		setVar(root, "--dock-color", style.color);
+		setVar(root, "--dock-shadow", style.boxShadow === "none" ? void 0 : style.boxShadow);
+	};
+	const schedule = () => {
+		if (timer !== void 0) return;
+		timer = page.setTimeout(() => {
+			timer = void 0;
+			sync();
+		}, 200);
+	};
+	const isOurs = (target) => target === root || root.contains(target);
+	const observer = new MutationObserver((records) => {
+		if (records.every(({ target }) => isOurs(target))) return;
+		schedule();
+	});
+	observer.observe(doc.body, {
+		childList: true,
+		subtree: true,
+		attributes: true,
+		attributeFilter: [
+			"class",
+			"style",
+			"hidden"
+		]
+	});
+	const stopUrlChange = onUrlChange(sync, page);
+	page.addEventListener("resize", schedule);
+	sync();
+	return {
+		sync,
+		disconnect() {
+			observer.disconnect();
+			stopUrlChange();
+			page.removeEventListener("resize", schedule);
+			page.clearTimeout(timer);
+		}
+	};
 }
 
 // src/photos.ts
@@ -4298,6 +4550,10 @@ function captureTweets(page) {
 const isDirectMedia = location.hostname === "pbs.twimg.com";
 const tweets = isDirectMedia ? void 0 : captureTweets(unsafeWindow);
 const isMediaPage = (url) => /^\/[a-z\d_]+\/media\/?$/i.test(url.pathname);
+const badgeBaselineStyle = `
+  .preview-header .preview-badge { padding: 2px 8px 0; }
+  .preview-header .preview-badge > svg { transform: translateY(-1px); }
+`;
 const schema = composeSettingsSchema([{
 	key: "language",
 	kind: "select",
@@ -4402,7 +4658,8 @@ onDomReady(() => {
 		attributes: true,
 		attributeFilter: ["lang"]
 	});
-	const host = createUiHost(document, { dockOffset: { bottom: 48 } });
+	const host = createUiHost(document);
+	addShadowStyle(host.root, badgeBaselineStyle);
 	const openSettings = mountSettingsPanel(host, settings, i18n);
 	const menu = GM_registerMenuCommand(i18n.t("settings"), openSettings);
 	i18n.subscribe(() => {
@@ -4420,6 +4677,7 @@ onDomReady(() => {
 		}, unsafeWindow);
 		mountDownloadPanel(host, downloads, i18n, { recordImages: downloadImages });
 		createBackToTop(host, i18n, unsafeWindow);
+		mountNativeDock(host, unsafeWindow);
 	}
 	createPreviewEngine(host, preview, i18n, {
 		settings: () => settings.value,

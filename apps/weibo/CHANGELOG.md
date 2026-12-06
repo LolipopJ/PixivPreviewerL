@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2026.1206.0] - 2026-12-06
+
 ### Fixed
 
 - Scope profile album indexing per UID and prefer verified picture/status IDs over positional fallback, discarding mismatched positional statuses so late responses from one profile no longer hijack another profile's album previews.
@@ -27,5 +29,6 @@
 
 - Open previews for animated GIF and Live tiles whose visible image is a custom poster instead of a static thumbnail, including GIFs that Weibo plays as a `gif_mp4` video, and keep a GIF's animated variant when the status payload provides one.
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1204.0...master
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1206.0...master
+[2026.1206.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1204.0...v2026.1206.0
 [2026.1204.0]: https://github.com/LolipopJ/PixivPreviewerL/releases/tag/v2026.1204.0

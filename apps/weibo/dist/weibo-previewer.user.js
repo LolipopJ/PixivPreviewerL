@@ -8,7 +8,7 @@
 // @name:de             Weibo Previewer
 // @name:fr             Weibo Previewer
 // @namespace           https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/weibo
-// @version             2026.1204.0
+// @version             2026.1206.0
 // @description         Hover to preview and download original photos on Weibo.
 // @description:zh-CN   悬浮预览并下载微博原图。
 // @description:zh-TW   懸浮預覽並下載微博原圖。
@@ -77,43 +77,99 @@ function readNumber(value, fallback) {
 	return typeof resolved === "number" && Number.isFinite(resolved) ? resolved : fallback;
 }
 const downloadConcurrency = 5;
+const lockPollMs = 1e3;
+function isFinished(status) {
+	return status === "completed" || status === "sent";
+}
 function isRetryable(record) {
-	return !record.generated && record.status !== "downloading" && record.status !== "completed";
+	return !record.generated && record.status !== "downloading" && !isFinished(record.status);
+}
+function canRetry(record) {
+	return !record.generated && (isRetryable(record) || record.status === "sent");
 }
 function isImageBlob(blob) {
 	return blob instanceof Blob && (!blob.type || blob.type.startsWith("image/") || blob.type === "application/octet-stream");
 }
+const fallbackSaveErrors = /* @__PURE__ */ new Set([
+	"not_enabled",
+	"not_whitelisted",
+	"not_permitted",
+	"not_supported"
+]);
+var TampermonkeyDownloadError = class extends Error {
+	reason;
+	details;
+	constructor(reason, details) {
+		super(details || reason || "Unable to save");
+		this.reason = reason;
+		this.details = details;
+	}
+};
 function saveWithTampermonkey(blob, name, signal) {
 	return new Promise((resolve, reject) => {
-		const fail = () => reject(/* @__PURE__ */ new Error("Unable to save to the requested directory"));
+		let settled = false;
+		let request;
 		function settle(callback) {
+			if (settled) return;
+			settled = true;
 			signal?.removeEventListener("abort", abort);
 			callback();
 		}
 		function abort() {
-			request?.abort();
-			settle(fail);
+			try {
+				request?.abort();
+			} finally {
+				settle(() => reject(new TampermonkeyDownloadError("aborted")));
+			}
 		}
-		const request = GM_download({
-			url: blob,
-			name,
-			onload: () => settle(resolve),
-			onerror: () => settle(fail),
-			ontimeout: () => settle(fail)
-		});
+		if (signal?.aborted) {
+			abort();
+			return;
+		}
 		signal?.addEventListener("abort", abort, { once: true });
+		try {
+			request = GM_download({
+				url: blob,
+				name,
+				onload: () => settle(resolve),
+				onerror: (res) => settle(() => reject(new TampermonkeyDownloadError(res?.error, res?.details))),
+				ontimeout: () => settle(() => reject(new TampermonkeyDownloadError("timeout")))
+			});
+		} catch (error) {
+			settle(() => reject(error));
+			return;
+		}
+		if (signal?.aborted) abort();
 	});
 }
+function isUserCancelledSave(error) {
+	return error instanceof TampermonkeyDownloadError && typeof error.details === "string" && /cancel/i.test(error.details);
+}
+function isUnavailableTampermonkeySave(error) {
+	return !(error instanceof TampermonkeyDownloadError) || error.reason !== void 0 && fallbackSaveErrors.has(error.reason);
+}
 async function saveDownloadBlob({ blob, filename, directory, signal, onDirectoryFallback }) {
-	if (directory) {
-		if (typeof GM_download === "function" && globalThis.GM_info?.downloadMode !== "native" && globalThis.GM_info?.downloadMode !== "disabled") try {
+	if (typeof GM_download === "function" && globalThis.GM_info?.downloadMode !== "native" && globalThis.GM_info?.downloadMode !== "disabled") {
+		if (directory) try {
 			await saveWithTampermonkey(blob, directory + "/" + filename, signal);
-			return;
-		} catch {
-			if (signal?.aborted) return;
+			return "completed";
+		} catch (error) {
+			if (signal?.aborted || isUserCancelledSave(error)) throw error;
+			onDirectoryFallback?.(directory);
+			if (!isUnavailableTampermonkeySave(error)) try {
+				await saveWithTampermonkey(blob, filename, signal);
+				return "completed";
+			} catch (innerError) {
+				if (signal?.aborted || !isUnavailableTampermonkeySave(innerError)) throw innerError;
+			}
 		}
-		onDirectoryFallback?.(directory);
-	}
+		else try {
+			await saveWithTampermonkey(blob, filename, signal);
+			return "completed";
+		} catch (error) {
+			if (signal?.aborted || !isUnavailableTampermonkeySave(error)) throw error;
+		}
+	} else if (directory) onDirectoryFallback?.(directory);
 	const url = URL.createObjectURL(blob);
 	const link = document.createElement("a");
 	link.href = url;
@@ -126,6 +182,7 @@ async function saveDownloadBlob({ blob, filename, directory, signal, onDirectory
 		link.remove();
 		setTimeout(() => URL.revokeObjectURL(url), 1e3);
 	}
+	return "sent";
 }
 async function saveOriginal(blob, record, signal, onDirectoryFallback) {
 	return saveDownloadBlob({
@@ -137,8 +194,9 @@ async function saveOriginal(blob, record, signal, onDirectoryFallback) {
 	});
 }
 function createDownloadManager(options) {
-	const prefix = options.namespace + ".download.";
-	const changed = options.namespace + ".downloads.changed";
+	const scope = options.namespace + "." + location.origin;
+	const prefix = scope + ".download.";
+	const changed = scope + ".downloads.changed";
 	const getStallTimeoutMs = () => Math.max(1, readNumber(options.stallTimeoutMs, 3e4));
 	const getProgressPersistMs = () => Math.max(0, readNumber(options.progressPersistMs, 250));
 	const getCompletedLimit = () => Math.max(0, Math.floor(readNumber(options.completedLimit, 200)));
@@ -150,16 +208,9 @@ function createDownloadManager(options) {
 	let running = 0;
 	const waiting = [];
 	const pending = /* @__PURE__ */ new Set();
-	function acquireSlot() {
-		if (running < downloadConcurrency) {
-			running += 1;
-			return releaseSlot;
-		}
-		return new Promise((resolve) => waiting.push(resolve));
-	}
 	function releaseSlot() {
 		const next = waiting.shift();
-		if (next) next(releaseSlot);
+		if (next) next.grant(releaseSlot);
 		else running -= 1;
 	}
 	const recordKey = (id) => prefix + id;
@@ -167,7 +218,7 @@ function createDownloadManager(options) {
 		const key = recordKey(id);
 		return GM_getValues([key])[key];
 	};
-	const withStatus = (record, locked = false) => record.status === "downloading" && (record.expiresAt === null ? !locked : Date.now() >= record.expiresAt) ? {
+	const withStatus = (record, locked = false) => record.status === "downloading" && !locked ? {
 		...record,
 		status: "interrupted"
 	} : record;
@@ -175,7 +226,7 @@ function createDownloadManager(options) {
 		const keys = GM_listValues().filter((key) => key.startsWith(prefix));
 		if (!keys.length) return [];
 		const snapshot = Object.values(GM_getValues(keys)).filter((record) => record !== void 0);
-		const held = snapshot.some((record) => record.status === "downloading" && record.expiresAt === null) ? new Set((await navigator.locks.query()).held?.map(({ name }) => name)) : void 0;
+		const held = snapshot.some((record) => record.status === "downloading") ? new Set((await navigator.locks.query()).held?.map(({ name }) => name)) : void 0;
 		return snapshot.map((record) => withStatus(record, held?.has(recordKey(record.id)))).sort((a, b) => b.createdAt - a.createdAt);
 	}
 	async function update() {
@@ -184,9 +235,7 @@ function createDownloadManager(options) {
 		if (!listeners.size) return;
 		const snapshot = await records();
 		if (id !== updateId || !listeners.size) return;
-		const nextLockCheck = Date.now() + 1e3;
-		const next = snapshot.reduce((min, record) => record.status === "downloading" ? Math.min(min, record.expiresAt ?? nextLockCheck) : min, 1e400);
-		if (Number.isFinite(next)) expiry = setTimeout(update, Math.max(1, next - Date.now()));
+		if (snapshot.some((record) => record.status === "downloading" && !pending.has(record.id))) expiry = setTimeout(update, lockPollMs);
 		for (const listener of listeners) listener(snapshot);
 	}
 	function write(record) {
@@ -200,16 +249,52 @@ function createDownloadManager(options) {
 		if (remote) update();
 	});
 	async function transfer(record, resolveDirectory, progress, load) {
-		record.expiresAt = null;
-		write(record);
-		trimHistory();
-		const slot = acquireSlot();
-		const release = typeof slot === "function" ? slot : await slot;
+		let release;
 		try {
+			if (running < downloadConcurrency) {
+				running += 1;
+				release = releaseSlot;
+			} else {
+				let queuedResult;
+				let resolveWait;
+				const wait = new Promise((resolve) => {
+					resolveWait = resolve;
+				});
+				const waiter = { grant(nextRelease) {
+					release = nextRelease;
+					resolveWait();
+				} };
+				waiting.push(waiter);
+				const stopQueued = (status, error) => {
+					if (active.get(record.id) !== stopQueued) return;
+					active.delete(record.id);
+					const index = waiting.indexOf(waiter);
+					if (index >= 0) waiting.splice(index, 1);
+					const owned = read(record.id)?.attempt === record.attempt;
+					if (owned) {
+						const result = {
+							...record,
+							status,
+							error
+						};
+						write(result);
+						progress?.(result);
+					}
+					queuedResult = owned ? status : "interrupted";
+					resolveWait();
+				};
+				active.set(record.id, stopQueued);
+				write(record);
+				progress?.({ ...record });
+				trimHistory();
+				await wait;
+				if (queuedResult !== void 0) return queuedResult;
+				if (active.get(record.id) === stopQueued) active.delete(record.id);
+			}
 			return await runTransfer(record, resolveDirectory, progress, load);
 		} finally {
 			pending.delete(record.id);
-			release();
+			release?.();
 		}
 	}
 	function runTransfer(record, resolveDirectory, progress, load) {
@@ -230,9 +315,9 @@ function createDownloadManager(options) {
 							...record,
 							status,
 							error,
-							completedAt: status === "completed" ? Date.now() : record.completedAt
+							completedAt: isFinished(status) ? Date.now() : record.completedAt
 						};
-						if (status === "completed") delete result.progress;
+						if (isFinished(status)) delete result.progress;
 						write(result);
 						progress?.(result);
 					}
@@ -254,6 +339,15 @@ function createDownloadManager(options) {
 			}
 			function report(update) {
 				if (!owns()) return;
+				if (update.reset) {
+					record.loaded = 0;
+					record.total = null;
+					resetTimer();
+					persisted = Date.now();
+					write(record);
+					progress?.({ ...record });
+					return;
+				}
 				if (update.loaded !== void 0) {
 					if (update.loaded <= record.loaded) return;
 					record.loaded = update.loaded;
@@ -261,7 +355,6 @@ function createDownloadManager(options) {
 				}
 				if (update.progress !== void 0) record.progress = Math.min(100, Math.max(0, Math.round(update.progress)));
 				const now = Date.now();
-				record.expiresAt = now + getStallTimeoutMs() + 5e3;
 				resetTimer();
 				if (now - persisted >= getProgressPersistMs()) {
 					persisted = now;
@@ -271,7 +364,6 @@ function createDownloadManager(options) {
 			}
 			active.set(record.id, stop);
 			try {
-				record.expiresAt = Date.now() + getStallTimeoutMs() + 5e3;
 				write(record);
 				progress?.({ ...record });
 				trimHistory();
@@ -288,12 +380,10 @@ function createDownloadManager(options) {
 					const directory = record.directory ?? resolveDirectory?.();
 					if (directory) {
 						record.directory = directory;
-						record.expiresAt = null;
 						write(record);
 					}
-					await saveOriginal(blob, record, saveSignal.signal, options.onDirectoryFallback);
-					finish("completed");
-				}).catch(() => finish("failed", "request"));
+					finish(await saveOriginal(blob, record, saveSignal.signal, options.onDirectoryFallback));
+				}).catch((error) => finish("failed", error instanceof TampermonkeyDownloadError && error.reason === "timeout" ? "timeout" : "request"));
 			} catch {
 				finish("failed", "request");
 			}
@@ -313,7 +403,7 @@ function createDownloadManager(options) {
 	}
 	async function trimHistory() {
 		const snapshot = await records();
-		const excess = [...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status === "completed").slice(getCompletedLimit()), ...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status !== "downloading" && record.status !== "completed").slice(getRetryableLimit())];
+		const excess = [...snapshot.filter((record) => !pending.has(record.id)).filter((record) => isFinished(record.status)).slice(getCompletedLimit()), ...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status !== "downloading" && !isFinished(record.status)).slice(getRetryableLimit())];
 		if (excess.length) await forget(excess);
 	}
 	/** 依次尝试原始地址，成功后改用实际成功的地址与文件名。 */
@@ -324,6 +414,7 @@ function createDownloadManager(options) {
 		}, ...record.alternates ?? []];
 		for (const [index, source] of sources.entries()) {
 			signal.throwIfAborted();
+			if (index > 0) report({ reset: true });
 			const request = requestBlob(source.url, options.buildRequestOptions?.(record) ?? {}, (loaded, total) => report({
 				loaded,
 				total
@@ -352,7 +443,7 @@ function createDownloadManager(options) {
 			if (!lock) return;
 			const stored = read(id);
 			const previous = stored && withStatus(stored);
-			if (previous?.status === "downloading" || !input && (!previous || !isRetryable(previous))) return;
+			if (previous?.status === "downloading" || !input && (!previous || !canRetry(previous))) return;
 			const photo = input ?? previous;
 			const resolveDirectory = input?.resolveDirectory;
 			const now = Date.now();
@@ -369,7 +460,6 @@ function createDownloadManager(options) {
 				attempt: crypto.randomUUID(),
 				createdAt: now,
 				completedAt: void 0,
-				expiresAt: null,
 				loaded: 0,
 				total: null,
 				error: void 0
@@ -398,7 +488,6 @@ function createDownloadManager(options) {
 				attempt: crypto.randomUUID(),
 				createdAt: now,
 				completedAt: void 0,
-				expiresAt: null,
 				loaded: 0,
 				total: null,
 				progress: 0,
@@ -413,7 +502,7 @@ function createDownloadManager(options) {
 		return result;
 	}
 	window.addEventListener("pagehide", (event) => {
-		if (!event.persisted) for (const stop of active.values()) stop("interrupted");
+		if (!event.persisted) for (const stop of [...active.values()]) stop("interrupted");
 	});
 	window.addEventListener("pageshow", update);
 	return {
@@ -432,7 +521,7 @@ function createDownloadManager(options) {
 		isLocal: (id) => active.has(id),
 		cancel: (id) => active.get(id)?.("cancelled"),
 		async remove(group, id) {
-			return forget((await records()).filter((record) => (!id || record.id === id) && (group === "completed" ? record.status === "completed" : isRetryable(record))));
+			return forget((await records()).filter((record) => (!id || record.id === id) && (group === "completed" ? isFinished(record.status) : isRetryable(record))));
 		},
 		async removeRecord(id) {
 			return forget((await records()).filter((record) => record.id === id));
@@ -568,7 +657,7 @@ const downloadIcon = `<svg aria-hidden="true" focusable="false" t="1742281193586
      width="10"
      height="10">
     <path d="M1024 896v128H0v-320h128v192h768v-192h128v192zM576 554.688L810.688 320 896 405.312l-384 384-384-384L213.312 320 448 554.688V0h128v554.688z"
-          fill="#ffffff"
+          fill="currentColor"
           p-id="24409" />
 </svg>`;
 const loadingIcon = `<svg aria-hidden="true" focusable="false" t="1742282291278"
@@ -587,7 +676,7 @@ const pageIcon = `<svg aria-hidden="true" focusable="false" viewBox="0 0 10 10"
      width="10"
      height="10">
     <path d="M 8 3 C 8.55228 3 9 3.44772 9 4 L 9 9 C 9 9.55228 8.55228 10 8 10 L 3 10 C 2.44772 10 2 9.55228 2 9 L 6 9 C 7.10457 9 8 8.10457 8 7 L 8 3 Z M 1 1 L 6 1 C 6.55228 1 7 1.44772 7 2 L 7 7 C 7 7.55228 6.55228 8 6 8 L 1 8 C 0.447715 8 0 7.55228 0 7 L 0 2 C 0 1.44772 0.447715 1 1 1 Z"
-          fill="#ffffff" />
+          fill="currentColor" />
 </svg>`;
 const restoreDefaultIcon = `<svg
   xmlns="http://www.w3.org/2000/svg"
@@ -767,7 +856,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 	addShadowStyle(host.root, panelCss);
 	const doc = host.root.ownerDocument;
 	const win = doc.defaultView;
-	const toggle = host.addDockButton(i18n.t("downloads"), options.icon ?? "<svg aria-hidden=\"true\" focusable=\"false\" t=\"1742281193586\"\n     class=\"icon\"\n     viewBox=\"0 0 1024 1024\"\n     version=\"1.1\"\n     xmlns=\"http://www.w3.org/2000/svg\"\n     p-id=\"24408\"\n     width=\"10\"\n     height=\"10\">\n    <path d=\"M1024 896v128H0v-320h128v192h768v-192h128v192zM576 554.688L810.688 320 896 405.312l-384 384-384-384L213.312 320 448 554.688V0h128v554.688z\"\n          fill=\"#ffffff\"\n          p-id=\"24409\" />\n</svg>");
+	const toggle = host.addDockButton(i18n.t("downloads"), options.icon ?? "<svg aria-hidden=\"true\" focusable=\"false\" t=\"1742281193586\"\n     class=\"icon\"\n     viewBox=\"0 0 1024 1024\"\n     version=\"1.1\"\n     xmlns=\"http://www.w3.org/2000/svg\"\n     p-id=\"24408\"\n     width=\"10\"\n     height=\"10\">\n    <path d=\"M1024 896v128H0v-320h128v192h768v-192h128v192zM576 554.688L810.688 320 896 405.312l-384 384-384-384L213.312 320 448 554.688V0h128v554.688z\"\n          fill=\"currentColor\"\n          p-id=\"24409\" />\n</svg>");
 	toggle.id = "pp-downloads-button";
 	toggle.setAttribute("aria-haspopup", "dialog");
 	toggle.setAttribute("aria-expanded", "false");
@@ -917,8 +1006,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 		row.record = record;
 		const running = record.status === "downloading";
 		const local = running && manager.isLocal(record.id);
-		const retryable = isRetryable(record);
-		const removable = retryable || record.generated === true && !running && record.status !== "completed";
+		const removable = isRetryable(record) || record.generated === true && !running && record.status !== "completed" && record.status !== "sent";
 		const images = options.recordImages?.(record);
 		if (row.thumb) {
 			row.thumb.hidden = !images;
@@ -930,7 +1018,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 		row.link.href = manager.resolveRecordLink?.(record) ?? record.url;
 		row.link.textContent = record.filename;
 		row.abort.hidden = !local;
-		row.retry.hidden = !retryable;
+		row.retry.hidden = !canRetry(record);
 		row.remove.hidden = !removable;
 		labelButton(row.abort, i18n.format("abortDownload", record.filename));
 		labelButton(row.retry, i18n.format("retryDownload", record.filename));
@@ -952,8 +1040,9 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 				row.status.textContent = i18n.format(local ? "downloadingHere" : "downloadingElsewhere", progressText);
 				break;
 			}
-			case "completed": {
-				const parts = [i18n.t("completed"), formatBytes(record.loaded)];
+			case "completed":
+			case "sent": {
+				const parts = [i18n.t(record.status === "sent" ? "sentToBrowser" : "completed"), formatBytes(record.loaded)];
 				if (record.completedAt !== void 0) parts.push(formatTime(record.completedAt));
 				row.status.textContent = parts.join(" · ");
 				break;
@@ -997,7 +1086,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 	function draw() {
 		const active = records.filter(({ status }) => status === "downloading").length;
 		const attention = records.filter(isRetryable).length;
-		const completed = records.filter(({ status }) => status === "completed").length;
+		const completed = records.filter(({ status }) => status === "completed" || status === "sent").length;
 		count.textContent = String(active);
 		count.hidden = active === 0;
 		toggle.dataset.active = String(active > 0);
@@ -1144,6 +1233,7 @@ var de_default$1 = {
 	saveFailed: "Einstellungen konnten nicht gespeichert werden.",
 	loading: "Wird geladen…",
 	downloaded: "Gespeichert",
+	sentToBrowser: "An Browser gesendet",
 	downloading: "Wird geladen",
 	downloadingHere: "Wird geladen %1",
 	downloadingElsewhere: "Lädt in anderem Tab %1",
@@ -1220,6 +1310,7 @@ var en_default$1 = {
 	saveFailed: "Settings could not be saved.",
 	loading: "Loading…",
 	downloaded: "Saved",
+	sentToBrowser: "Sent to browser",
 	downloading: "Downloading",
 	downloadingHere: "Downloading %1",
 	downloadingElsewhere: "Downloading in another tab %1",
@@ -1296,6 +1387,7 @@ var fr_default$1 = {
 	saveFailed: "Impossible d'enregistrer les paramètres.",
 	loading: "Chargement…",
 	downloaded: "Enregistré",
+	sentToBrowser: "Envoyé au navigateur",
 	downloading: "Téléchargement",
 	downloadingHere: "Téléchargement %1",
 	downloadingElsewhere: "Téléchargement dans un autre onglet %1",
@@ -1372,6 +1464,7 @@ var ja_default$1 = {
 	saveFailed: "設定を保存できませんでした。",
 	loading: "読み込み中…",
 	downloaded: "保存済み",
+	sentToBrowser: "ブラウザに送信済み",
 	downloading: "ダウンロード中",
 	downloadingHere: "ダウンロード中 %1",
 	downloadingElsewhere: "別のタブでダウンロード中 %1",
@@ -1448,6 +1541,7 @@ var ko_default$1 = {
 	saveFailed: "설정을 저장하지 못했습니다.",
 	loading: "불러오는 중…",
 	downloaded: "저장됨",
+	sentToBrowser: "브라우저로 전달됨",
 	downloading: "다운로드 중",
 	downloadingHere: "다운로드 중 %1",
 	downloadingElsewhere: "다른 탭에서 다운로드 중 %1",
@@ -1524,6 +1618,7 @@ var ru_default$1 = {
 	saveFailed: "Не удалось сохранить настройки.",
 	loading: "Загрузка…",
 	downloaded: "Сохранено",
+	sentToBrowser: "Передано браузеру",
 	downloading: "Загрузка",
 	downloadingHere: "Загрузка %1",
 	downloadingElsewhere: "Загрузка в другой вкладке %1",
@@ -1600,6 +1695,7 @@ var zh_cn_default$1 = {
 	saveFailed: "设置保存失败。",
 	loading: "正在加载…",
 	downloaded: "已保存",
+	sentToBrowser: "已交给浏览器",
 	downloading: "下载中",
 	downloadingHere: "下载中 %1",
 	downloadingElsewhere: "其他标签页下载中 %1",
@@ -1676,6 +1772,7 @@ var zh_tw_default$1 = {
 	saveFailed: "設定儲存失敗。",
 	loading: "正在載入…",
 	downloaded: "已儲存",
+	sentToBrowser: "已交給瀏覽器",
 	downloading: "下載中",
 	downloadingHere: "下載中 %1",
 	downloadingElsewhere: "其他分頁下載中 %1",
@@ -2324,7 +2421,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		download.disabled = !hasDownloadTarget();
 	}
 	function setMediaActionText(item) {
-		const key = item.phase === "running" ? "downloading" : item.phase === "done" ? "downloaded" : item.action.label;
+		const key = item.phase === "running" ? "downloading" : item.phase === "done" ? "downloaded" : item.phase === "sent" ? "sentToBrowser" : item.action.label;
 		item.text.textContent = i18n.t(key);
 		labelButton(item.button, i18n.t(item.action.label));
 	}
@@ -2354,17 +2451,17 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			control.dataset.downloading = "true";
 			control.style.setProperty("background-size", "0% 100%");
 			setMediaActionText(item);
-			let completed = false;
+			let outcome = false;
 			try {
-				completed = await action.run((percent) => {
+				outcome = await action.run((percent) => {
 					control.style.setProperty("background-size", Math.min(100, Math.max(0, percent)) + "% 100%");
 				});
 			} catch {}
 			if (item.phase !== "running") return;
 			control.disabled = false;
 			control.dataset.downloading = "false";
-			if (completed) {
-				item.phase = "done";
+			if (outcome === "completed" || outcome === "sent") {
+				item.phase = outcome === "completed" ? "done" : "sent";
 				setMediaActionText(item);
 				item.resetTimer = win.setTimeout(() => {
 					item.phase = "idle";
@@ -2645,6 +2742,11 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	}
 	async function open(candidate, current) {
 		try {
+			if (current.signal.aborted) return;
+			if (!candidate.isConnected) {
+				dismiss();
+				return;
+			}
 			viewportWidth = doc.documentElement.clientWidth;
 			viewportHeight = doc.documentElement.clientHeight;
 			const imageSize = readTargetImageSize(candidate);
@@ -2659,7 +2761,11 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				position();
 				gallery = await maybeGallery;
 			} else gallery = maybeGallery;
-			if (current.signal.aborted || !candidate.isConnected) return;
+			if (current.signal.aborted) return;
+			if (!candidate.isConnected) {
+				dismiss();
+				return;
+			}
 			if (!gallery || !gallery.items.length && !adapter.renderCustomMedia) {
 				dismiss();
 				return;
@@ -2765,8 +2871,8 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				download.style.setProperty("background-size", percent + "% 100%");
 			}, current.signal, current.gallery.context);
 			if (signal.aborted) return;
-			if (status === "completed") {
-				downloadState = "downloaded";
+			if (status === "completed" || status === "sent") {
+				downloadState = status === "completed" ? "downloaded" : "sentToBrowser";
 				downloadText.textContent = i18n.t(downloadState);
 				download.dataset.downloading = "false";
 				download.disabled = false;
@@ -4006,6 +4112,7 @@ const pictureImageSelector = "img.woo-picture-img, img[class*='_focusImg_'], img
 const pictureTargetSelector = `${pictureImageSelector}, video[poster]`;
 const pictureContainerSelector = ".woo-picture-main";
 const postSelector = "article, [action-type='feed_list_item'], .vue-feed-item";
+const commentSelector = ".item1 .con1";
 function readImageUrl(image) {
 	const url = normalizeImageUrl(image.currentSrc || image.src);
 	return url ? toLargeImageUrl(url) : void 0;
@@ -4050,22 +4157,33 @@ function findStatusKey(element) {
 function findPostScope(element) {
 	return element.closest(postSelector);
 }
+/** 评论正文容器；嵌套回复各自位于自己的 `.item1` 内。 */
+function findCommentScope(element) {
+	return element.closest(commentSelector);
+}
 function findAlbumScope(element) {
 	return element.closest("[class*=\"_album_\"]");
+}
+function findAlbumUid(pathname = typeof location === "undefined" ? "" : location.pathname) {
+	return /^\/(?:u\/)?(\d+)(?:\/|$)/.exec(pathname)?.[1];
 }
 function hasFeedSurface(scope = document) {
 	return Boolean(scope.querySelector("[class*=\"_album_\"]") ?? scope.querySelector(postSelector));
 }
+function findGalleryScope(image, album) {
+	if (album) return document;
+	return findCommentScope(image) ?? findPostScope(image) ?? image.closest(pictureContainerSelector)?.parentElement ?? document;
+}
 function collectPostImages(image, album) {
 	if (album) return [image];
-	const scope = findPostScope(image) ?? image.closest(pictureContainerSelector)?.parentElement ?? document;
+	const scope = findGalleryScope(image, album);
 	return Array.from(scope.querySelectorAll(pictureTargetSelector)).filter((candidate) => {
 		const container = candidate.closest(pictureContainerSelector);
 		return !container || !isVideoCover(container) && isPictureTarget(candidate);
 	}).filter((candidate) => isPictureTarget(candidate));
 }
 function findAlbumImages(scope = document) {
-	const album = scope.querySelector("[class*=\"_album_\"]");
+	const album = scope instanceof Element && scope.matches("[class*=\"_album_\"]") ? scope : scope.querySelector("[class*=\"_album_\"]");
 	return Array.from((album ?? scope).querySelectorAll(pictureImageSelector));
 }
 
@@ -4293,36 +4411,40 @@ function readDomPicture(target) {
 		url
 	} : void 0;
 }
-function buildGallery(record, statusId, target, album) {
+function buildGallery(record, statusId, target, albumScope) {
 	const hovered = readTargetUrl(target);
 	const hoveredId = hovered ? pictureId(hovered) : void 0;
 	if (!hovered || !hoveredId) return null;
-	const indexed = record?.pictures ?? [];
+	const album = Boolean(albumScope);
+	const comment = album ? void 0 : findCommentScope(target);
+	const indexed = comment ? [] : record?.pictures ?? [];
 	let pictures = indexed.length ? indexed : collectPostImages(target, album).map(readDomPicture).filter((picture) => Boolean(picture));
 	if (!pictures.some((picture) => matchesPicture(picture, hoveredId))) pictures = [{
 		id: hoveredId,
 		url: hovered
 	}, ...pictures];
-	const scope = album ? document : findPostScope(target) ?? document;
-	const sizes = /* @__PURE__ */ new Map();
-	const candidates = album ? findAlbumImages() : scope.querySelectorAll(pictureImageSelector);
-	for (const candidate of candidates) {
-		if (!(candidate instanceof HTMLImageElement)) continue;
-		const url = readTargetUrl(candidate);
-		const id = url ? pictureId(url) : void 0;
-		if (id && candidate.naturalWidth > 0 && candidate.naturalHeight > 0 && !sizes.has(id)) sizes.set(id, {
-			width: candidate.naturalWidth,
-			height: candidate.naturalHeight
+	if (pictures.some((picture) => picture.width === void 0 || picture.height === void 0)) {
+		const scope = findGalleryScope(target, album);
+		const sizes = /* @__PURE__ */ new Map();
+		const candidates = album ? findAlbumImages(albumScope ?? document) : scope.querySelectorAll(pictureImageSelector);
+		for (const candidate of candidates) {
+			if (!(candidate instanceof HTMLImageElement)) continue;
+			const url = readTargetUrl(candidate);
+			const id = url ? pictureId(url) : void 0;
+			if (id && candidate.naturalWidth > 0 && candidate.naturalHeight > 0 && !sizes.has(id)) sizes.set(id, {
+				width: candidate.naturalWidth,
+				height: candidate.naturalHeight
+			});
+		}
+		pictures = pictures.map((picture) => {
+			const size = sizes.get(picture.id);
+			return {
+				...picture,
+				width: picture.width ?? size?.width,
+				height: picture.height ?? size?.height
+			};
 		});
 	}
-	pictures = pictures.map((picture) => {
-		const size = sizes.get(picture.id);
-		return {
-			...picture,
-			width: picture.width ?? size?.width,
-			height: picture.height ?? size?.height
-		};
-	});
 	const initialIndex = Math.max(0, pictures.findIndex((picture) => matchesPicture(picture, hoveredId)));
 	return {
 		id: statusId ?? record?.id ?? hoveredId,
@@ -4338,7 +4460,8 @@ function buildGallery(record, statusId, target, album) {
 		context: {
 			statusId: statusId ?? record?.id,
 			record,
-			pictures
+			pictures,
+			...comment ? { comment: true } : {}
 		},
 		customMediaPaging: true
 	};
@@ -4350,11 +4473,11 @@ function createWeiboPreviewAdapter(index, options = {}) {
 			if (!target) return null;
 			const id = pictureId(readTargetUrl(target) ?? "");
 			if (index.byPicture(id)?.video) return null;
-			const album = findAlbumScope(target);
-			if (album) {
-				const position = findAlbumImages(album).findIndex((candidate) => candidate === target);
-				return (position >= 0 ? index.get(index.albumStatusAt(position)) : void 0)?.video ? null : target;
+			if (findAlbumScope(target)) {
+				const key = findStatusKey(target);
+				return key && index.get(key)?.video ? null : target;
 			}
+			if (findCommentScope(target)) return target;
 			const key = findStatusKey(target);
 			if (key && index.get(key)?.video) return null;
 			return findPostScope(target) ? target : null;
@@ -4368,18 +4491,31 @@ function createWeiboPreviewAdapter(index, options = {}) {
 			const url = readTargetUrl(target);
 			const id = url ? pictureId(url) : void 0;
 			if (!id) return null;
+			if (findCommentScope(target)) return buildGallery(void 0, void 0, target, null);
 			const key = findStatusKey(target);
-			const album = Boolean(findAlbumScope(target));
-			const position = album ? findAlbumImages().findIndex((candidate) => candidate === target) : -1;
-			const orderedKey = position >= 0 ? index.albumStatusAt(position) : void 0;
-			const statusKey = album ? orderedKey ?? index.byPicture(id)?.id ?? key : key ?? index.byPicture(id)?.id;
-			let record = index.get(statusKey) ?? index.byPicture(id);
+			const albumScope = findAlbumScope(target);
+			const albumUid = albumScope ? findAlbumUid() : void 0;
+			const byPictureRecord = index.byPicture(id);
+			const albumPidKey = albumScope ? index.albumStatusByPicture(id, albumUid) : void 0;
+			let statusKey = key ?? albumPidKey ?? byPictureRecord?.id;
+			let usedPositional = false;
+			if (!statusKey && albumScope) {
+				const position = findAlbumImages(albumScope).findIndex((candidate) => candidate === target);
+				statusKey = position >= 0 ? index.albumStatusAt(position, albumUid, id) : void 0;
+				usedPositional = Boolean(statusKey);
+			}
+			let record = statusKey ? index.get(statusKey) : byPictureRecord;
 			if (statusKey && (!record || !record.complete)) record = await index.resolve(statusKey, signal, true) ?? record;
 			if (signal.aborted) return null;
 			if (record?.video) return null;
-			return buildGallery(record, record?.id ?? statusKey, target, album);
+			if (usedPositional && record && !record.pictures.some((picture) => matchesPicture(picture, id))) {
+				record = void 0;
+				statusKey = void 0;
+			}
+			return buildGallery(record, record?.id ?? statusKey, target, albumScope);
 		},
 		async loadMeta(_image, galleryId, signal, context) {
+			if (context?.comment) return null;
 			if (options.showFavoriteCount && !options.showFavoriteCount()) return null;
 			const statusId = context?.statusId ?? context?.record?.id ?? galleryId;
 			const record = context?.record ?? index.get(statusId);
@@ -4390,6 +4526,7 @@ function createWeiboPreviewAdapter(index, options = {}) {
 			} };
 		},
 		subscribeFavorite(context, signal, onChange) {
+			if (context?.comment) return;
 			if (options.showFavoriteCount && !options.showFavoriteCount()) return;
 			const statusId = context?.statusId ?? context?.record?.id;
 			if (!statusId) return;
@@ -4509,23 +4646,26 @@ function createStatusIndex(options = {}) {
 	const listeners = /* @__PURE__ */ new Set();
 	const aliasLimit = Math.max(1e3, capacity * 8);
 	const requestDetail = options.requestDetail ?? requestWeiboStatus;
-	let albumUid;
-	let albumPages = /* @__PURE__ */ new Map();
-	let albumMids = [];
+	const albums = createLru(16);
+	let activeAlbumUid;
 	function addAlbumPage(url, payload) {
 		const params = new URL(url).searchParams;
 		const uid = params.get("uid") ?? "";
-		if (uid !== albumUid) {
-			albumUid = uid;
-			albumPages = /* @__PURE__ */ new Map();
-			albumMids = [];
-		}
 		const since = params.get("sinceid") ?? params.get("since_id") ?? (params.has("has_album") ? "0" : "");
 		if (!since) return;
-		const mids = readAlbumMids(payload);
-		if (since === "0" && !albumPages.has("0")) albumPages = new Map([["0", mids], ...albumPages]);
-		else albumPages.set(since, mids);
-		albumMids = Array.from(albumPages.values()).flat();
+		const album = albums.get(uid) ?? {
+			pages: /* @__PURE__ */ new Map(),
+			entries: [],
+			byPid: /* @__PURE__ */ new Map()
+		};
+		const entries = readAlbumEntries(payload);
+		if (since === "0" && !album.pages.has("0")) album.pages = new Map([["0", entries], ...album.pages]);
+		else album.pages.set(since, entries);
+		album.entries = Array.from(album.pages.values()).flat();
+		album.byPid = /* @__PURE__ */ new Map();
+		for (const entry of album.entries) if (entry.pid) album.byPid.set(entry.pid, entry.mid);
+		albums.set(uid, album);
+		if (since === "0" || activeAlbumUid === void 0) activeAlbumUid = uid;
 	}
 	function remember(map, key, value) {
 		map.delete(key);
@@ -4577,8 +4717,16 @@ function createStatusIndex(options = {}) {
 		if (url && isImageWall(url)) addAlbumPage(url, payload);
 		for (const record of collectStatuses(payload)) store(record);
 	}
-	function albumStatusAt(position) {
-		return albumMids[position];
+	function albumStatusAt(position, uid, picture) {
+		const targetUid = uid ?? activeAlbumUid;
+		const entry = (targetUid !== void 0 ? albums.get(targetUid) : void 0)?.entries[position];
+		if (entry && picture && entry.pid && entry.pid !== picture) return;
+		return entry?.mid;
+	}
+	function albumStatusByPicture(picture, uid) {
+		if (!picture) return void 0;
+		const targetUid = uid ?? activeAlbumUid;
+		return (targetUid !== void 0 ? albums.get(targetUid) : void 0)?.byPid.get(picture);
 	}
 	function subscribe(listener) {
 		listeners.add(listener);
@@ -4610,6 +4758,7 @@ function createStatusIndex(options = {}) {
 		get,
 		byPicture,
 		albumStatusAt,
+		albumStatusByPicture,
 		subscribe,
 		resolve
 	};
@@ -4629,7 +4778,7 @@ function isImageWall(url) {
 		return false;
 	}
 }
-function readAlbumMids(payload) {
+function readAlbumEntries(payload) {
 	if (typeof payload !== "object" || payload === null) return [];
 	const data = payload.data;
 	if (typeof data !== "object" || data === null) return [];
@@ -4637,8 +4786,14 @@ function readAlbumMids(payload) {
 	if (!Array.isArray(list)) return [];
 	return list.flatMap((item) => {
 		if (typeof item !== "object" || item === null) return [];
-		const mid = item.mid;
-		return typeof mid === "string" ? [mid] : [];
+		const record = item;
+		const mid = record.mid;
+		if (typeof mid !== "string") return [];
+		const pid = typeof record.pid === "string" ? record.pid : typeof record.pic_id === "string" ? record.pic_id : void 0;
+		return [pid ? {
+			mid,
+			pid
+		} : { mid }];
 	});
 }
 function captureStatuses(page, capacity) {

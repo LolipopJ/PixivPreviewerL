@@ -8,7 +8,7 @@
 // @name:de             Pixiv Previewer L
 // @name:fr             Pixiv Previewer L
 // @namespace           https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/pixiv
-// @version             2026.1204.0
+// @version             2026.1206.0
 // @description         Pixiv userscript to preview illustrations, manga, and Ugoira on hover. Supports sorting by bookmarks, original image downloads with progress tracking, hiding bookmarked artworks, and local tag management.
 // @description:zh-CN   Pixiv 油猴脚本。鼠标悬停即可预览插画、漫画和动图。支持按收藏数排序、原图下载与进度追踪、隐藏已收藏作品和本地标签管理。
 // @description:zh-TW   Pixiv 油猴腳本。滑鼠懸停即可預覽插畫、漫畫與動圖。支援依收藏數排序、原圖下載與進度追蹤、隱藏已收藏作品和本地標籤管理。
@@ -237,7 +237,7 @@ const downloadIcon = `<svg aria-hidden="true" focusable="false" t="1742281193586
      width="10"
      height="10">
     <path d="M1024 896v128H0v-320h128v192h768v-192h128v192zM576 554.688L810.688 320 896 405.312l-384 384-384-384L213.312 320 448 554.688V0h128v554.688z"
-          fill="#ffffff"
+          fill="currentColor"
           p-id="24409" />
 </svg>`;
 const hideFavoritesIcon = `<svg aria-hidden="true" focusable="false"
@@ -270,7 +270,7 @@ const pageIcon = `<svg aria-hidden="true" focusable="false" viewBox="0 0 10 10"
      width="10"
      height="10">
     <path d="M 8 3 C 8.55228 3 9 3.44772 9 4 L 9 9 C 9 9.55228 8.55228 10 8 10 L 3 10 C 2.44772 10 2 9.55228 2 9 L 6 9 C 7.10457 9 8 8.10457 8 7 L 8 3 Z M 1 1 L 6 1 C 6.55228 1 7 1.44772 7 2 L 7 7 C 7 7.55228 6.55228 8 6 8 L 1 8 C 0.447715 8 0 7.55228 0 7 L 0 2 C 0 1.44772 0.447715 1 1 1 Z"
-          fill="#ffffff" />
+          fill="currentColor" />
 </svg>`;
 const restoreDefaultIcon = `<svg
   xmlns="http://www.w3.org/2000/svg"
@@ -1263,43 +1263,99 @@ function readNumber(value, fallback) {
 	return typeof resolved === "number" && Number.isFinite(resolved) ? resolved : fallback;
 }
 const downloadConcurrency = 5;
+const lockPollMs = 1e3;
+function isFinished(status) {
+	return status === "completed" || status === "sent";
+}
 function isRetryable(record) {
-	return !record.generated && record.status !== "downloading" && record.status !== "completed";
+	return !record.generated && record.status !== "downloading" && !isFinished(record.status);
+}
+function canRetry(record) {
+	return !record.generated && (isRetryable(record) || record.status === "sent");
 }
 function isImageBlob(blob) {
 	return blob instanceof Blob && (!blob.type || blob.type.startsWith("image/") || blob.type === "application/octet-stream");
 }
+const fallbackSaveErrors = /* @__PURE__ */ new Set([
+	"not_enabled",
+	"not_whitelisted",
+	"not_permitted",
+	"not_supported"
+]);
+var TampermonkeyDownloadError = class extends Error {
+	reason;
+	details;
+	constructor(reason, details) {
+		super(details || reason || "Unable to save");
+		this.reason = reason;
+		this.details = details;
+	}
+};
 function saveWithTampermonkey(blob, name, signal) {
 	return new Promise((resolve, reject) => {
-		const fail = () => reject(/* @__PURE__ */ new Error("Unable to save to the requested directory"));
+		let settled = false;
+		let request;
 		function settle(callback) {
+			if (settled) return;
+			settled = true;
 			signal?.removeEventListener("abort", abort);
 			callback();
 		}
 		function abort() {
-			request?.abort();
-			settle(fail);
+			try {
+				request?.abort();
+			} finally {
+				settle(() => reject(new TampermonkeyDownloadError("aborted")));
+			}
 		}
-		const request = GM_download({
-			url: blob,
-			name,
-			onload: () => settle(resolve),
-			onerror: () => settle(fail),
-			ontimeout: () => settle(fail)
-		});
+		if (signal?.aborted) {
+			abort();
+			return;
+		}
 		signal?.addEventListener("abort", abort, { once: true });
+		try {
+			request = GM_download({
+				url: blob,
+				name,
+				onload: () => settle(resolve),
+				onerror: (res) => settle(() => reject(new TampermonkeyDownloadError(res?.error, res?.details))),
+				ontimeout: () => settle(() => reject(new TampermonkeyDownloadError("timeout")))
+			});
+		} catch (error) {
+			settle(() => reject(error));
+			return;
+		}
+		if (signal?.aborted) abort();
 	});
 }
+function isUserCancelledSave(error) {
+	return error instanceof TampermonkeyDownloadError && typeof error.details === "string" && /cancel/i.test(error.details);
+}
+function isUnavailableTampermonkeySave(error) {
+	return !(error instanceof TampermonkeyDownloadError) || error.reason !== void 0 && fallbackSaveErrors.has(error.reason);
+}
 async function saveDownloadBlob({ blob, filename, directory, signal, onDirectoryFallback }) {
-	if (directory) {
-		if (typeof GM_download === "function" && globalThis.GM_info?.downloadMode !== "native" && globalThis.GM_info?.downloadMode !== "disabled") try {
+	if (typeof GM_download === "function" && globalThis.GM_info?.downloadMode !== "native" && globalThis.GM_info?.downloadMode !== "disabled") {
+		if (directory) try {
 			await saveWithTampermonkey(blob, directory + "/" + filename, signal);
-			return;
-		} catch {
-			if (signal?.aborted) return;
+			return "completed";
+		} catch (error) {
+			if (signal?.aborted || isUserCancelledSave(error)) throw error;
+			onDirectoryFallback?.(directory);
+			if (!isUnavailableTampermonkeySave(error)) try {
+				await saveWithTampermonkey(blob, filename, signal);
+				return "completed";
+			} catch (innerError) {
+				if (signal?.aborted || !isUnavailableTampermonkeySave(innerError)) throw innerError;
+			}
 		}
-		onDirectoryFallback?.(directory);
-	}
+		else try {
+			await saveWithTampermonkey(blob, filename, signal);
+			return "completed";
+		} catch (error) {
+			if (signal?.aborted || !isUnavailableTampermonkeySave(error)) throw error;
+		}
+	} else if (directory) onDirectoryFallback?.(directory);
 	const url = URL.createObjectURL(blob);
 	const link = document.createElement("a");
 	link.href = url;
@@ -1312,6 +1368,7 @@ async function saveDownloadBlob({ blob, filename, directory, signal, onDirectory
 		link.remove();
 		setTimeout(() => URL.revokeObjectURL(url), 1e3);
 	}
+	return "sent";
 }
 async function saveOriginal(blob, record, signal, onDirectoryFallback) {
 	return saveDownloadBlob({
@@ -1323,8 +1380,9 @@ async function saveOriginal(blob, record, signal, onDirectoryFallback) {
 	});
 }
 function createDownloadManager(options) {
-	const prefix = options.namespace + ".download.";
-	const changed = options.namespace + ".downloads.changed";
+	const scope = options.namespace + "." + location.origin;
+	const prefix = scope + ".download.";
+	const changed = scope + ".downloads.changed";
 	const getStallTimeoutMs = () => Math.max(1, readNumber(options.stallTimeoutMs, 3e4));
 	const getProgressPersistMs = () => Math.max(0, readNumber(options.progressPersistMs, 250));
 	const getCompletedLimit = () => Math.max(0, Math.floor(readNumber(options.completedLimit, 200)));
@@ -1336,16 +1394,9 @@ function createDownloadManager(options) {
 	let running = 0;
 	const waiting = [];
 	const pending = /* @__PURE__ */ new Set();
-	function acquireSlot() {
-		if (running < downloadConcurrency) {
-			running += 1;
-			return releaseSlot;
-		}
-		return new Promise((resolve) => waiting.push(resolve));
-	}
 	function releaseSlot() {
 		const next = waiting.shift();
-		if (next) next(releaseSlot);
+		if (next) next.grant(releaseSlot);
 		else running -= 1;
 	}
 	const recordKey = (id) => prefix + id;
@@ -1353,7 +1404,7 @@ function createDownloadManager(options) {
 		const key = recordKey(id);
 		return GM_getValues([key])[key];
 	};
-	const withStatus = (record, locked = false) => record.status === "downloading" && (record.expiresAt === null ? !locked : Date.now() >= record.expiresAt) ? {
+	const withStatus = (record, locked = false) => record.status === "downloading" && !locked ? {
 		...record,
 		status: "interrupted"
 	} : record;
@@ -1361,7 +1412,7 @@ function createDownloadManager(options) {
 		const keys = GM_listValues().filter((key) => key.startsWith(prefix));
 		if (!keys.length) return [];
 		const snapshot = Object.values(GM_getValues(keys)).filter((record) => record !== void 0);
-		const held = snapshot.some((record) => record.status === "downloading" && record.expiresAt === null) ? new Set((await navigator.locks.query()).held?.map(({ name }) => name)) : void 0;
+		const held = snapshot.some((record) => record.status === "downloading") ? new Set((await navigator.locks.query()).held?.map(({ name }) => name)) : void 0;
 		return snapshot.map((record) => withStatus(record, held?.has(recordKey(record.id)))).sort((a, b) => b.createdAt - a.createdAt);
 	}
 	async function update() {
@@ -1370,9 +1421,7 @@ function createDownloadManager(options) {
 		if (!listeners.size) return;
 		const snapshot = await records();
 		if (id !== updateId || !listeners.size) return;
-		const nextLockCheck = Date.now() + 1e3;
-		const next = snapshot.reduce((min, record) => record.status === "downloading" ? Math.min(min, record.expiresAt ?? nextLockCheck) : min, 1e400);
-		if (Number.isFinite(next)) expiry = setTimeout(update, Math.max(1, next - Date.now()));
+		if (snapshot.some((record) => record.status === "downloading" && !pending.has(record.id))) expiry = setTimeout(update, lockPollMs);
 		for (const listener of listeners) listener(snapshot);
 	}
 	function write(record) {
@@ -1386,16 +1435,52 @@ function createDownloadManager(options) {
 		if (remote) update();
 	});
 	async function transfer(record, resolveDirectory, progress, load) {
-		record.expiresAt = null;
-		write(record);
-		trimHistory();
-		const slot = acquireSlot();
-		const release = typeof slot === "function" ? slot : await slot;
+		let release;
 		try {
+			if (running < downloadConcurrency) {
+				running += 1;
+				release = releaseSlot;
+			} else {
+				let queuedResult;
+				let resolveWait;
+				const wait = new Promise((resolve) => {
+					resolveWait = resolve;
+				});
+				const waiter = { grant(nextRelease) {
+					release = nextRelease;
+					resolveWait();
+				} };
+				waiting.push(waiter);
+				const stopQueued = (status, error) => {
+					if (active.get(record.id) !== stopQueued) return;
+					active.delete(record.id);
+					const index = waiting.indexOf(waiter);
+					if (index >= 0) waiting.splice(index, 1);
+					const owned = read(record.id)?.attempt === record.attempt;
+					if (owned) {
+						const result = {
+							...record,
+							status,
+							error
+						};
+						write(result);
+						progress?.(result);
+					}
+					queuedResult = owned ? status : "interrupted";
+					resolveWait();
+				};
+				active.set(record.id, stopQueued);
+				write(record);
+				progress?.({ ...record });
+				trimHistory();
+				await wait;
+				if (queuedResult !== void 0) return queuedResult;
+				if (active.get(record.id) === stopQueued) active.delete(record.id);
+			}
 			return await runTransfer(record, resolveDirectory, progress, load);
 		} finally {
 			pending.delete(record.id);
-			release();
+			release?.();
 		}
 	}
 	function runTransfer(record, resolveDirectory, progress, load) {
@@ -1416,9 +1501,9 @@ function createDownloadManager(options) {
 							...record,
 							status,
 							error,
-							completedAt: status === "completed" ? Date.now() : record.completedAt
+							completedAt: isFinished(status) ? Date.now() : record.completedAt
 						};
-						if (status === "completed") delete result.progress;
+						if (isFinished(status)) delete result.progress;
 						write(result);
 						progress?.(result);
 					}
@@ -1440,6 +1525,15 @@ function createDownloadManager(options) {
 			}
 			function report(update) {
 				if (!owns()) return;
+				if (update.reset) {
+					record.loaded = 0;
+					record.total = null;
+					resetTimer();
+					persisted = Date.now();
+					write(record);
+					progress?.({ ...record });
+					return;
+				}
 				if (update.loaded !== void 0) {
 					if (update.loaded <= record.loaded) return;
 					record.loaded = update.loaded;
@@ -1447,7 +1541,6 @@ function createDownloadManager(options) {
 				}
 				if (update.progress !== void 0) record.progress = Math.min(100, Math.max(0, Math.round(update.progress)));
 				const now = Date.now();
-				record.expiresAt = now + getStallTimeoutMs() + 5e3;
 				resetTimer();
 				if (now - persisted >= getProgressPersistMs()) {
 					persisted = now;
@@ -1457,7 +1550,6 @@ function createDownloadManager(options) {
 			}
 			active.set(record.id, stop);
 			try {
-				record.expiresAt = Date.now() + getStallTimeoutMs() + 5e3;
 				write(record);
 				progress?.({ ...record });
 				trimHistory();
@@ -1474,12 +1566,10 @@ function createDownloadManager(options) {
 					const directory = record.directory ?? resolveDirectory?.();
 					if (directory) {
 						record.directory = directory;
-						record.expiresAt = null;
 						write(record);
 					}
-					await saveOriginal(blob, record, saveSignal.signal, options.onDirectoryFallback);
-					finish("completed");
-				}).catch(() => finish("failed", "request"));
+					finish(await saveOriginal(blob, record, saveSignal.signal, options.onDirectoryFallback));
+				}).catch((error) => finish("failed", error instanceof TampermonkeyDownloadError && error.reason === "timeout" ? "timeout" : "request"));
 			} catch {
 				finish("failed", "request");
 			}
@@ -1499,7 +1589,7 @@ function createDownloadManager(options) {
 	}
 	async function trimHistory() {
 		const snapshot = await records();
-		const excess = [...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status === "completed").slice(getCompletedLimit()), ...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status !== "downloading" && record.status !== "completed").slice(getRetryableLimit())];
+		const excess = [...snapshot.filter((record) => !pending.has(record.id)).filter((record) => isFinished(record.status)).slice(getCompletedLimit()), ...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status !== "downloading" && !isFinished(record.status)).slice(getRetryableLimit())];
 		if (excess.length) await forget(excess);
 	}
 	/** 依次尝试原始地址，成功后改用实际成功的地址与文件名。 */
@@ -1510,6 +1600,7 @@ function createDownloadManager(options) {
 		}, ...record.alternates ?? []];
 		for (const [index, source] of sources.entries()) {
 			signal.throwIfAborted();
+			if (index > 0) report({ reset: true });
 			const request = requestBlob(source.url, options.buildRequestOptions?.(record) ?? {}, (loaded, total) => report({
 				loaded,
 				total
@@ -1538,7 +1629,7 @@ function createDownloadManager(options) {
 			if (!lock) return;
 			const stored = read(id);
 			const previous = stored && withStatus(stored);
-			if (previous?.status === "downloading" || !input && (!previous || !isRetryable(previous))) return;
+			if (previous?.status === "downloading" || !input && (!previous || !canRetry(previous))) return;
 			const photo = input ?? previous;
 			const resolveDirectory = input?.resolveDirectory;
 			const now = Date.now();
@@ -1555,7 +1646,6 @@ function createDownloadManager(options) {
 				attempt: crypto.randomUUID(),
 				createdAt: now,
 				completedAt: void 0,
-				expiresAt: null,
 				loaded: 0,
 				total: null,
 				error: void 0
@@ -1584,7 +1674,6 @@ function createDownloadManager(options) {
 				attempt: crypto.randomUUID(),
 				createdAt: now,
 				completedAt: void 0,
-				expiresAt: null,
 				loaded: 0,
 				total: null,
 				progress: 0,
@@ -1599,7 +1688,7 @@ function createDownloadManager(options) {
 		return result;
 	}
 	window.addEventListener("pagehide", (event) => {
-		if (!event.persisted) for (const stop of active.values()) stop("interrupted");
+		if (!event.persisted) for (const stop of [...active.values()]) stop("interrupted");
 	});
 	window.addEventListener("pageshow", update);
 	return {
@@ -1618,7 +1707,7 @@ function createDownloadManager(options) {
 		isLocal: (id) => active.has(id),
 		cancel: (id) => active.get(id)?.("cancelled"),
 		async remove(group, id) {
-			return forget((await records()).filter((record) => (!id || record.id === id) && (group === "completed" ? record.status === "completed" : isRetryable(record))));
+			return forget((await records()).filter((record) => (!id || record.id === id) && (group === "completed" ? isFinished(record.status) : isRetryable(record))));
 		},
 		async removeRecord(id) {
 			return forget((await records()).filter((record) => record.id === id));
@@ -1736,7 +1825,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 	addShadowStyle(host.root, panelCss);
 	const doc = host.root.ownerDocument;
 	const win = doc.defaultView;
-	const toggle = host.addDockButton(i18n.t("downloads"), options.icon ?? "<svg aria-hidden=\"true\" focusable=\"false\" t=\"1742281193586\"\n     class=\"icon\"\n     viewBox=\"0 0 1024 1024\"\n     version=\"1.1\"\n     xmlns=\"http://www.w3.org/2000/svg\"\n     p-id=\"24408\"\n     width=\"10\"\n     height=\"10\">\n    <path d=\"M1024 896v128H0v-320h128v192h768v-192h128v192zM576 554.688L810.688 320 896 405.312l-384 384-384-384L213.312 320 448 554.688V0h128v554.688z\"\n          fill=\"#ffffff\"\n          p-id=\"24409\" />\n</svg>");
+	const toggle = host.addDockButton(i18n.t("downloads"), options.icon ?? "<svg aria-hidden=\"true\" focusable=\"false\" t=\"1742281193586\"\n     class=\"icon\"\n     viewBox=\"0 0 1024 1024\"\n     version=\"1.1\"\n     xmlns=\"http://www.w3.org/2000/svg\"\n     p-id=\"24408\"\n     width=\"10\"\n     height=\"10\">\n    <path d=\"M1024 896v128H0v-320h128v192h768v-192h128v192zM576 554.688L810.688 320 896 405.312l-384 384-384-384L213.312 320 448 554.688V0h128v554.688z\"\n          fill=\"currentColor\"\n          p-id=\"24409\" />\n</svg>");
 	toggle.id = "pp-downloads-button";
 	toggle.setAttribute("aria-haspopup", "dialog");
 	toggle.setAttribute("aria-expanded", "false");
@@ -1886,8 +1975,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 		row.record = record;
 		const running = record.status === "downloading";
 		const local = running && manager.isLocal(record.id);
-		const retryable = isRetryable(record);
-		const removable = retryable || record.generated === true && !running && record.status !== "completed";
+		const removable = isRetryable(record) || record.generated === true && !running && record.status !== "completed" && record.status !== "sent";
 		const images = options.recordImages?.(record);
 		if (row.thumb) {
 			row.thumb.hidden = !images;
@@ -1899,7 +1987,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 		row.link.href = manager.resolveRecordLink?.(record) ?? record.url;
 		row.link.textContent = record.filename;
 		row.abort.hidden = !local;
-		row.retry.hidden = !retryable;
+		row.retry.hidden = !canRetry(record);
 		row.remove.hidden = !removable;
 		labelButton(row.abort, i18n.format("abortDownload", record.filename));
 		labelButton(row.retry, i18n.format("retryDownload", record.filename));
@@ -1921,8 +2009,9 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 				row.status.textContent = i18n.format(local ? "downloadingHere" : "downloadingElsewhere", progressText);
 				break;
 			}
-			case "completed": {
-				const parts = [i18n.t("completed"), formatBytes(record.loaded)];
+			case "completed":
+			case "sent": {
+				const parts = [i18n.t(record.status === "sent" ? "sentToBrowser" : "completed"), formatBytes(record.loaded)];
 				if (record.completedAt !== void 0) parts.push(formatTime(record.completedAt));
 				row.status.textContent = parts.join(" · ");
 				break;
@@ -1966,7 +2055,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 	function draw() {
 		const active = records.filter(({ status }) => status === "downloading").length;
 		const attention = records.filter(isRetryable).length;
-		const completed = records.filter(({ status }) => status === "completed").length;
+		const completed = records.filter(({ status }) => status === "completed" || status === "sent").length;
 		count.textContent = String(active);
 		count.hidden = active === 0;
 		toggle.dataset.active = String(active > 0);
@@ -2116,6 +2205,7 @@ var de_default$1 = {
 	saveFailed: "Einstellungen konnten nicht gespeichert werden.",
 	loading: "Wird geladen…",
 	downloaded: "Gespeichert",
+	sentToBrowser: "An Browser gesendet",
 	downloading: "Wird geladen",
 	downloadingHere: "Wird geladen %1",
 	downloadingElsewhere: "Lädt in anderem Tab %1",
@@ -2192,6 +2282,7 @@ var en_default$1 = {
 	saveFailed: "Settings could not be saved.",
 	loading: "Loading…",
 	downloaded: "Saved",
+	sentToBrowser: "Sent to browser",
 	downloading: "Downloading",
 	downloadingHere: "Downloading %1",
 	downloadingElsewhere: "Downloading in another tab %1",
@@ -2268,6 +2359,7 @@ var fr_default$1 = {
 	saveFailed: "Impossible d'enregistrer les paramètres.",
 	loading: "Chargement…",
 	downloaded: "Enregistré",
+	sentToBrowser: "Envoyé au navigateur",
 	downloading: "Téléchargement",
 	downloadingHere: "Téléchargement %1",
 	downloadingElsewhere: "Téléchargement dans un autre onglet %1",
@@ -2344,6 +2436,7 @@ var ja_default$1 = {
 	saveFailed: "設定を保存できませんでした。",
 	loading: "読み込み中…",
 	downloaded: "保存済み",
+	sentToBrowser: "ブラウザに送信済み",
 	downloading: "ダウンロード中",
 	downloadingHere: "ダウンロード中 %1",
 	downloadingElsewhere: "別のタブでダウンロード中 %1",
@@ -2420,6 +2513,7 @@ var ko_default$1 = {
 	saveFailed: "설정을 저장하지 못했습니다.",
 	loading: "불러오는 중…",
 	downloaded: "저장됨",
+	sentToBrowser: "브라우저로 전달됨",
 	downloading: "다운로드 중",
 	downloadingHere: "다운로드 중 %1",
 	downloadingElsewhere: "다른 탭에서 다운로드 중 %1",
@@ -2496,6 +2590,7 @@ var ru_default$1 = {
 	saveFailed: "Не удалось сохранить настройки.",
 	loading: "Загрузка…",
 	downloaded: "Сохранено",
+	sentToBrowser: "Передано браузеру",
 	downloading: "Загрузка",
 	downloadingHere: "Загрузка %1",
 	downloadingElsewhere: "Загрузка в другой вкладке %1",
@@ -2572,6 +2667,7 @@ var zh_cn_default = {
 	saveFailed: "设置保存失败。",
 	loading: "正在加载…",
 	downloaded: "已保存",
+	sentToBrowser: "已交给浏览器",
 	downloading: "下载中",
 	downloadingHere: "下载中 %1",
 	downloadingElsewhere: "其他标签页下载中 %1",
@@ -2648,6 +2744,7 @@ var zh_tw_default$1 = {
 	saveFailed: "設定儲存失敗。",
 	loading: "正在載入…",
 	downloaded: "已儲存",
+	sentToBrowser: "已交給瀏覽器",
 	downloading: "下載中",
 	downloadingHere: "下載中 %1",
 	downloadingElsewhere: "其他分頁下載中 %1",
@@ -5419,7 +5516,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		download.disabled = !hasDownloadTarget();
 	}
 	function setMediaActionText(item) {
-		const key = item.phase === "running" ? "downloading" : item.phase === "done" ? "downloaded" : item.action.label;
+		const key = item.phase === "running" ? "downloading" : item.phase === "done" ? "downloaded" : item.phase === "sent" ? "sentToBrowser" : item.action.label;
 		item.text.textContent = i18n.t(key);
 		labelButton(item.button, i18n.t(item.action.label));
 	}
@@ -5449,17 +5546,17 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			control.dataset.downloading = "true";
 			control.style.setProperty("background-size", "0% 100%");
 			setMediaActionText(item);
-			let completed = false;
+			let outcome = false;
 			try {
-				completed = await action.run((percent) => {
+				outcome = await action.run((percent) => {
 					control.style.setProperty("background-size", Math.min(100, Math.max(0, percent)) + "% 100%");
 				});
 			} catch {}
 			if (item.phase !== "running") return;
 			control.disabled = false;
 			control.dataset.downloading = "false";
-			if (completed) {
-				item.phase = "done";
+			if (outcome === "completed" || outcome === "sent") {
+				item.phase = outcome === "completed" ? "done" : "sent";
 				setMediaActionText(item);
 				item.resetTimer = win.setTimeout(() => {
 					item.phase = "idle";
@@ -5740,6 +5837,11 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	}
 	async function open(candidate, current) {
 		try {
+			if (current.signal.aborted) return;
+			if (!candidate.isConnected) {
+				dismiss();
+				return;
+			}
 			viewportWidth = doc.documentElement.clientWidth;
 			viewportHeight = doc.documentElement.clientHeight;
 			const imageSize = readTargetImageSize(candidate);
@@ -5754,7 +5856,11 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				position();
 				gallery = await maybeGallery;
 			} else gallery = maybeGallery;
-			if (current.signal.aborted || !candidate.isConnected) return;
+			if (current.signal.aborted) return;
+			if (!candidate.isConnected) {
+				dismiss();
+				return;
+			}
 			if (!gallery || !gallery.items.length && !adapter.renderCustomMedia) {
 				dismiss();
 				return;
@@ -5860,8 +5966,8 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				download.style.setProperty("background-size", percent + "% 100%");
 			}, current.signal, current.gallery.context);
 			if (signal.aborted) return;
-			if (status === "completed") {
-				downloadState = "downloaded";
+			if (status === "completed" || status === "sent") {
+				downloadState = status === "completed" ? "downloaded" : "sentToBrowser";
 				downloadText.textContent = i18n.t(downloadState);
 				download.dataset.downloading = "false";
 				download.disabled = false;
@@ -6759,7 +6865,7 @@ function mountPixivFavoriteFilter(host) {
 
 // src/constants/index.ts
 /** 版本号，发生改变时将会弹窗 */
-const g_version = "2026.1204.0";
+const g_version = "2026.1206.0";
 /** 默认设置 */
 const g_defaultSettings = pixivSettingsSchema.defaults;
 /** 加载中占位图片 */
@@ -7382,14 +7488,42 @@ const emptyLocalTagState = () => ({
 	tags: [],
 	autoSort: false
 });
+const emptyTagTranslationState = () => ({ translations: {} });
 const pendingEdits = [];
 const readLocalTagState = () => GM_getValues({ [LOCAL_TAGS_KEY]: emptyLocalTagState() })[LOCAL_TAGS_KEY];
+const readTagTranslationState = () => {
+	const raw = GM_getValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: emptyTagTranslationState() })[LOCAL_TAG_TRANSLATIONS_KEY];
+	return { translations: raw?.translations && typeof raw.translations === "object" ? { ...raw.translations } : {} };
+};
 const localTagState = createReadThroughCache(() => {
 	const state = readLocalTagState();
 	for (const edit of pendingEdits) edit(state);
 	return state;
 });
-const tagTranslationState = createReadThroughCache(() => GM_getValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: { translations: {} } })[LOCAL_TAG_TRANSLATIONS_KEY]);
+let tagTranslationGmSubscribed = false;
+const ensureTagTranslationGmListener = () => {
+	if (tagTranslationGmSubscribed) return;
+	tagTranslationGmSubscribed = true;
+	if (typeof GM_addValueChangeListener === "function") GM_addValueChangeListener(LOCAL_TAG_TRANSLATIONS_KEY, (_key, _oldValue, _newValue, remote) => {
+		if (remote) tagTranslationState.invalidate();
+	});
+};
+const tagTranslationState = createReadThroughCache(() => {
+	ensureTagTranslationGmListener();
+	return readTagTranslationState();
+});
+const updateTagTranslationState = async (mutate) => {
+	ensureTagTranslationGmListener();
+	try {
+		await navigator.locks.request(LOCAL_TAG_TRANSLATIONS_KEY, () => {
+			const state = readTagTranslationState();
+			if (mutate(state)) GM_setValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: state });
+			tagTranslationState.invalidate();
+		});
+	} catch (error) {
+		iLog.e("Failed to update tag translation cache:", error);
+	}
+};
 let persistTimer = null;
 let persistSettingsSubscribed = false;
 const ensurePersistSettingsListener = () => {
@@ -7537,6 +7671,7 @@ const recordLocalTagVisit = (tag) => {
 };
 /** 读取标签中文翻译缓存 */
 const getCachedTagTranslation = (tag) => {
+	ensureTagTranslationGmListener();
 	const entry = tagTranslationState.get().translations[tag];
 	if (!entry) return void 0;
 	if (Date.now() - entry.cachedAt > getSettings().tagTranslationCacheTtlMs) {
@@ -7554,27 +7689,27 @@ const evictOverflowTagTranslations = (state, maxEntries) => {
 	return true;
 };
 /** 缓存标签中文翻译；条目数超限时按容量一半向下取整淘汰最旧条目 */
-const cacheTagTranslation = (tag, translation) => {
-	const state = tagTranslationState.peek();
+const cacheTagTranslation = (tag, translation) => updateTagTranslationState((state) => {
 	state.translations[tag] = {
 		translation,
 		cachedAt: Date.now()
 	};
 	evictOverflowTagTranslations(state, getSettings().tagTranslationCacheMaxEntries);
-	GM_setValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: state });
-};
+	return true;
+});
 /** 按当前有效期与容量清理已保存的标签翻译缓存 */
 const pruneTagTranslationCache = () => {
 	const { tagTranslationCacheTtlMs, tagTranslationCacheMaxEntries } = getSettings();
-	const state = tagTranslationState.get();
 	const now = Date.now();
-	let changed = false;
-	for (const [tag, entry] of Object.entries(state.translations)) if (now - entry.cachedAt > tagTranslationCacheTtlMs) {
-		delete state.translations[tag];
-		changed = true;
-	}
-	if (evictOverflowTagTranslations(state, tagTranslationCacheMaxEntries)) changed = true;
-	if (changed) GM_setValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: state });
+	return updateTagTranslationState((state) => {
+		let changed = false;
+		for (const [tag, entry] of Object.entries(state.translations)) if (now - entry.cachedAt > tagTranslationCacheTtlMs) {
+			delete state.translations[tag];
+			changed = true;
+		}
+		if (evictOverflowTagTranslations(state, tagTranslationCacheMaxEntries)) changed = true;
+		return changed;
+	});
 };
 const getTagFromPath = (pathname) => {
 	const match = pathname.match(/^\/(?:en\/)?tags\/([^/]+)/);
@@ -7586,11 +7721,16 @@ const getTagFromPath = (pathname) => {
 	}
 };
 /** 供“清除缓存”使用：丢弃标签状态与翻译的内存缓存 */
-const clearLocalTagCaches = () => {
+const clearLocalTagCaches = async () => {
+	ensureTagTranslationGmListener();
 	localTagState.invalidate();
 	tagTranslationState.invalidate();
-	GM_deleteValues([LOCAL_TAG_TRANSLATIONS_KEY]);
-	return flushLocalTagState();
+	await Promise.all([flushLocalTagState(), navigator.locks.request(LOCAL_TAG_TRANSLATIONS_KEY, () => {
+		GM_deleteValues([LOCAL_TAG_TRANSLATIONS_KEY]);
+		tagTranslationState.invalidate();
+	}).catch((error) => {
+		iLog.e("Failed to clear tag translation cache:", error);
+	})]);
 };
 
 // ../../packages/core/src/infra/async.ts
@@ -7645,6 +7785,13 @@ const convertObjectKeysFromSnakeToCamel = (obj) => {
 	return newResponse;
 };
 
+// src/i18n/index.ts
+const Texts = new Proxy({}, { get(_target, prop) {
+	if (typeof prop !== "string") return void 0;
+	return pixivI18n.t(prop);
+} });
+const formatText = formatMessage;
+
 // src/services/request.ts
 const request = (options) => {
 	const { headers, ...restOptions } = options;
@@ -7675,20 +7822,110 @@ const requestWithRetry = async (options) => {
 	const { retryDelay, maxRetryTimes, onRetry, onRateLimit, signal, ...restOptions } = options;
 	const maxAttempts = maxRetryTimes === void 0 ? getSettings().requestMaxAttempts ?? 1e400 : maxRetryTimes ?? 1e400;
 	let response;
+	let lastError;
 	let attempts = 0;
 	while (attempts < maxAttempts) {
-		response = await requestAttempt(restOptions, signal);
 		signal?.throwIfAborted();
-		if (response.status === 200) {
-			if (!response.response.error) return response;
+		response = void 0;
+		lastError = void 0;
+		try {
+			response = await requestAttempt(restOptions, signal);
+		} catch (error) {
+			signal?.throwIfAborted();
+			lastError = error;
+		}
+		signal?.throwIfAborted();
+		if (response?.status === 200) {
+			const responseData = response.response;
+			if (responseData && !responseData.error) return response;
 		}
 		attempts += 1;
 		const willRetry = attempts < maxAttempts;
-		if (response.status === 429 && onRateLimit) onRateLimit(willRetry ? attempts : attempts - 1);
-		else if (willRetry) onRetry?.(response, attempts);
+		if (response?.status === 429 && onRateLimit) onRateLimit(willRetry ? attempts : attempts - 1);
+		else if (willRetry) onRetry?.(response ?? lastError, attempts);
 		if (willRetry) await pause(retryDelay ?? getSettings().requestRetryIntervalMs, signal);
 	}
+	if (!response && lastError !== void 0) throw lastError instanceof Error ? lastError : /* @__PURE__ */ new Error(`Request for ${restOptions.url} failed: ${String(lastError)}`);
 	throw Object.assign(/* @__PURE__ */ new Error(`Request for ${restOptions.url} failed (HTTP ${response?.status}): ${response?.responseText}`), { status: response?.status });
+};
+
+// src/services/bookmark.ts
+const postBookmark = async (action, data) => {
+	const rawPageData = document.getElementById("__NEXT_DATA__")?.textContent;
+	const props = (rawPageData ? JSON.parse(rawPageData) : void 0)?.props?.pageProps;
+	if (!props?.isLoggedIn || !props.serverSerializedPreloadedState) throw new Error(Texts.sort_bookmarkSignIn);
+	const token = JSON.parse(props.serverSerializedPreloadedState).api?.token;
+	if (!token) throw new Error(Texts.sort_bookmarkSignIn);
+	const response = await request({
+		url: `/ajax/illusts/bookmarks/${action}`,
+		method: "POST",
+		headers: {
+			"Content-Type": typeof data === "string" ? "application/json" : "application/x-www-form-urlencoded;charset=UTF-8",
+			"x-csrf-token": token,
+			...props.gaUserData?.userId ? { "x-user-id": String(props.gaUserData.userId) } : {}
+		},
+		data: data.toString()
+	});
+	const result = response.response;
+	if (response.status !== 200 || !result || result.error) throw new Error(result?.message || `HTTP ${response.status}`);
+	return result.body;
+};
+const addBookmark = async (illustId) => {
+	const result = await postBookmark("add", JSON.stringify({
+		illust_id: illustId,
+		restrict: 0,
+		comment: "",
+		tags: []
+	}));
+	if (!result?.last_bookmark_id) throw new Error(Texts.sort_bookmarkUnconfirmed);
+	return String(result.last_bookmark_id);
+};
+const deleteBookmark = async (bookmarkId) => {
+	await postBookmark("delete", new URLSearchParams({ bookmark_id: bookmarkId }));
+};
+const listeners = /* @__PURE__ */ new Map();
+/** 本页最近一次成功的收藏状态及其递增版本号，供之后打开或重建的控件复用。 */
+const knownBookmarks = /* @__PURE__ */ new Map();
+let bookmarkVersion = 0;
+const getBookmarkVersion = () => bookmarkVersion;
+/** 订阅作品收藏状态；`signal` 中止时自动取消订阅。 */
+const subscribeBookmark = (illustId, listener, signal) => {
+	const set = listeners.get(illustId) ?? /* @__PURE__ */ new Set();
+	set.add(listener);
+	listeners.set(illustId, set);
+	if (knownBookmarks.has(illustId)) listener(knownBookmarks.get(illustId)?.bookmarkId);
+	signal.addEventListener("abort", () => {
+		set.delete(listener);
+		if (!set.size) listeners.delete(illustId);
+	}, { once: true });
+};
+/** 收到新鲜的 Pixiv 详情数据时，校正本页缓存的收藏状态并清理过期记录。 */
+const reconcileBookmark = (illustId, bookmarkId, sinceVersion) => {
+	const fresh = bookmarkId || void 0;
+	const known = knownBookmarks.get(illustId);
+	if (known) {
+		if (known.version > sinceVersion) return;
+		knownBookmarks.delete(illustId);
+		if (known.bookmarkId === fresh) return;
+	}
+	for (const listener of listeners.get(illustId) ?? []) listener(fresh);
+};
+const clearKnownBookmark = (illustId) => {
+	knownBookmarks.delete(illustId);
+};
+/** 切换作品收藏，成功后让缓存的详情失效并通知所有订阅者。 */
+const toggleBookmark = async (illustId, bookmarkId) => {
+	let next;
+	if (bookmarkId) await deleteBookmark(bookmarkId);
+	else next = await addBookmark(illustId);
+	bookmarkVersion += 1;
+	knownBookmarks.set(illustId, {
+		bookmarkId: next,
+		version: bookmarkVersion
+	});
+	deleteCachedIllustrationDetails([illustId]);
+	for (const listener of listeners.get(illustId) ?? []) listener(next);
+	return next;
 };
 
 // src/services/illustration.ts
@@ -7698,6 +7935,7 @@ const pendingIllustrationDetails = createPendingPromiseCache();
 /** 请求指定作品的详细信息 */
 const requestIllustrationDetails = async (id, retry) => {
 	const requestUrl = `/touch/ajax/illust/details?illust_id=${id}`;
+	const startVersion = getBookmarkVersion();
 	const getIllustDetailsRes = retry ? await requestWithRetry({
 		...retry,
 		url: requestUrl,
@@ -7706,7 +7944,9 @@ const requestIllustrationDetails = async (id, retry) => {
 		}
 	}) : await request({ url: requestUrl });
 	if (getIllustDetailsRes.status !== 200) return null;
-	return convertObjectKeysFromSnakeToCamel(getIllustDetailsRes.response.body.illust_details);
+	const details = convertObjectKeysFromSnakeToCamel(getIllustDetailsRes.response.body.illust_details);
+	if (details) reconcileBookmark(details.id, details.bookmarkId, startVersion);
+	return details;
 };
 /**
 * 从 IndexedDB 或接口获取指定作品的详细信息。
@@ -7845,8 +8085,11 @@ const runCachePrune = () => {
 				rerunPruneRequested = false;
 				await new Promise((resolve) => whenIdle(resolve));
 				try {
-					pruneTagTranslationCache();
-					await Promise.all([pruneIllustrationCaches(), pruneUgoiraFrameCache()]);
+					await Promise.all([
+						pruneTagTranslationCache(),
+						pruneIllustrationCaches(),
+						pruneUgoiraFrameCache()
+					]);
 				} catch (error) {
 					iLog.w("Failed to prune caches:", error);
 				}
@@ -7956,7 +8199,7 @@ const getTagTranslation = (tag) => {
 	return pendingTranslations.run(tag, async () => {
 		const body = await requestTagTopBody(tag);
 		const translation = getBodyTranslation(tag, body);
-		cacheTagTranslation(tag, translation);
+		await cacheTagTranslation(tag, translation);
 		return translation;
 	});
 };
@@ -8479,72 +8722,6 @@ async function createUgoiraAnimation({ tools, galleryId, format, onProgress, sig
 	});
 }
 
-// src/i18n/index.ts
-const Texts = new Proxy({}, { get(_target, prop) {
-	if (typeof prop !== "string") return void 0;
-	return pixivI18n.t(prop);
-} });
-const formatText = formatMessage;
-
-// src/services/bookmark.ts
-const postBookmark = async (action, data) => {
-	const rawPageData = document.getElementById("__NEXT_DATA__")?.textContent;
-	const props = (rawPageData ? JSON.parse(rawPageData) : void 0)?.props?.pageProps;
-	if (!props?.isLoggedIn || !props.serverSerializedPreloadedState) throw new Error(Texts.sort_bookmarkSignIn);
-	const token = JSON.parse(props.serverSerializedPreloadedState).api?.token;
-	if (!token) throw new Error(Texts.sort_bookmarkSignIn);
-	const response = await request({
-		url: `/ajax/illusts/bookmarks/${action}`,
-		method: "POST",
-		headers: {
-			"Content-Type": typeof data === "string" ? "application/json" : "application/x-www-form-urlencoded;charset=UTF-8",
-			"x-csrf-token": token,
-			...props.gaUserData?.userId ? { "x-user-id": String(props.gaUserData.userId) } : {}
-		},
-		data: data.toString()
-	});
-	const result = response.response;
-	if (response.status !== 200 || !result || result.error) throw new Error(result?.message || `HTTP ${response.status}`);
-	return result.body;
-};
-const addBookmark = async (illustId) => {
-	const result = await postBookmark("add", JSON.stringify({
-		illust_id: illustId,
-		restrict: 0,
-		comment: "",
-		tags: []
-	}));
-	if (!result?.last_bookmark_id) throw new Error(Texts.sort_bookmarkUnconfirmed);
-	return String(result.last_bookmark_id);
-};
-const deleteBookmark = async (bookmarkId) => {
-	await postBookmark("delete", new URLSearchParams({ bookmark_id: bookmarkId }));
-};
-const listeners = /* @__PURE__ */ new Map();
-/** 本页最近一次成功的收藏状态，供之后打开或重建的控件复用。 */
-const knownBookmarks = /* @__PURE__ */ new Map();
-/** 订阅作品收藏状态；`signal` 中止时自动取消订阅。 */
-const subscribeBookmark = (illustId, listener, signal) => {
-	const set = listeners.get(illustId) ?? /* @__PURE__ */ new Set();
-	set.add(listener);
-	listeners.set(illustId, set);
-	if (knownBookmarks.has(illustId)) listener(knownBookmarks.get(illustId));
-	signal.addEventListener("abort", () => {
-		set.delete(listener);
-		if (!set.size) listeners.delete(illustId);
-	}, { once: true });
-};
-/** 切换作品收藏，成功后让缓存的详情失效并通知所有订阅者。 */
-const toggleBookmark = async (illustId, bookmarkId) => {
-	let next;
-	if (bookmarkId) await deleteBookmark(bookmarkId);
-	else next = await addBookmark(illustId);
-	deleteCachedIllustrationDetails([illustId]);
-	knownBookmarks.set(illustId, next);
-	for (const listener of listeners.get(illustId) ?? []) listener(next);
-	return next;
-};
-
 // src/utils/artwork-link.ts
 const LINK_BLANK_ATTR = "data-pp-link-blank";
 const SORT_ARTWORK_ATTR = "data-pp-sort-artwork";
@@ -8878,7 +9055,7 @@ pixiv-icon[name="24/Play"] {
 						cover = (await gallery.resolveDownloadItem?.())?.previewUrl;
 					} catch {}
 					try {
-						return await downloadManager.startGenerated({
+						const status = await downloadManager.startGenerated({
 							filename: `${gallery.id}_ugoira.${format}`,
 							recordLink: `https://www.pixiv.net/artworks/${gallery.id}`,
 							thumbnail: cover,
@@ -8890,7 +9067,8 @@ pixiv-icon[name="24/Play"] {
 								onProgress: report,
 								signal
 							})
-						}, onProgress) === "completed";
+						}, onProgress);
+						return status === "completed" || status === "sent" ? status : false;
 					} catch (error) {
 						iLog.e(`Failed to download Ugoira ${gallery.id} as ${format.toUpperCase()}:`, error);
 						return false;
@@ -9959,8 +10137,9 @@ const createSortBookmarkButton = (illustId, initialBookmarkId, onToggle, signal)
 	render();
 	subscribeBookmark(illustId, (next) => {
 		const bookmarked = Boolean(next);
-		if (bookmarked === Boolean(bookmarkId)) return;
+		const prevBookmarked = Boolean(bookmarkId);
 		bookmarkId = next;
+		if (bookmarked === prevBookmarked) return;
 		render();
 		onToggle(bookmarked);
 	}, signal);
@@ -10003,6 +10182,18 @@ const takeNextSortPage = () => {
 	}
 };
 const parseExcludedTags = (raw) => raw.split(",").map((tag) => tag.trim().toLowerCase()).filter(Boolean);
+/** 仅依据列表字段即可判定的过滤条件，在请求作品详情前先剔除。 */
+const filterListIllustrations = (illustrations, { hideFavorite, hideByTag, hideByTagList, aiFilter, aiAssistedFilter }) => {
+	const excludedTags = hideByTag ? parseExcludedTags(hideByTagList) : [];
+	return illustrations.filter((illustration) => {
+		if (String(illustration.userId) === "0") return false;
+		if (hideFavorite && illustration.bookmarkData) return false;
+		if (aiFilter && checkIsAiGenerated(illustration.aiType)) return false;
+		if (aiAssistedFilter && checkIsAiAssisted(illustration.tags)) return false;
+		if (excludedTags.length > 0 && illustration.tags.some((tag) => excludedTags.includes(tag.toLowerCase()))) return false;
+		return true;
+	});
+};
 let isInitialized = false;
 const loadIllustSort = (setButtonsVisible, sortButton) => {
 	if (isInitialized) return;
@@ -10045,8 +10236,7 @@ const loadIllustSort = (setButtonsVisible, sortButton) => {
 		}
 		async sort({ type, api, searchParams, settings, isCurrentPage, retryControls }) {
 			iLog.i("Start to sort illustrations.");
-			const { pageCount, favFilter, orderType, hideFavorite, hideByTag, hideByTagList, aiFilter, aiAssistedFilter } = settings;
-			const excludedTags = hideByTag ? parseExcludedTags(hideByTagList) : [];
+			const { pageCount, favFilter, orderType } = settings;
 			try {
 				setSortBusy(true);
 				const illustrationsById = /* @__PURE__ */ new Map();
@@ -10095,33 +10285,22 @@ const loadIllustSort = (setButtonsVisible, sortButton) => {
 					for (const illustration of artworkPage.illustrations) illustrationsById.set(illustration.id, illustration);
 					nextPage = page + 1;
 				}
-				const illustrations = Array.from(illustrationsById.values());
-				const getDetailedIllustrationPromises = [];
-				for (let i = 0; i < illustrations.length; i += 1) {
-					const illustration = illustrations[i];
-					const illustrationId = illustration.id;
-					const illustrationAuthorId = illustration.userId;
-					if (String(illustrationAuthorId) === "0") continue;
-					getDetailedIllustrationPromises.push(async () => {
-						retryControls.signal.throwIfAborted();
-						this.setProgress(formatText(Texts.sort_getDetails, i + 1, illustrations.length));
-						const bookmarkUserTotal = (await getIllustrationDetailsWithCache(illustrationId, { retry: retryControls }))?.bookmarkUserTotal;
-						return {
-							...illustration,
-							bookmarkUserTotal: bookmarkUserTotal ?? 0,
-							bookmarkCountUnknown: bookmarkUserTotal === void 0
-						};
-					});
-				}
+				const candidates = filterListIllustrations(Array.from(illustrationsById.values()), settings);
+				const getDetailedIllustrationPromises = candidates.map((illustration, index) => async () => {
+					retryControls.signal.throwIfAborted();
+					this.setProgress(formatText(Texts.sort_getDetails, index + 1, candidates.length));
+					const bookmarkUserTotal = (await getIllustrationDetailsWithCache(illustration.id, { retry: retryControls }))?.bookmarkUserTotal;
+					return {
+						...illustration,
+						bookmarkUserTotal: bookmarkUserTotal ?? 0,
+						bookmarkCountUnknown: bookmarkUserTotal === void 0
+					};
+				});
 				const detailedIllustrations = await execLimitConcurrentPromises(getDetailedIllustrationPromises);
 				if (!isCurrentPage()) return;
 				iLog.d("Queried detailed illustrations:", detailedIllustrations);
 				this.setProgress(Texts.sort_filtering);
 				const filteredIllustrations = detailedIllustrations.filter((illustration) => {
-					if (hideFavorite && illustration.bookmarkData) return false;
-					if (aiFilter && checkIsAiGenerated(illustration.aiType)) return false;
-					if (aiAssistedFilter && checkIsAiAssisted(illustration.tags)) return false;
-					if (excludedTags.length > 0 && illustration.tags.some((tag) => excludedTags.includes(tag.toLowerCase()))) return false;
 					if (illustration.bookmarkCountUnknown) return favFilter <= 0;
 					return illustration.bookmarkUserTotal >= favFilter;
 				});
@@ -10755,7 +10934,10 @@ const registerSettingsMenu = (openSettings) => {
 };
 const invalidateArtworkDetails = () => {
 	const artworkId = location.pathname.match(/^\/(?:en\/)?artworks\/(\d+)\/?$/)?.[1];
-	if (artworkId) deleteCachedIllustrationDetails([artworkId]);
+	if (artworkId) {
+		clearKnownBookmark(artworkId);
+		deleteCachedIllustrationDetails([artworkId]);
+	}
 };
 /**
 * 初始化不依赖 DOM 的功能。
@@ -10818,7 +11000,7 @@ const initializeDom = () => {
 			if (next.enableLocalTags) loadLocalTags();
 			else unloadLocalTags();
 		});
-		if (getStoredVersion() !== "2026.1204.0") showUpgradeNotice(host, pixivI18n, g_version, () => setStoredVersion(g_version));
+		if (getStoredVersion() !== "2026.1206.0") showUpgradeNotice(host, pixivI18n, g_version, () => setStoredVersion(g_version));
 		let cancelDeletedArtworkProbe;
 		const refreshDeletedArtworkLinks = () => {
 			cancelDeletedArtworkProbe?.();
