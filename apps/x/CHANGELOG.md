@@ -9,9 +9,6 @@
 ### Fixed
 
 - Require valid JSON without API errors and a confirmed `Done` result from X's like/unlike GraphQL responses before treating a toggle as succeeded.
-- Wait for Tampermonkey download completion before marking saves complete (falling back to "Sent to browser" when completion isn't reported), reset the fallback timeout when download progress arrives, cancel queued local downloads properly, and dismiss the hover preview if its thumbnail detaches from the DOM.
-- Show a download left unfinished by a page reload or closed tab as interrupted right away, so it can be retried from the download list instead of waiting out the old 35-second grace period without any action.
-- Keep download records and their locks in the same per-origin scope, so `x.com` and `twitter.com` pages no longer mark each other's running downloads as interrupted or download the same photo twice.
 - Nudge preview badge text down by 1 px for X's Western font stack so labels sit optically centered in their pills, keeping the download and page icons aligned with the text.
 
 ## [2026.1204.0] - 2026-12-04

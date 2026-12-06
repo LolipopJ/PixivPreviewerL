@@ -17,11 +17,10 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ### Fixed
 
-- Mark a download left running by a reloaded or closed tab as interrupted immediately, so the download list offers retry instead of showing it as still in progress.
 - Reconcile remembered in-page bookmark state against fresh Pixiv artwork details (and clear it on artwork page navigation), preserve newer script bookmark toggles, and update bookmark button IDs when state remains bookmarked.
 - Retry transient connection errors in `requestWithRetry` while still aborting immediately on cancellation.
 - Lock and invalidate the Pixiv tag translation cache across tabs via `navigator.locks` and `GM_addValueChangeListener`, and await translation pruning during cache cleanup so cleared or concurrent updates are not lost.
-- Fall back to the browser's default download folder when `GM_download` rejects a subdirectory, fall back to a plain download link with `"sent"` status in native download mode (including Ugoira exports), and keep `"Sent to browser"` status distinct from `"completed"`.
+- Propagate `"sent"` download status for Ugoira exports in native download mode.
 
 ## [2026.1204.0] - 2026-12-04
 

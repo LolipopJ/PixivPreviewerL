@@ -9,9 +9,11 @@
 
 ---
 
-English | [中文](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/weibo/README.zh.md)
+Pixiv Previewer ([GitHub](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/pixiv/README.md) · [Tampermonkey](https://greasyfork.org/en/scripts/533844)) | X Previewer ([GitHub](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/x/README.md) · [Tampermonkey](https://greasyfork.org/en/scripts/608992)) | **Weibo Previewer**
 
 # WeiboPreviewer
+
+**English** | [中文](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/weibo/README.zh.md)
 
 WeiboPreviewer adds hover previews for Weibo photos: open a post's original gallery, play Live photos, and save the current page through a cross-tab download manager.
 

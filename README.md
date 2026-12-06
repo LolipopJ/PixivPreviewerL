@@ -12,7 +12,7 @@ These userscripts require Chrome 107 or newer.
 
 ## Workspace
 
-`apps/pixiv`, `apps/x`, and `apps/weibo` each own their userscript source, settings, metadata, and release files. `packages/core` supplies the Shadow DOM host and dock, preview engine, download manager, settings store/panel, localization, favorite filter, and network/browser utilities used by all three apps.
+`apps/pixiv`, `apps/x`, and `apps/weibo` each own their userscript source, settings, metadata, and release files. `packages/core` ([changelog](packages/core/CHANGELOG.md)) supplies the Shadow DOM host and dock, preview engine, download manager, settings store/panel, localization, favorite filter, and network/browser utilities used by all three apps.
 
 Use Node.js 24 and pnpm 12 for workspace development.
 
@@ -31,7 +31,7 @@ Run `pnpm build` to build all userscripts. To check a build temporarily, run `pn
 
 ## Release
 
-From the default branch, open **Actions → Release → Run workflow**. The workflow updates the root `package.json` and app changelogs, builds and verifies all userscripts, and publishes them as assets of a single GitHub Release. Tampermonkey update URLs point to each app’s file in `apps/<app>/dist/`.
+From the default branch, open **Actions → Release → Run workflow**. The workflow updates the root `package.json` and changed changelogs (`packages/core` and `apps/*`), builds and verifies all userscripts, and publishes them as assets of a single GitHub Release. When `@previewer/core` has changes, its release notes appear at the top of the GitHub Release, and apps without app-specific changes are marked accordingly. Tampermonkey update URLs point to each app’s file in `apps/<app>/dist/`.
 
 Versions follow `YYYY.MDD.N` in the Asia/Shanghai time zone. Combine the month and two-digit day into one number, such as `105` for January 5. `N` starts at 0 each day. For example, `v2026.1204.0` is the first release on December 4, 2026, and `v2026.1204.1` is the second. If publishing fails after the tag is pushed, rerun the same workflow run to finish publishing that version.
 

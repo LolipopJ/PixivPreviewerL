@@ -9,9 +9,11 @@
 
 ---
 
-[English](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/x/README.md) | 中文
+Pixiv Previewer ([GitHub](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/pixiv/README.zh.md) · [Tampermonkey](https://greasyfork.org/zh-CN/scripts/533844)) | **X Previewer** | Weibo Previewer ([GitHub](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/weibo/README.zh.md) · [Tampermonkey](https://greasyfork.org/zh-CN/scripts/608994))
 
 # XPreviewer
+
+[English](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/x/README.md) | **中文**
 
 XPreviewer 为 X（Twitter）网页添加图片悬浮预览：打开推文原图画廊，点赞、过滤已爱心推文，并跨标签页管理下载。
 

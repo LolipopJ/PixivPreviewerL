@@ -14,9 +14,11 @@
 
 ---
 
-English | [中文](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/pixiv/README.zh.md)
+**Pixiv Previewer** | X Previewer ([GitHub](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/x/README.md) · [Tampermonkey](https://greasyfork.org/en/scripts/608992)) | Weibo Previewer ([GitHub](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/weibo/README.md) · [Tampermonkey](https://greasyfork.org/en/scripts/608994))
 
 # Pixiv Previewer (LolipopJ Edition)
+
+**English** | [中文](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/pixiv/README.zh.md)
 
 > Original project: [Ocrosoft/PixivPreviewer](https://github.com/Ocrosoft/PixivPreviewer), original userscript page: [Pixiv Previewer](https://greasyfork.org/en/scripts/30766)
 

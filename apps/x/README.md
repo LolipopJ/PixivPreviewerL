@@ -9,9 +9,11 @@
 
 ---
 
-English | [中文](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/x/README.zh.md)
+Pixiv Previewer ([GitHub](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/pixiv/README.md) · [Tampermonkey](https://greasyfork.org/en/scripts/533844)) | **X Previewer** | Weibo Previewer ([GitHub](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/weibo/README.md) · [Tampermonkey](https://greasyfork.org/en/scripts/608994))
 
 # XPreviewer
+
+**English** | [中文](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/x/README.zh.md)
 
 XPreviewer adds hover previews for X photos: open a post's original gallery, like the post, hide liked posts, and manage downloads across tabs.
 

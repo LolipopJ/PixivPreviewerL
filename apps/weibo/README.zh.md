@@ -9,9 +9,11 @@
 
 ---
 
-[English](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/weibo/README.md) | 中文
+Pixiv Previewer ([GitHub](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/pixiv/README.zh.md) · [Tampermonkey](https://greasyfork.org/zh-CN/scripts/533844)) | X Previewer ([GitHub](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/x/README.zh.md) · [Tampermonkey](https://greasyfork.org/zh-CN/scripts/608992)) | **Weibo Previewer**
 
 # WeiboPreviewer
+
+[English](https://github.com/LolipopJ/PixivPreviewerL/blob/master/apps/weibo/README.md) | **中文**
 
 WeiboPreviewer 为微博桌面版添加图片悬浮预览：打开微博原图画廊、播放 Live 图，并通过跨标签页下载管理保存当前页原图。
 

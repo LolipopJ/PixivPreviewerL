@@ -1,0 +1,25 @@
+# Changelog
+
+This file records notable changes to `@previewer/core`, the shared foundation used by all Previewer userscripts. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and workspace releases use calendar versions.
+
+## [Unreleased]
+
+### Changed
+
+- Use `currentColor` for the shared download and page SVG icons so platform adapters can style dock buttons to match native site controls.
+
+### Fixed
+
+- Mark a download left running by a reloaded or closed tab as interrupted immediately using Web Locks, so the download list offers retry without waiting for a grace period.
+- Scope download records, change notifications, and locks to the page origin so multi-origin sites (such as `x.com` / `twitter.com` and `weibo.com` / `www.weibo.com`) do not interrupt or duplicate each other's active downloads.
+- Wait for `GM_download` completion before marking saves complete, fall back to the default download folder when a subdirectory is rejected, fall back to a plain download link with a distinct `"Sent to browser"` status when native download mode or completion reporting is unavailable, reset the fallback timeout on progress, and cancel queued local downloads properly.
+- Dismiss the hover preview when its target thumbnail detaches from the DOM before the gallery finishes loading.
+
+## [2026.1204.0] - 2026-12-04
+
+### Added
+
+- Provide the shared Shadow DOM host, floating dock, hover preview engine (with one-handed mode, top progress bar, dimension pre-sizing, retry on failure, and custom media actions), cross-tab download manager (5-way concurrency, thumbnails, cancellation, and retries), settings store and panel, 8-locale i18n, on-demand favorite filter, and network/browser utilities used across Pixiv, X, and Weibo.
+
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1204.0...master
+[2026.1204.0]: https://github.com/LolipopJ/PixivPreviewerL/releases/tag/v2026.1204.0
