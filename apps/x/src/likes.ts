@@ -3,8 +3,16 @@ const bearer =
   "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA";
 
 const operations = {
-  favorite: { name: "FavoriteTweet", queryId: "lI07N6Otwv1PhnEgXILM7A" },
-  unfavorite: { name: "UnfavoriteTweet", queryId: "ZYKSe-w7KEslx3JhSIk5LA" },
+  favorite: {
+    name: "FavoriteTweet",
+    queryId: "lI07N6Otwv1PhnEgXILM7A",
+    resultKey: "favorite_tweet",
+  },
+  unfavorite: {
+    name: "UnfavoriteTweet",
+    queryId: "ZYKSe-w7KEslx3JhSIk5LA",
+    resultKey: "unfavorite_tweet",
+  },
 };
 
 function csrfToken() {
@@ -44,8 +52,23 @@ export async function setTweetLike(
   if (!response.ok) {
     throw new Error(`${operation.name} failed with HTTP ${response.status}`);
   }
-  const data = await response.json().catch(() => undefined);
-  if (Array.isArray(data?.errors) && data.errors.length) {
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error(`${operation.name} returned an unreadable response.`);
+  }
+  const body =
+    typeof payload === "object" && payload !== null && !Array.isArray(payload)
+      ? (payload as {
+          errors?: unknown[];
+          data?: Record<string, unknown>;
+        })
+      : undefined;
+  if (Array.isArray(body?.errors) && body.errors.length) {
     throw new Error(`${operation.name} returned an error.`);
+  }
+  if (body?.data?.[operation.resultKey] !== "Done") {
+    throw new Error(`${operation.name} did not confirm the update.`);
   }
 }

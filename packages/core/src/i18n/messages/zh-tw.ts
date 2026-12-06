@@ -38,6 +38,7 @@ export default {
   saveFailed: "設定儲存失敗。",
   loading: "正在載入…",
   downloaded: "已儲存",
+  sentToBrowser: "已交給瀏覽器",
   downloading: "下載中",
   downloadingHere: "下載中 %1",
   downloadingElsewhere: "其他分頁下載中 %1",

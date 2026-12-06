@@ -151,8 +151,10 @@ export interface PreviewGallery<Context = unknown> {
 export interface PreviewMediaAction {
   /** i18n 词条 key，用于按钮文案。 */
   label: string;
-  /** 执行额外下载；`onProgress` 接收 0–100 的百分比，返回是否成功。 */
-  run(onProgress: (percent: number) => void): Promise<boolean>;
+  /** 执行额外下载；`onProgress` 接收 0–100 的百分比，返回保存结果或 `false`。 */
+  run(
+    onProgress: (percent: number) => void
+  ): Promise<"completed" | "sent" | false>;
 }
 
 export interface PreviewFavorite {
@@ -242,7 +244,7 @@ interface MediaActionState {
   action: PreviewMediaAction;
   button: HTMLButtonElement;
   text: HTMLSpanElement;
-  phase: "idle" | "running" | "done";
+  phase: "idle" | "running" | "done" | "sent";
   resetTimer?: number;
 }
 
@@ -562,7 +564,9 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         ? "downloading"
         : item.phase === "done"
           ? "downloaded"
-          : item.action.label;
+          : item.phase === "sent"
+            ? "sentToBrowser"
+            : item.action.label;
     item.text.textContent = i18n.t(key);
     labelButton(item.button, i18n.t(item.action.label));
   }
@@ -594,9 +598,9 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       control.dataset.downloading = "true";
       control.style.setProperty("background-size", "0% 100%");
       setMediaActionText(item);
-      let completed = false;
+      let outcome: "completed" | "sent" | false = false;
       try {
-        completed = await action.run((percent) => {
+        outcome = await action.run((percent) => {
           control.style.setProperty(
             "background-size",
             Math.min(100, Math.max(0, percent)) + "% 100%"
@@ -608,8 +612,8 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       if (item.phase !== "running") return;
       control.disabled = false;
       control.dataset.downloading = "false";
-      if (completed) {
-        item.phase = "done";
+      if (outcome === "completed" || outcome === "sent") {
+        item.phase = outcome === "completed" ? "done" : "sent";
         setMediaActionText(item);
         item.resetTimer = win.setTimeout(() => {
           item.phase = "idle";
@@ -976,6 +980,11 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
 
   async function open(candidate: Target, current: AbortController) {
     try {
+      if (current.signal.aborted) return;
+      if (!candidate.isConnected) {
+        dismiss();
+        return;
+      }
       viewportWidth = doc.documentElement.clientWidth;
       viewportHeight = doc.documentElement.clientHeight;
       const imageSize = readTargetImageSize(candidate);
@@ -992,7 +1001,11 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       } else {
         gallery = maybeGallery;
       }
-      if (current.signal.aborted || !candidate.isConnected) return;
+      if (current.signal.aborted) return;
+      if (!candidate.isConnected) {
+        dismiss();
+        return;
+      }
       if (!gallery || (!gallery.items.length && !adapter.renderCustomMedia)) {
         dismiss();
         return;
@@ -1147,8 +1160,8 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         current.gallery.context
       );
       if (signal.aborted) return;
-      if (status === "completed") {
-        downloadState = "downloaded";
+      if (status === "completed" || status === "sent") {
+        downloadState = status === "completed" ? "downloaded" : "sentToBrowser";
         downloadText.textContent = i18n.t(downloadState);
         download.dataset.downloading = "false";
         download.disabled = false;

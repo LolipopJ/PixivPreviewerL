@@ -23,7 +23,7 @@ export interface DownloadInput {
 }
 
 export type DownloadStatus =
-  "downloading" | "completed" | "failed" | "interrupted" | "cancelled";
+  "downloading" | "completed" | "sent" | "failed" | "interrupted" | "cancelled";
 type TerminalStatus = Exclude<DownloadStatus, "downloading">;
 
 export interface GeneratedDownloadInput {
@@ -82,6 +82,7 @@ const downloadConcurrency = 5;
 const lockPollMs = 1_000;
 
 interface TransferUpdate {
+  reset?: boolean;
   loaded?: number;
   total?: number | null;
   progress?: number;
@@ -92,12 +93,20 @@ type TransferLoader = (
   signal: AbortSignal
 ) => Promise<Blob>;
 
+function isFinished(status: DownloadStatus) {
+  return status === "completed" || status === "sent";
+}
+
 export function isRetryable(record: DownloadRecord) {
   return (
     !record.generated &&
     record.status !== "downloading" &&
-    record.status !== "completed"
+    !isFinished(record.status)
   );
+}
+
+export function canRetry(record: DownloadRecord) {
+  return !record.generated && (isRetryable(record) || record.status === "sent");
 }
 
 function isImageBlob(blob: Blob) {
@@ -109,26 +118,63 @@ function isImageBlob(blob: Blob) {
   );
 }
 
+const fallbackSaveErrors = new Set([
+  "not_enabled",
+  "not_whitelisted",
+  "not_permitted",
+  "not_supported",
+]);
+
+class TampermonkeyDownloadError extends Error {
+  reason?: string;
+  details?: string;
+
+  constructor(reason?: string, details?: string) {
+    super(details || reason || "Unable to save");
+    this.reason = reason;
+    this.details = details;
+  }
+}
+
 function saveWithTampermonkey(blob: Blob, name: string, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
-    const fail = () =>
-      reject(new Error("Unable to save to the requested directory"));
+    let settled = false;
+    let request: Tampermonkey.AbortHandle<boolean> | undefined;
     function settle(callback: () => void) {
+      if (settled) return;
+      settled = true;
       signal?.removeEventListener("abort", abort);
       callback();
     }
     function abort() {
-      request?.abort();
-      settle(fail);
+      try {
+        request?.abort();
+      } finally {
+        settle(() => reject(new TampermonkeyDownloadError("aborted")));
+      }
     }
-    const request = GM_download({
-      url: blob,
-      name,
-      onload: () => settle(resolve),
-      onerror: () => settle(fail),
-      ontimeout: () => settle(fail),
-    });
+    if (signal?.aborted) {
+      abort();
+      return;
+    }
     signal?.addEventListener("abort", abort, { once: true });
+    try {
+      request = GM_download({
+        url: blob,
+        name,
+        onload: () => settle(resolve),
+        onerror: (res) =>
+          settle(() =>
+            reject(new TampermonkeyDownloadError(res?.error, res?.details))
+          ),
+        ontimeout: () =>
+          settle(() => reject(new TampermonkeyDownloadError("timeout"))),
+      });
+    } catch (error) {
+      settle(() => reject(error));
+      return;
+    }
+    if (signal?.aborted) abort();
   });
 }
 
@@ -140,26 +186,60 @@ interface BlobDownloadInput {
   onDirectoryFallback?: (directory: string) => void;
 }
 
+function isUserCancelledSave(error: unknown) {
+  return (
+    error instanceof TampermonkeyDownloadError &&
+    typeof error.details === "string" &&
+    /cancel/i.test(error.details)
+  );
+}
+
+function isUnavailableTampermonkeySave(error: unknown) {
+  return (
+    !(error instanceof TampermonkeyDownloadError) ||
+    (error.reason !== undefined && fallbackSaveErrors.has(error.reason))
+  );
+}
+
 async function saveDownloadBlob({
   blob,
   filename,
   directory,
   signal,
   onDirectoryFallback,
-}: BlobDownloadInput) {
-  if (directory) {
-    const canSaveToDirectory =
-      typeof GM_download === "function" &&
-      globalThis.GM_info?.downloadMode !== "native" &&
-      globalThis.GM_info?.downloadMode !== "disabled";
-    if (canSaveToDirectory) {
+}: BlobDownloadInput): Promise<"completed" | "sent"> {
+  const canUseTampermonkey =
+    typeof GM_download === "function" &&
+    globalThis.GM_info?.downloadMode !== "native" &&
+    globalThis.GM_info?.downloadMode !== "disabled";
+  if (canUseTampermonkey) {
+    if (directory) {
       try {
         await saveWithTampermonkey(blob, directory + "/" + filename, signal);
-        return;
-      } catch {
-        if (signal?.aborted) return;
+        return "completed";
+      } catch (error) {
+        if (signal?.aborted || isUserCancelledSave(error)) throw error;
+        onDirectoryFallback?.(directory);
+        if (!isUnavailableTampermonkeySave(error)) {
+          try {
+            await saveWithTampermonkey(blob, filename, signal);
+            return "completed";
+          } catch (innerError) {
+            if (signal?.aborted || !isUnavailableTampermonkeySave(innerError))
+              throw innerError;
+          }
+        }
+      }
+    } else {
+      try {
+        await saveWithTampermonkey(blob, filename, signal);
+        return "completed";
+      } catch (error) {
+        if (signal?.aborted || !isUnavailableTampermonkeySave(error))
+          throw error;
       }
     }
+  } else if (directory) {
     onDirectoryFallback?.(directory);
   }
   const url = URL.createObjectURL(blob);
@@ -174,6 +254,7 @@ async function saveDownloadBlob({
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1_000);
   }
+  return "sent";
 }
 
 async function saveOriginal(
@@ -213,20 +294,12 @@ export function createDownloadManager(options: Options) {
   let expiry: ReturnType<typeof setTimeout> | undefined;
   let updateId = 0;
   let running = 0;
-  const waiting: ((release: () => void) => void)[] = [];
+  const waiting: { grant: (release: () => void) => void }[] = [];
   const pending = new Set<string>();
-
-  function acquireSlot() {
-    if (running < downloadConcurrency) {
-      running += 1;
-      return releaseSlot;
-    }
-    return new Promise<() => void>((resolve) => waiting.push(resolve));
-  }
 
   function releaseSlot() {
     const next = waiting.shift();
-    if (next) next(releaseSlot);
+    if (next) next.grant(releaseSlot);
     else running -= 1;
   }
 
@@ -291,16 +364,56 @@ export function createDownloadManager(options: Options) {
     progress: ((record: DownloadRecord) => void) | undefined,
     load: TransferLoader
   ) {
-    // 排队中的任务也先登记，此时仍持有该任务的锁，其他标签页不会接管。
-    write(record);
-    void trimHistory();
-    const slot = acquireSlot();
-    const release = typeof slot === "function" ? slot : await slot;
+    let release: (() => void) | undefined;
     try {
+      if (running < downloadConcurrency) {
+        running += 1;
+        release = releaseSlot;
+      } else {
+        let queuedResult: TerminalStatus | undefined;
+        let resolveWait!: () => void;
+        const wait = new Promise<void>((resolve) => {
+          resolveWait = resolve;
+        });
+        const waiter = {
+          grant(nextRelease: () => void) {
+            release = nextRelease;
+            resolveWait();
+          },
+        };
+        waiting.push(waiter);
+
+        const stopQueued = (
+          status: TerminalStatus,
+          error?: DownloadRecord["error"]
+        ) => {
+          if (active.get(record.id) !== stopQueued) return;
+          active.delete(record.id);
+          const index = waiting.indexOf(waiter);
+          if (index >= 0) waiting.splice(index, 1);
+          const owned = read(record.id)?.attempt === record.attempt;
+          if (owned) {
+            const result: DownloadRecord = { ...record, status, error };
+            write(result);
+            progress?.(result);
+          }
+          queuedResult = owned ? status : "interrupted";
+          resolveWait();
+        };
+
+        active.set(record.id, stopQueued);
+        // 排队中的任务也先登记，此时仍持有该任务的锁，其他标签页不会接管。
+        write(record);
+        progress?.({ ...record });
+        void trimHistory();
+        await wait;
+        if (queuedResult !== undefined) return queuedResult;
+        if (active.get(record.id) === stopQueued) active.delete(record.id);
+      }
       return await runTransfer(record, resolveDirectory, progress, load);
     } finally {
       pending.delete(record.id);
-      release();
+      release?.();
     }
   }
 
@@ -331,10 +444,9 @@ export function createDownloadManager(options: Options) {
               ...record,
               status,
               error,
-              completedAt:
-                status === "completed" ? Date.now() : record.completedAt,
+              completedAt: isFinished(status) ? Date.now() : record.completedAt,
             };
-            if (status === "completed") delete result.progress;
+            if (isFinished(status)) delete result.progress;
             write(result);
             progress?.(result);
           }
@@ -362,6 +474,15 @@ export function createDownloadManager(options: Options) {
 
       function report(update: TransferUpdate) {
         if (!owns()) return;
+        if (update.reset) {
+          record.loaded = 0;
+          record.total = null;
+          resetTimer();
+          persisted = Date.now();
+          write(record);
+          progress?.({ ...record });
+          return;
+        }
         if (update.loaded !== undefined) {
           if (update.loaded <= record.loaded) return;
           record.loaded = update.loaded;
@@ -403,15 +524,23 @@ export function createDownloadManager(options: Options) {
               record.directory = directory;
               write(record);
             }
-            await saveOriginal(
+            const outcome = await saveOriginal(
               blob,
               record,
               saveSignal.signal,
               options.onDirectoryFallback
             );
-            finish("completed");
+            finish(outcome);
           })
-          .catch(() => finish("failed", "request"));
+          .catch((error) =>
+            finish(
+              "failed",
+              error instanceof TampermonkeyDownloadError &&
+                error.reason === "timeout"
+                ? "timeout"
+                : "request"
+            )
+          );
       } catch {
         finish("failed", "request");
       }
@@ -450,13 +579,13 @@ export function createDownloadManager(options: Options) {
     const excess = [
       ...snapshot
         .filter((record) => !pending.has(record.id))
-        .filter((record) => record.status === "completed")
+        .filter((record) => isFinished(record.status))
         .slice(getCompletedLimit()),
       ...snapshot
         .filter((record) => !pending.has(record.id))
         .filter(
           (record) =>
-            record.status !== "downloading" && record.status !== "completed"
+            record.status !== "downloading" && !isFinished(record.status)
         )
         .slice(getRetryableLimit()),
     ];
@@ -475,6 +604,7 @@ export function createDownloadManager(options: Options) {
     ];
     for (const [index, source] of sources.entries()) {
       signal.throwIfAborted();
+      if (index > 0) report({ reset: true });
       const request = requestBlob(
         source.url,
         options.buildRequestOptions?.(record) ?? {},
@@ -516,7 +646,7 @@ export function createDownloadManager(options: Options) {
         const previous = stored && withStatus(stored);
         if (
           previous?.status === "downloading" ||
-          (!input && (!previous || !isRetryable(previous)))
+          (!input && (!previous || !canRetry(previous)))
         )
           return;
         const photo = input ?? previous!;
@@ -601,7 +731,7 @@ export function createDownloadManager(options: Options) {
 
   window.addEventListener("pagehide", (event) => {
     if (!event.persisted) {
-      for (const stop of active.values()) stop("interrupted");
+      for (const stop of [...active.values()]) stop("interrupted");
     }
   });
   window.addEventListener("pageshow", update);
@@ -631,7 +761,7 @@ export function createDownloadManager(options: Options) {
           (record) =>
             (!id || record.id === id) &&
             (group === "completed"
-              ? record.status === "completed"
+              ? isFinished(record.status)
               : isRetryable(record))
         )
       );

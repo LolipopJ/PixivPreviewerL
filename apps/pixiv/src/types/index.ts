@@ -1,12 +1,7 @@
 import type { PixivSettings } from "../adapters/settings";
 import { AiType, IllustType } from "../enums";
 
-export type LanguageOption =
-  "auto" | "zh-CN" | "zh-TW" | "en" | "ja" | "ko" | "ru" | "de" | "fr";
-
 export type GlobalSettings = PixivSettings;
-export type UserSettings = PixivSettings;
-export type UserSettingKey = keyof PixivSettings;
 
 export type RequestResponse<T> = {
   body: T;

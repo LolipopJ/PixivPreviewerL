@@ -7,15 +7,6 @@ export enum IllustType {
   UGOIRA = 2,
 }
 
-export enum IllustCategory {
-  /** 所有作品 */
-  ILLUST_AND_MANGA = "illustManga",
-  /** 插画作品 */
-  ILLUST = "illust",
-  /** 漫画作品 */
-  MANGA = "manga",
-}
-
 export enum AiType {
   /** 非 AI 生成 */
   NONE_AI = 1,

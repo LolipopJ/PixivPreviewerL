@@ -37,10 +37,13 @@ jobs:
         if: steps.prepare.outputs.resume == 'false'
         with:
           version: 12
-      - name: Build userscripts
+      - name: Verify and build userscripts
         if: steps.prepare.outputs.resume == 'false'
         run: |
           pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm test
+          pnpm --filter pixiv-previewer-l verify:regression
           pnpm build
       - name: Verify userscripts and push release commit and tag
         env:

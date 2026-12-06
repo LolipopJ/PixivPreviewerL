@@ -92,6 +92,12 @@ export function findAlbumScope(element: Element) {
   return element.closest<HTMLElement>('[class*="_album_"]');
 }
 
+export function findAlbumUid(
+  pathname = typeof location === "undefined" ? "" : location.pathname
+) {
+  return /^\/(?:u\/)?(\d+)(?:\/|$)/.exec(pathname)?.[1];
+}
+
 export function hasFeedSurface(scope: ParentNode = document) {
   return Boolean(
     scope.querySelector('[class*="_album_"]') ??
@@ -128,7 +134,10 @@ export function collectPostImages(image: WeiboPictureTarget, album: boolean) {
 }
 
 export function findAlbumImages(scope: ParentNode = document) {
-  const album = scope.querySelector<HTMLElement>('[class*="_album_"]');
+  const album =
+    scope instanceof Element && scope.matches('[class*="_album_"]')
+      ? scope
+      : scope.querySelector<HTMLElement>('[class*="_album_"]');
   return Array.from(
     (album ?? scope).querySelectorAll<HTMLImageElement>(pictureImageSelector)
   );

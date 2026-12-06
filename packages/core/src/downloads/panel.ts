@@ -11,7 +11,7 @@ import { addShadowStyle } from "@previewer/core/infra/dom";
 import { formatBytes } from "@previewer/core/infra/format";
 
 import type { DownloadManager, DownloadRecord } from "#downloads-manager";
-import { isRetryable } from "#downloads-manager";
+import { canRetry, isRetryable } from "#downloads-manager";
 
 const buttonCss = `
   #pp-downloads-button svg { width: 20px; height: 20px; }
@@ -312,7 +312,10 @@ export function mountDownloadPanel(
     const retryable = isRetryable(record);
     const removable =
       retryable ||
-      (record.generated === true && !running && record.status !== "completed");
+      (record.generated === true &&
+        !running &&
+        record.status !== "completed" &&
+        record.status !== "sent");
     const images = options.recordImages?.(record);
     if (row.thumb) {
       row.thumb.hidden = !images;
@@ -324,7 +327,7 @@ export function mountDownloadPanel(
     row.link.href = manager.resolveRecordLink?.(record) ?? record.url;
     row.link.textContent = record.filename;
     row.abort.hidden = !local;
-    row.retry.hidden = !retryable;
+    row.retry.hidden = !canRetry(record);
     row.remove.hidden = !removable;
     labelButton(row.abort, i18n.format("abortDownload", record.filename));
     labelButton(row.retry, i18n.format("retryDownload", record.filename));
@@ -361,8 +364,12 @@ export function mountDownloadPanel(
         );
         break;
       }
-      case "completed": {
-        const parts = [i18n.t("completed"), formatBytes(record.loaded)];
+      case "completed":
+      case "sent": {
+        const parts = [
+          i18n.t(record.status === "sent" ? "sentToBrowser" : "completed"),
+          formatBytes(record.loaded),
+        ];
         if (record.completedAt !== undefined)
           parts.push(formatTime(record.completedAt));
         row.status.textContent = parts.join(" · ");
@@ -430,7 +437,7 @@ export function mountDownloadPanel(
     ).length;
     const attention = records.filter(isRetryable).length;
     const completed = records.filter(
-      ({ status }) => status === "completed"
+      ({ status }) => status === "completed" || status === "sent"
     ).length;
     count.textContent = String(active);
     count.hidden = active === 0;

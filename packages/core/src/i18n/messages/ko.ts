@@ -38,6 +38,7 @@ export default {
   saveFailed: "설정을 저장하지 못했습니다.",
   loading: "불러오는 중…",
   downloaded: "저장됨",
+  sentToBrowser: "브라우저로 전달됨",
   downloading: "다운로드 중",
   downloadingHere: "다운로드 중 %1",
   downloadingElsewhere: "다른 탭에서 다운로드 중 %1",

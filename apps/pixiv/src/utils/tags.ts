@@ -37,12 +37,27 @@ interface TagTranslationState {
 }
 
 const emptyLocalTagState = (): LocalTagState => ({ tags: [], autoSort: false });
+const emptyTagTranslationState = (): TagTranslationState => ({
+  translations: {},
+});
 
 type LocalTagEdit = (state: LocalTagState) => boolean;
 const pendingEdits: LocalTagEdit[] = [];
 
 const readLocalTagState = (): LocalTagState =>
   GM_getValues({ [LOCAL_TAGS_KEY]: emptyLocalTagState() })[LOCAL_TAGS_KEY];
+
+const readTagTranslationState = (): TagTranslationState => {
+  const raw = GM_getValues({
+    [LOCAL_TAG_TRANSLATIONS_KEY]: emptyTagTranslationState(),
+  })[LOCAL_TAG_TRANSLATIONS_KEY] as Partial<TagTranslationState> | undefined;
+  return {
+    translations:
+      raw?.translations && typeof raw.translations === "object"
+        ? { ...raw.translations }
+        : {},
+  };
+};
 
 // 缓存供界面即时读取的状态，远端更新后重新应用尚未提交的本地操作。
 const localTagState = createReadThroughCache(() => {
@@ -51,12 +66,41 @@ const localTagState = createReadThroughCache(() => {
   return state;
 });
 
-const tagTranslationState = createReadThroughCache<TagTranslationState>(
-  () =>
-    GM_getValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: { translations: {} } })[
-      LOCAL_TAG_TRANSLATIONS_KEY
-    ]
-);
+let tagTranslationGmSubscribed = false;
+const ensureTagTranslationGmListener = () => {
+  if (tagTranslationGmSubscribed) return;
+  tagTranslationGmSubscribed = true;
+  if (typeof GM_addValueChangeListener === "function") {
+    GM_addValueChangeListener(
+      LOCAL_TAG_TRANSLATIONS_KEY,
+      (_key, _oldValue, _newValue, remote) => {
+        if (remote) tagTranslationState.invalidate();
+      }
+    );
+  }
+};
+
+const tagTranslationState = createReadThroughCache<TagTranslationState>(() => {
+  ensureTagTranslationGmListener();
+  return readTagTranslationState();
+});
+
+const updateTagTranslationState = async (
+  mutate: (state: TagTranslationState) => boolean
+) => {
+  ensureTagTranslationGmListener();
+  try {
+    await navigator.locks.request(LOCAL_TAG_TRANSLATIONS_KEY, () => {
+      const state = readTagTranslationState();
+      if (mutate(state)) {
+        GM_setValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: state });
+      }
+      tagTranslationState.invalidate();
+    });
+  } catch (error) {
+    iLog.e("Failed to update tag translation cache:", error);
+  }
+};
 
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistSettingsSubscribed = false;
@@ -231,6 +275,7 @@ export const recordLocalTagVisit = (tag: string) => {
 
 /** 读取标签中文翻译缓存 */
 export const getCachedTagTranslation = (tag: string): string | undefined => {
+  ensureTagTranslationGmListener();
   const entry = tagTranslationState.get().translations[tag];
   if (!entry) return undefined;
   if (Date.now() - entry.cachedAt > getSettings().tagTranslationCacheTtlMs) {
@@ -255,38 +300,37 @@ const evictOverflowTagTranslations = (
 };
 
 /** 缓存标签中文翻译；条目数超限时按容量一半向下取整淘汰最旧条目 */
-export const cacheTagTranslation = (tag: string, translation: string) => {
-  const state = tagTranslationState.peek();
-  state.translations[tag] = { translation, cachedAt: Date.now() };
-  evictOverflowTagTranslations(
-    state,
-    getSettings().tagTranslationCacheMaxEntries
-  );
-  GM_setValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: state });
-};
+export const cacheTagTranslation = (tag: string, translation: string) =>
+  updateTagTranslationState((state) => {
+    state.translations[tag] = { translation, cachedAt: Date.now() };
+    evictOverflowTagTranslations(
+      state,
+      getSettings().tagTranslationCacheMaxEntries
+    );
+    return true;
+  });
 
 /** 按当前有效期与容量清理已保存的标签翻译缓存 */
 export const pruneTagTranslationCache = () => {
   const { tagTranslationCacheTtlMs, tagTranslationCacheMaxEntries } =
     getSettings();
-  const state = tagTranslationState.get();
   const now = Date.now();
-  let changed = false;
+  return updateTagTranslationState((state) => {
+    let changed = false;
 
-  for (const [tag, entry] of Object.entries(state.translations)) {
-    if (now - entry.cachedAt > tagTranslationCacheTtlMs) {
-      delete state.translations[tag];
+    for (const [tag, entry] of Object.entries(state.translations)) {
+      if (now - entry.cachedAt > tagTranslationCacheTtlMs) {
+        delete state.translations[tag];
+        changed = true;
+      }
+    }
+
+    if (evictOverflowTagTranslations(state, tagTranslationCacheMaxEntries)) {
       changed = true;
     }
-  }
 
-  if (evictOverflowTagTranslations(state, tagTranslationCacheMaxEntries)) {
-    changed = true;
-  }
-
-  if (changed) {
-    GM_setValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: state });
-  }
+    return changed;
+  });
 };
 
 export const getTagFromPath = (pathname: string): string | null => {
@@ -300,9 +344,19 @@ export const getTagFromPath = (pathname: string): string | null => {
 };
 
 /** 供“清除缓存”使用：丢弃标签状态与翻译的内存缓存 */
-export const clearLocalTagCaches = () => {
+export const clearLocalTagCaches = async () => {
+  ensureTagTranslationGmListener();
   localTagState.invalidate();
   tagTranslationState.invalidate();
-  GM_deleteValues([LOCAL_TAG_TRANSLATIONS_KEY]);
-  return flushLocalTagState();
+  await Promise.all([
+    flushLocalTagState(),
+    navigator.locks
+      .request(LOCAL_TAG_TRANSLATIONS_KEY, () => {
+        GM_deleteValues([LOCAL_TAG_TRANSLATIONS_KEY]);
+        tagTranslationState.invalidate();
+      })
+      .catch((error) => {
+        iLog.e("Failed to clear tag translation cache:", error);
+      }),
+  ]);
 };

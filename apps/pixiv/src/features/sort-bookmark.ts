@@ -52,8 +52,9 @@ export const createSortBookmarkButton = (
     illustId,
     (next) => {
       const bookmarked = Boolean(next);
-      if (bookmarked === Boolean(bookmarkId)) return;
+      const prevBookmarked = Boolean(bookmarkId);
       bookmarkId = next;
+      if (bookmarked === prevBookmarked) return;
       render();
       onToggle(bookmarked);
     },

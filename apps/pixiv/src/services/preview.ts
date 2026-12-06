@@ -33,8 +33,3 @@ export type GetUgoiraMetaResponse =
 export const getUgoiraMetadataRequestUrl = (id: string) => {
   return `/ajax/illust/${id}/ugoira_meta`;
 };
-
-/** 获取小说列表的链接 */
-export const getSearchNovelRequestUrl = (key: string, page: number) => {
-  return `/ajax/search/novels/${key}?word=${key}&p=${page}`;
-};

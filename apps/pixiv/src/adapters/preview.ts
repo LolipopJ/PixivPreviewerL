@@ -423,7 +423,9 @@ pixiv-icon[name="24/Play"] {
                   },
                   onProgress
                 );
-                return status === "completed";
+                return status === "completed" || status === "sent"
+                  ? status
+                  : false;
               } catch (error) {
                 iLog.e(
                   `Failed to download Ugoira ${gallery.id} as ${format.toUpperCase()}:`,

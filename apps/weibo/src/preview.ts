@@ -9,6 +9,7 @@ import {
   collectPostImages,
   findAlbumImages,
   findAlbumScope,
+  findAlbumUid,
   findCommentScope,
   findGalleryScope,
   findPictureTarget,
@@ -48,12 +49,13 @@ function buildGallery(
   record: WeiboStatusRecord | undefined,
   statusId: string | undefined,
   target: WeiboPictureTarget,
-  album: boolean
+  albumScope: HTMLElement | null
 ): PreviewGallery<WeiboPreviewContext> | null {
   const hovered = readTargetUrl(target);
   const hoveredId = hovered ? pictureId(hovered) : undefined;
   if (!hovered || !hoveredId) return null;
 
+  const album = Boolean(albumScope);
   const comment = album ? undefined : findCommentScope(target);
   const indexed = comment ? [] : (record?.pictures ?? []);
   let pictures = indexed.length
@@ -66,36 +68,42 @@ function buildGallery(
     pictures = [{ id: hoveredId, url: hovered }, ...pictures];
   }
 
-  const scope = findGalleryScope(target, album);
-  const sizes = new Map<string, { width: number; height: number }>();
-  const candidates = album
-    ? findAlbumImages()
-    : scope.querySelectorAll<HTMLImageElement>(pictureImageSelector);
-  for (const candidate of candidates) {
-    if (!(candidate instanceof HTMLImageElement)) continue;
-    const url = readTargetUrl(candidate);
-    const id = url ? pictureId(url) : undefined;
-    if (
-      id &&
-      candidate.naturalWidth > 0 &&
-      candidate.naturalHeight > 0 &&
-      !sizes.has(id)
-    ) {
-      sizes.set(id, {
-        width: candidate.naturalWidth,
-        height: candidate.naturalHeight,
-      });
+  if (
+    pictures.some(
+      (picture) => picture.width === undefined || picture.height === undefined
+    )
+  ) {
+    const scope = findGalleryScope(target, album);
+    const sizes = new Map<string, { width: number; height: number }>();
+    const candidates = album
+      ? findAlbumImages(albumScope ?? document)
+      : scope.querySelectorAll<HTMLImageElement>(pictureImageSelector);
+    for (const candidate of candidates) {
+      if (!(candidate instanceof HTMLImageElement)) continue;
+      const url = readTargetUrl(candidate);
+      const id = url ? pictureId(url) : undefined;
+      if (
+        id &&
+        candidate.naturalWidth > 0 &&
+        candidate.naturalHeight > 0 &&
+        !sizes.has(id)
+      ) {
+        sizes.set(id, {
+          width: candidate.naturalWidth,
+          height: candidate.naturalHeight,
+        });
+      }
     }
-  }
 
-  pictures = pictures.map((picture) => {
-    const size = sizes.get(picture.id);
-    return {
-      ...picture,
-      width: picture.width ?? size?.width,
-      height: picture.height ?? size?.height,
-    };
-  });
+    pictures = pictures.map((picture) => {
+      const size = sizes.get(picture.id);
+      return {
+        ...picture,
+        width: picture.width ?? size?.width,
+        height: picture.height ?? size?.height,
+      };
+    });
+  }
 
   const initialIndex = Math.max(
     0,
@@ -135,12 +143,8 @@ export function createWeiboPreviewAdapter(
       if (index.byPicture(id)?.video) return null;
       const album = findAlbumScope(target);
       if (album) {
-        const position = findAlbumImages(album).findIndex(
-          (candidate) => candidate === target
-        );
-        const ordered =
-          position >= 0 ? index.get(index.albumStatusAt(position)) : undefined;
-        return ordered?.video ? null : target;
+        const key = findStatusKey(target);
+        return key && index.get(key)?.video ? null : target;
       }
       if (findCommentScope(target)) return target;
       const key = findStatusKey(target);
@@ -161,26 +165,43 @@ export function createWeiboPreviewAdapter(
       if (!id) return null;
 
       if (findCommentScope(target))
-        return buildGallery(undefined, undefined, target, false);
+        return buildGallery(undefined, undefined, target, null);
 
       const key = findStatusKey(target);
-      const album = Boolean(findAlbumScope(target));
-      const position = album
-        ? findAlbumImages().findIndex((candidate) => candidate === target)
-        : -1;
-      const orderedKey =
-        position >= 0 ? index.albumStatusAt(position) : undefined;
-      const statusKey = album
-        ? (orderedKey ?? index.byPicture(id)?.id ?? key)
-        : (key ?? index.byPicture(id)?.id);
-      let record = index.get(statusKey) ?? index.byPicture(id);
+      const albumScope = findAlbumScope(target);
+      const albumUid = albumScope ? findAlbumUid() : undefined;
+      const byPictureRecord = index.byPicture(id);
+      const albumPidKey = albumScope
+        ? index.albumStatusByPicture(id, albumUid)
+        : undefined;
+      let statusKey = key ?? albumPidKey ?? byPictureRecord?.id;
+      let usedPositional = false;
+      if (!statusKey && albumScope) {
+        const position = findAlbumImages(albumScope).findIndex(
+          (candidate) => candidate === target
+        );
+        statusKey =
+          position >= 0
+            ? index.albumStatusAt(position, albumUid, id)
+            : undefined;
+        usedPositional = Boolean(statusKey);
+      }
+      let record = statusKey ? index.get(statusKey) : byPictureRecord;
       if (statusKey && (!record || !record.complete)) {
         record = (await index.resolve(statusKey, signal, true)) ?? record;
       }
       if (signal.aborted) return null;
       if (record?.video) return null;
+      if (
+        usedPositional &&
+        record &&
+        !record.pictures.some((picture) => matchesPicture(picture, id))
+      ) {
+        record = undefined;
+        statusKey = undefined;
+      }
 
-      return buildGallery(record, record?.id ?? statusKey, target, album);
+      return buildGallery(record, record?.id ?? statusKey, target, albumScope);
     },
     async loadMeta(_image, galleryId, signal, context) {
       if (context?.comment) return null;

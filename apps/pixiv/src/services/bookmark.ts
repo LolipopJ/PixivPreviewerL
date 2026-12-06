@@ -73,8 +73,14 @@ export const deleteBookmark = async (bookmarkId: string) => {
 type BookmarkListener = (bookmarkId: string | undefined) => void;
 
 const listeners = new Map<string, Set<BookmarkListener>>();
-/** 本页最近一次成功的收藏状态，供之后打开或重建的控件复用。 */
-const knownBookmarks = new Map<string, string | undefined>();
+/** 本页最近一次成功的收藏状态及其递增版本号，供之后打开或重建的控件复用。 */
+const knownBookmarks = new Map<
+  string,
+  { bookmarkId: string | undefined; version: number }
+>();
+let bookmarkVersion = 0;
+
+export const getBookmarkVersion = () => bookmarkVersion;
 
 /** 订阅作品收藏状态；`signal` 中止时自动取消订阅。 */
 export const subscribeBookmark = (
@@ -85,7 +91,9 @@ export const subscribeBookmark = (
   const set = listeners.get(illustId) ?? new Set<BookmarkListener>();
   set.add(listener);
   listeners.set(illustId, set);
-  if (knownBookmarks.has(illustId)) listener(knownBookmarks.get(illustId));
+  if (knownBookmarks.has(illustId)) {
+    listener(knownBookmarks.get(illustId)?.bookmarkId);
+  }
   signal.addEventListener(
     "abort",
     () => {
@@ -94,6 +102,26 @@ export const subscribeBookmark = (
     },
     { once: true }
   );
+};
+
+/** 收到新鲜的 Pixiv 详情数据时，校正本页缓存的收藏状态并清理过期记录。 */
+export const reconcileBookmark = (
+  illustId: string,
+  bookmarkId: string | undefined,
+  sinceVersion: number
+) => {
+  const fresh = bookmarkId || undefined;
+  const known = knownBookmarks.get(illustId);
+  if (known) {
+    if (known.version > sinceVersion) return;
+    knownBookmarks.delete(illustId);
+    if (known.bookmarkId === fresh) return;
+  }
+  for (const listener of listeners.get(illustId) ?? []) listener(fresh);
+};
+
+export const clearKnownBookmark = (illustId: string) => {
+  knownBookmarks.delete(illustId);
 };
 
 /** 切换作品收藏，成功后让缓存的详情失效并通知所有订阅者。 */
@@ -107,8 +135,9 @@ export const toggleBookmark = async (
   } else {
     next = await addBookmark(illustId);
   }
+  bookmarkVersion += 1;
+  knownBookmarks.set(illustId, { bookmarkId: next, version: bookmarkVersion });
   void deleteCachedIllustrationDetails([illustId]);
-  knownBookmarks.set(illustId, next);
   for (const listener of listeners.get(illustId) ?? []) listener(next);
   return next;
 };

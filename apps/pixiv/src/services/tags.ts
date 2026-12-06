@@ -78,7 +78,7 @@ export const getTagTranslation = (tag: string) => {
     const body = await requestTagTopBody(tag);
     const translation = getBodyTranslation(tag, body);
     // 空字符串代表“已确认没有翻译”，同样需要缓存，避免反复请求
-    cacheTagTranslation(tag, translation);
+    await cacheTagTranslation(tag, translation);
     return translation;
   });
 };

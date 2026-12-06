@@ -30,6 +30,7 @@ import { showUpgradeNotice } from "./features/upgrade-notice";
 import Texts, { formatText, pixivI18n } from "./i18n";
 import nextPageIcon from "./icons/next-page.svg";
 import sortIcon from "./icons/sort.svg";
+import { clearKnownBookmark } from "./services/bookmark";
 import {
   clearAllLocalCaches,
   getCacheUsage,
@@ -154,7 +155,10 @@ const invalidateArtworkDetails = () => {
   const artworkId = location.pathname.match(
     /^\/(?:en\/)?artworks\/(\d+)\/?$/
   )?.[1];
-  if (artworkId) void deleteCachedIllustrationDetails([artworkId]);
+  if (artworkId) {
+    clearKnownBookmark(artworkId);
+    void deleteCachedIllustrationDetails([artworkId]);
+  }
 };
 
 /**

@@ -55,8 +55,8 @@ const runCachePrune = (): Promise<void> => {
         rerunPruneRequested = false;
         await new Promise<void>((resolve) => whenIdle(resolve));
         try {
-          pruneTagTranslationCache();
           await Promise.all([
+            pruneTagTranslationCache(),
             pruneIllustrationCaches(),
             pruneUgoiraFrameCache(),
           ]);

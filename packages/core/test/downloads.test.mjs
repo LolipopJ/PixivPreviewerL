@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  canRetry,
   createDownloadManager,
   isRetryable,
 } from "../src/downloads/manager.ts";
@@ -16,6 +17,11 @@ function arrange() {
     document: {
       createElement: () => ({ click() {}, remove() {} }),
       body: { append() {} },
+    },
+    GM_info: { downloadMode: "browser" },
+    GM_download: ({ onload }) => {
+      onload?.();
+      return { abort() {} };
     },
     GM_listValues: () => [...storage.keys()],
     GM_getValues: (keys) =>
@@ -187,7 +193,7 @@ test("a directory resolved after the download starts is applied when saving", as
     assert.equal(pending.length, 2);
     pending[1].complete();
     assert.equal(await unresolved, "completed");
-    assert.deepEqual(names, ["r18/late.png"]);
+    assert.deepEqual(names, ["r18/late.png", "unknown.png"]);
   } finally {
     delete globalThis.GM_download;
   }
@@ -196,6 +202,7 @@ test("a directory resolved after the download starts is applied when saving", as
 test("supports dynamic stall timeout, dynamic limits, completedAt, empty MIME, and directory fallback", async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
   const { pending, item } = arrange();
+  delete globalThis.GM_download;
   let stallTimeoutMs = 5_000;
   let completedLimit = 5;
   let retryableLimit = 5;
@@ -212,14 +219,14 @@ test("supports dynamic stall timeout, dynamic limits, completedAt, empty MIME, a
   const d1 = manager.start({ ...item("a"), directory: "r18" });
   t.mock.timers.tick(10);
   pending[0].complete("");
-  assert.equal(await d1, "completed");
+  assert.equal(await d1, "sent");
   assert.deepEqual(fallbacks, ["r18"]);
   assert.equal(typeof (await manager.records())[0].completedAt, "number");
 
   const d2 = manager.start(item("b"));
   t.mock.timers.tick(10);
   pending[1].complete("application/octet-stream");
-  assert.equal(await d2, "completed");
+  assert.equal(await d2, "sent");
 
   const d3 = manager.start(item("c"));
   t.mock.timers.tick(10);
@@ -240,7 +247,7 @@ test("supports dynamic stall timeout, dynamic limits, completedAt, empty MIME, a
   await Promise.resolve();
 
   const snapshot = await manager.records();
-  assert.equal(snapshot.filter((r) => r.status === "completed").length, 1);
+  assert.equal(snapshot.filter((r) => r.status === "sent").length, 1);
   assert.equal(snapshot.filter((r) => r.status === "failed").length, 1);
   assert.equal(snapshot.filter((r) => r.status === "downloading").length, 1);
 
@@ -299,6 +306,7 @@ test("a non-image response falls back to the next source", async () => {
 });
 
 test("generated downloads report percent progress and complete into history", async () => {
+  arrange();
   const manager = createDownloadManager({
     namespace: "generated",
     progressPersistMs: () => 0,
@@ -341,6 +349,7 @@ test("generated downloads report percent progress and complete into history", as
 });
 
 test("failed generated downloads cannot be retried but can be removed", async () => {
+  arrange();
   const manager = createDownloadManager({ namespace: "generated-failed" });
   assert.equal(
     await manager.startGenerated({
@@ -490,4 +499,156 @@ test("a failed source falls back to an alternate and keeps its filename", async 
   const [record] = await manager.records();
   assert.equal(record.url, "https://pbs.twimg.com/media/photo.png?name=orig");
   assert.equal(record.filename, "photo.png");
+});
+
+test("default-folder saves wait for GM_download onload and surface not_succeeded as failed", async () => {
+  const { pending, item } = arrange();
+  const handlers = [];
+  globalThis.GM_download = ({ onload, onerror }) => {
+    handlers.push({ onload, onerror });
+    return { abort() {} };
+  };
+  const manager = createDownloadManager({ namespace: "gm-confirm" });
+
+  let firstSettled = false;
+  const first = manager.start(item("first"));
+  void first.then(() => {
+    firstSettled = true;
+  });
+  pending[0].complete();
+  await flush();
+  assert.equal(handlers.length, 1);
+  assert.equal(firstSettled, false);
+  assert.equal((await manager.records())[0].status, "downloading");
+
+  handlers[0].onload();
+  assert.equal(await first, "completed");
+  assert.equal((await manager.records())[0].status, "completed");
+
+  const second = manager.start(item("second"));
+  pending[1].complete();
+  await flush();
+  assert.equal(handlers.length, 2);
+  handlers[1].onerror({ error: "not_succeeded" });
+  assert.equal(await second, "failed");
+  const failedRecord = (await manager.records()).find(
+    (record) => record.filename === "second.png"
+  );
+  assert.equal(failedRecord.status, "failed");
+  assert.equal(isRetryable(failedRecord), true);
+});
+
+test("plain anchor fallback marks records sent, allows manual retry without attention, and clears with completed", async () => {
+  const { pending, item } = arrange();
+  globalThis.GM_info = { downloadMode: "native" };
+  const manager = createDownloadManager({ namespace: "anchor-fallback" });
+
+  const nativeResult = manager.start(item("native"));
+  pending[0].complete();
+  assert.equal(await nativeResult, "sent");
+
+  let [record] = await manager.records();
+  assert.equal(record.status, "sent");
+  assert.equal(isRetryable(record), false);
+  assert.equal(canRetry(record), true);
+
+  const retryResult = manager.retry(record.id);
+  await flush();
+  assert.equal(pending.length, 2);
+  pending[1].complete();
+  assert.equal(await retryResult, "sent");
+
+  await manager.remove("completed");
+  assert.equal((await manager.records()).length, 0);
+
+  globalThis.GM_info = { downloadMode: "browser" };
+  globalThis.GM_download = ({ onerror }) => {
+    onerror({ error: "not_enabled" });
+    return { abort() {} };
+  };
+  const notEnabledResult = manager.start(item("not-enabled"));
+  pending[2].complete();
+  assert.equal(await notEnabledResult, "sent");
+
+  [record] = await manager.records();
+  assert.equal(record.status, "sent");
+  assert.equal(isRetryable(record), false);
+  assert.equal(canRetry(record), true);
+
+  const retryNotEnabled = manager.retry(record.id);
+  await flush();
+  assert.equal(pending.length, 4);
+  pending[3].complete();
+  assert.equal(await retryNotEnabled, "sent");
+
+  await manager.remove("completed");
+  assert.equal((await manager.records()).length, 0);
+});
+
+test("fallback source resets byte counter and stall timer", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const { pending } = arrange();
+  const manager = createDownloadManager({ namespace: "fallback-reset" });
+  const result = manager.start({
+    url: "https://pbs.twimg.com/media/photo.jpg?name=orig",
+    filename: "photo.jpg",
+    alternates: [
+      {
+        url: "https://pbs.twimg.com/media/photo.png?name=orig",
+        filename: "photo.png",
+      },
+    ],
+  });
+  await flush();
+  assert.equal(pending.length, 1);
+
+  pending[0].progress(80);
+  t.mock.timers.tick(10_000);
+  pending[0].fail();
+  await flush();
+  assert.equal(pending.length, 2);
+
+  for (const loaded of [10, 20, 30, 40]) {
+    t.mock.timers.tick(10_000);
+    pending[1].progress(loaded);
+  }
+  assert.equal(pending[1].aborted, false);
+  pending[1].complete();
+  assert.equal(await result, "completed");
+});
+
+test("queued local downloads can be cancelled before acquiring a slot", async () => {
+  const { pending, item } = arrange();
+  const manager = createDownloadManager({ namespace: "cancel-queued" });
+  const results = Array.from({ length: 6 }, (_, index) =>
+    manager.start(item("queued-" + index))
+  );
+  await flush();
+  assert.equal(pending.length, 5);
+
+  const queued = (await manager.records()).find(
+    (record) => record.filename === "queued-5.png"
+  );
+  assert.equal(manager.isLocal(queued.id), true);
+
+  manager.cancel(queued.id);
+  assert.equal(await results[5], "cancelled");
+  assert.equal(manager.isLocal(queued.id), false);
+  assert.equal(
+    (await manager.records()).find(
+      (record) => record.filename === "queued-5.png"
+    ).status,
+    "cancelled"
+  );
+  assert.equal((await navigator.locks.query()).held.length, 5);
+
+  pending[0].complete();
+  await flush();
+  assert.equal(pending.length, 5);
+
+  for (let index = 1; index < 5; index++) pending[index].complete();
+  assert.deepEqual(
+    await Promise.all(results.slice(0, 5)),
+    Array(5).fill("completed")
+  );
 });

@@ -38,6 +38,7 @@ export default {
   saveFailed: "Settings could not be saved.",
   loading: "Loading…",
   downloaded: "Saved",
+  sentToBrowser: "Sent to browser",
   downloading: "Downloading",
   downloadingHere: "Downloading %1",
   downloadingElsewhere: "Downloading in another tab %1",

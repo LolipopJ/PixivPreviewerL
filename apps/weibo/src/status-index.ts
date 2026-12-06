@@ -9,6 +9,17 @@ export interface StatusIndexOptions {
   requestDetail?: (id: string, signal?: AbortSignal) => Promise<unknown>;
 }
 
+interface AlbumEntry {
+  mid: string;
+  pid?: string;
+}
+
+interface AlbumState {
+  pages: Map<string, AlbumEntry[]>;
+  entries: AlbumEntry[];
+  byPid: Map<string, string>;
+}
+
 async function requestWeiboStatus(id: string, signal?: AbortSignal) {
   const page = typeof unsafeWindow === "undefined" ? window : unsafeWindow;
   const request = page.fetch.bind(page);
@@ -36,30 +47,37 @@ export function createStatusIndex(options: StatusIndexOptions = {}) {
   const listeners = new Set<(record: WeiboStatusRecord) => void>();
   const aliasLimit = Math.max(1_000, capacity * 8);
   const requestDetail = options.requestDetail ?? requestWeiboStatus;
-  let albumUid: string | undefined;
-  let albumPages = new Map<string, string[]>();
-  let albumMids: string[] = [];
+  const albums = createLru<AlbumState>(16);
+  let activeAlbumUid: string | undefined;
 
   function addAlbumPage(url: string, payload: unknown) {
     const params = new URL(url).searchParams;
     const uid = params.get("uid") ?? "";
-    if (uid !== albumUid) {
-      albumUid = uid;
-      albumPages = new Map();
-      albumMids = [];
-    }
     const since =
       params.get("sinceid") ??
       params.get("since_id") ??
       (params.has("has_album") ? "0" : "");
     if (!since) return;
-    const mids = readAlbumMids(payload);
-    if (since === "0" && !albumPages.has("0")) {
-      albumPages = new Map([["0", mids], ...albumPages]);
+    const album = albums.get(uid) ?? {
+      pages: new Map(),
+      entries: [],
+      byPid: new Map(),
+    };
+    const entries = readAlbumEntries(payload);
+    if (since === "0" && !album.pages.has("0")) {
+      album.pages = new Map([["0", entries], ...album.pages]);
     } else {
-      albumPages.set(since, mids);
+      album.pages.set(since, entries);
     }
-    albumMids = Array.from(albumPages.values()).flat();
+    album.entries = Array.from(album.pages.values()).flat();
+    album.byPid = new Map();
+    for (const entry of album.entries) {
+      if (entry.pid) album.byPid.set(entry.pid, entry.mid);
+    }
+    albums.set(uid, album);
+    if (since === "0" || activeAlbumUid === undefined) {
+      activeAlbumUid = uid;
+    }
   }
 
   function remember(map: Map<string, string>, key: string, value: string) {
@@ -124,8 +142,21 @@ export function createStatusIndex(options: StatusIndexOptions = {}) {
     for (const record of collectStatuses(payload)) store(record);
   }
 
-  function albumStatusAt(position: number) {
-    return albumMids[position];
+  function albumStatusAt(position: number, uid?: string, picture?: string) {
+    const targetUid = uid ?? activeAlbumUid;
+    const album = targetUid !== undefined ? albums.get(targetUid) : undefined;
+    const entry = album?.entries[position];
+    if (entry && picture && entry.pid && entry.pid !== picture) {
+      return undefined;
+    }
+    return entry?.mid;
+  }
+
+  function albumStatusByPicture(picture: string | undefined, uid?: string) {
+    if (!picture) return undefined;
+    const targetUid = uid ?? activeAlbumUid;
+    const album = targetUid !== undefined ? albums.get(targetUid) : undefined;
+    return album?.byPid.get(picture);
   }
 
   function subscribe(listener: (record: WeiboStatusRecord) => void) {
@@ -167,6 +198,7 @@ export function createStatusIndex(options: StatusIndexOptions = {}) {
     get,
     byPicture,
     albumStatusAt,
+    albumStatusByPicture,
     subscribe,
     resolve,
   };
@@ -194,7 +226,7 @@ function isImageWall(url: string) {
   }
 }
 
-function readAlbumMids(payload: unknown) {
+function readAlbumEntries(payload: unknown): AlbumEntry[] {
   if (typeof payload !== "object" || payload === null) return [];
   const data = (payload as Record<string, unknown>).data;
   if (typeof data !== "object" || data === null) return [];
@@ -202,8 +234,16 @@ function readAlbumMids(payload: unknown) {
   if (!Array.isArray(list)) return [];
   return list.flatMap((item) => {
     if (typeof item !== "object" || item === null) return [];
-    const mid = (item as Record<string, unknown>).mid;
-    return typeof mid === "string" ? [mid] : [];
+    const record = item as Record<string, unknown>;
+    const mid = record.mid;
+    if (typeof mid !== "string") return [];
+    const pid =
+      typeof record.pid === "string"
+        ? record.pid
+        : typeof record.pic_id === "string"
+          ? record.pic_id
+          : undefined;
+    return [pid ? { mid, pid } : { mid }];
   });
 }
 

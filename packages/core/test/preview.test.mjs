@@ -617,7 +617,7 @@ test("renderCustomMedia supports direct and delayed transitions with cleanup and
                 async run(onProgress) {
                   actionRuns++;
                   onProgress(50);
-                  return true;
+                  return "completed";
                 },
               },
             ]);
@@ -1594,6 +1594,145 @@ test("the long-press ring appears after half the hold delay, capped at 200 ms", 
 
     doc.dispatchEvent(new Event("pointerup"));
     assert.equal(press.hidden, true);
+  } finally {
+    restore();
+  }
+});
+
+test("download and custom media actions render sentToBrowser when handed off to the browser", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    target.dataset.id = "sent";
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (element) => (element === target ? target : null),
+        getTargetId: () => "sent",
+        resolveGallery: () => ({
+          id: "sent",
+          items: [],
+          resolveDownloadItem: async () => ({
+            originalUrl: "https://example.com/sent.png",
+            filename: "sent.png",
+          }),
+        }),
+        renderCustomMedia: ({ container, onReady, setActions }) => {
+          container.append(new FakeElement("canvas"));
+          onReady(400, 300);
+          setActions?.([
+            {
+              label: "downloadAnimated",
+              async run() {
+                return "sent";
+              },
+            },
+          ]);
+          return () => {};
+        },
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          holdDelay: 300,
+          overlayDelay: 0,
+          downloadNoticeMs: 20,
+          showFavoriteCount: true,
+        }),
+        subscribeSettings() {},
+        download: async () => "sent",
+      }
+    );
+
+    const move = new Event("pointermove");
+    Object.assign(move, {
+      pointerType: "mouse",
+      clientX: 100,
+      clientY: 100,
+      ctrlKey: false,
+      metaKey: false,
+    });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const header = host.root.children[0].children[3];
+    const actionBtn = header.children[2];
+    const downloadBtn = header.children[3];
+
+    actionBtn.dispatchEvent(new Event("click"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(actionBtn.children[0].textContent, "sentToBrowser");
+
+    downloadBtn.dispatchEvent(new Event("click"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(downloadBtn.children[0].textContent, "sentToBrowser");
+
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(actionBtn.children[0].textContent, "downloadAnimated");
+    assert.equal(downloadBtn.children[0].textContent, "download");
+  } finally {
+    restore();
+  }
+});
+
+test("disconnecting the hovered target during async resolveGallery dismisses the loading panel", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    let resolveGallery;
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (element) => (element === target ? target : null),
+        getTargetId: () => "disconnected",
+        resolveGallery: () =>
+          new Promise((resolve) => {
+            resolveGallery = resolve;
+          }),
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          holdDelay: 300,
+          overlayDelay: 0,
+          downloadNoticeMs: 1000,
+          showFavoriteCount: true,
+        }),
+        subscribeSettings() {},
+      }
+    );
+
+    const panel = host.root.children[0];
+    const loading = panel.children[2];
+    const move = new Event("pointermove");
+    Object.assign(move, {
+      pointerType: "mouse",
+      clientX: 100,
+      clientY: 100,
+      ctrlKey: false,
+      metaKey: false,
+    });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.equal(panel.hidden, false);
+    assert.equal(loading.hidden, false);
+
+    target.isConnected = false;
+    resolveGallery({
+      id: "disconnected",
+      items: [{ originalUrl: "https://example.com/gone.png" }],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.equal(panel.hidden, true);
+    assert.equal(loading.hidden, true);
   } finally {
     restore();
   }

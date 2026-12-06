@@ -38,6 +38,7 @@ export default {
   saveFailed: "Einstellungen konnten nicht gespeichert werden.",
   loading: "Wird geladen…",
   downloaded: "Gespeichert",
+  sentToBrowser: "An Browser gesendet",
   downloading: "Wird geladen",
   downloadingHere: "Wird geladen %1",
   downloadingElsewhere: "Lädt in anderem Tab %1",

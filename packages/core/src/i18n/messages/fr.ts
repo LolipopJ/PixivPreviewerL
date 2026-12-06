@@ -38,6 +38,7 @@ export default {
   saveFailed: "Impossible d'enregistrer les paramètres.",
   loading: "Chargement…",
   downloaded: "Enregistré",
+  sentToBrowser: "Envoyé au navigateur",
   downloading: "Téléchargement",
   downloadingHere: "Téléchargement %1",
   downloadingElsewhere: "Téléchargement dans un autre onglet %1",

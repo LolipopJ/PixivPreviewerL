@@ -38,6 +38,7 @@ export default {
   saveFailed: "Не удалось сохранить настройки.",
   loading: "Загрузка…",
   downloaded: "Сохранено",
+  sentToBrowser: "Передано браузеру",
   downloading: "Загрузка",
   downloadingHere: "Загрузка %1",
   downloadingElsewhere: "Загрузка в другой вкладке %1",

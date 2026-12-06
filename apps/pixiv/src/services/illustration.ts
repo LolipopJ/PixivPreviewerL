@@ -8,6 +8,7 @@ import {
 } from "../databases";
 import type { IllustrationDetails } from "../types";
 import { iLog } from "../utils/logger";
+import { getBookmarkVersion, reconcileBookmark } from "./bookmark";
 import request, {
   type PixivStandardResponse,
   type RequestControls,
@@ -27,6 +28,7 @@ const requestIllustrationDetails = async (
   retry?: RequestControls
 ) => {
   const requestUrl = `/touch/ajax/illust/details?illust_id=${id}`;
+  const startVersion = getBookmarkVersion();
   const getIllustDetailsRes = retry
     ? await requestWithRetry({
         ...retry,
@@ -43,13 +45,15 @@ const requestIllustrationDetails = async (
 
   if (getIllustDetailsRes.status !== 200) return null;
   // 解析作品详细信息，统一最外层键命名为小驼峰（例如 bookmark_user_total -> bookmarkUserTotal）
-  return convertObjectKeysFromSnakeToCamel(
+  const details = convertObjectKeysFromSnakeToCamel(
     (
       getIllustDetailsRes.response as PixivStandardResponse<{
         illust_details: IllustrationDetails;
       }>
     ).body.illust_details
   );
+  if (details) reconcileBookmark(details.id, details.bookmarkId, startVersion);
+  return details;
 };
 
 /**

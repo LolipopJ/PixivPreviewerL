@@ -203,19 +203,29 @@ const {
   subscribeSettings,
 } = await import("../src/adapters/settings");
 const { g_defaultSettings } = await import("../src/constants");
-const { IllustSortOrder } = await import("../src/enums");
+const { AiType, IllustSortOrder, IllustType } = await import("../src/enums");
 const {
   interceptTagSearchRequests,
   resetLocalTagVisitTrackingOnPath,
   syncLocalTagVisitForPath,
 } = await import("../src/features/local-tags");
+const { filterListIllustrations } = await import("../src/features/sort");
 const { buildApng } = await import("../src/features/apng");
 const { default: Texts, setLocale } = await import("../src/i18n");
+const {
+  clearKnownBookmark,
+  getBookmarkVersion,
+  reconcileBookmark,
+  subscribeBookmark,
+  toggleBookmark,
+} = await import("../src/services/bookmark");
 const { requestWithRetry } = await import("../src/services/request");
 const {
   addLocalTag,
   cacheTagTranslation,
+  clearLocalTagCaches,
   flushLocalTagState,
+  getCachedTagTranslation,
   getLocalTag,
   invalidateLocalTagState,
   LOCAL_TAG_TRANSLATIONS_KEY,
@@ -560,13 +570,26 @@ assert.equal(status2, "completed");
 assert.equal(requestCalls[0].headers?.Referer, "https://www.pixiv.net/");
 assert.deepEqual(
   downloadCalls.map((d) => d.name),
-  ["r18/111_p0.png", "r18-g/222_p1.png"]
+  ["r18/111_p0.png", "r18-g/222_p1.png", "222_p1.png"]
 );
-assert.deepEqual(fallbackDownloads, ["222_p1.png"]);
+assert.deepEqual(fallbackDownloads, []);
 assert.equal(
   (await downloads.records()).filter((r) => r.status === "completed").length,
   1
 );
+
+g.GM_info = { downloadMode: "native" };
+try {
+  const nativeStatus = await downloads.start({
+    url: "https://i.pximg.net/img-original/333_p0.png",
+    filename: "333_p0.png",
+    directory: "r18",
+  });
+  assert.equal(nativeStatus, "sent");
+  assert.deepEqual(fallbackDownloads, ["333_p0.png"]);
+} finally {
+  g.GM_info = { downloadMode: "browser" };
+}
 
 // --- 6. Derived preview LRU capacity, tag translation eviction, request retries & debounce ---
 assert.equal(getDecodedCacheCapacity(5), 10);
@@ -578,13 +601,51 @@ assert.equal(
   true
 );
 for (const tag of ["a", "b", "c", "d", "e"]) {
-  cacheTagTranslation(tag, `tr-${tag}`);
+  await cacheTagTranslation(tag, `tr-${tag}`);
 }
-const tagTranslations = gmStore.get(LOCAL_TAG_TRANSLATIONS_KEY) as Record<
-  string,
-  unknown
->;
-assert.ok(Object.keys(tagTranslations).length <= 4);
+const tagTranslations = gmStore.get(LOCAL_TAG_TRANSLATIONS_KEY) as {
+  translations: Record<string, { translation: string; cachedAt: number }>;
+};
+assert.ok(Object.keys(tagTranslations.translations).length <= 4);
+
+assert.equal(
+  (await saveSettings({ tagTranslationCacheMaxEntries: 10 })).ok,
+  true
+);
+await cacheTagTranslation("localTag", "本地标签");
+assert.equal(getCachedTagTranslation("localTag"), "本地标签");
+const currentTr = gmStore.get(
+  LOCAL_TAG_TRANSLATIONS_KEY
+) as typeof tagTranslations;
+const remoteTr = {
+  translations: {
+    ...currentTr.translations,
+    remoteTag: { translation: "远程标签", cachedAt: Date.now() },
+  },
+};
+gmStore.set(LOCAL_TAG_TRANSLATIONS_KEY, remoteTr);
+notifyGm(LOCAL_TAG_TRANSLATIONS_KEY, currentTr, remoteTr, true);
+assert.equal(getCachedTagTranslation("remoteTag"), "远程标签");
+
+await Promise.all([
+  cacheTagTranslation("merge1", "合并一"),
+  cacheTagTranslation("merge2", "合并二"),
+]);
+const mergedTr = gmStore.get(
+  LOCAL_TAG_TRANSLATIONS_KEY
+) as typeof tagTranslations;
+assert.equal(mergedTr.translations.remoteTag?.translation, "远程标签");
+assert.equal(mergedTr.translations.merge1?.translation, "合并一");
+assert.equal(mergedTr.translations.merge2?.translation, "合并二");
+
+await clearLocalTagCaches();
+assert.equal(getCachedTagTranslation("remoteTag"), undefined);
+await cacheTagTranslation("afterClear", "清理后");
+const afterClearTr = gmStore.get(
+  LOCAL_TAG_TRANSLATIONS_KEY
+) as typeof tagTranslations;
+assert.equal(afterClearTr.translations.remoteTag, undefined);
+assert.equal(afterClearTr.translations.afterClear?.translation, "清理后");
 
 assert.equal((await saveSettings({ requestMaxAttempts: 1 })).ok, true);
 let xhrAttemptCount = 0;
@@ -607,10 +668,170 @@ try {
   );
   assert.equal(xhrAttemptCount, 1);
   assert.equal(onRetryCalled, 0);
+
+  assert.equal((await saveSettings({ requestMaxAttempts: 3 })).ok, true);
+  let transientAttempts = 0;
+  let transientRetries = 0;
+  (g.window as { GM: { xmlHttpRequest: unknown } }).GM.xmlHttpRequest =
+    async () => {
+      transientAttempts += 1;
+      if (transientAttempts === 1) {
+        throw new Error("net::ERR_CONNECTION_RESET");
+      }
+      return { status: 200, responseText: "ok", response: { error: false } };
+    };
+  const transientRes = await requestWithRetry({
+    url: "/ajax/transient",
+    retryDelay: 1,
+    onRetry: () => {
+      transientRetries += 1;
+    },
+  });
+  assert.equal(transientRes.status, 200);
+  assert.equal(transientAttempts, 2);
+  assert.equal(transientRetries, 1);
+
+  const abortController = new AbortController();
+  let abortedAttempts = 0;
+  let abortedCleanup = 0;
+  (g.window as { GM: { xmlHttpRequest: unknown } }).GM.xmlHttpRequest = () => {
+    abortedAttempts += 1;
+    queueMicrotask(() => abortController.abort(new Error("aborted")));
+    return Object.assign(new Promise(() => {}), {
+      abort() {
+        abortedCleanup += 1;
+      },
+    });
+  };
+  await assert.rejects(
+    requestWithRetry({
+      url: "/ajax/abort",
+      signal: abortController.signal,
+    })
+  );
+  assert.equal(abortedAttempts, 1);
+  assert.equal(abortedCleanup, 1);
 } finally {
   (g.window as { GM: { xmlHttpRequest: unknown } }).GM.xmlHttpRequest =
     origGmXhr;
 }
+
+// Bookmark reconciliation and list pre-filtering
+const docObj = g.document as { getElementById?: (id: string) => unknown };
+const prevGetElementById = docObj.getElementById;
+docObj.getElementById = (id: string) =>
+  id === "__NEXT_DATA__"
+    ? {
+        textContent: JSON.stringify({
+          props: {
+            pageProps: {
+              isLoggedIn: true,
+              serverSerializedPreloadedState: JSON.stringify({
+                api: { token: "csrf-token" },
+              }),
+            },
+          },
+        }),
+      }
+    : null;
+(g.window as { GM: { xmlHttpRequest: unknown } }).GM.xmlHttpRequest =
+  async () => ({
+    status: 200,
+    response: { error: false, body: { last_bookmark_id: "bm-1" } },
+  });
+try {
+  const versionBeforeToggle = getBookmarkVersion();
+  const nextBm = await toggleBookmark("9001", undefined);
+  assert.equal(nextBm, "bm-1");
+
+  // Stale fetch started before toggle must not overwrite newer toggle
+  reconcileBookmark("9001", undefined, versionBeforeToggle);
+  const sub1 = new AbortController();
+  const seen1: (string | undefined)[] = [];
+  subscribeBookmark("9001", (id) => seen1.push(id), sub1.signal);
+  assert.deepEqual(seen1, ["bm-1"]);
+
+  // Fresh fetch started after toggle reconciles and clears remembered entry
+  reconcileBookmark("9001", undefined, getBookmarkVersion());
+  assert.deepEqual(seen1, ["bm-1", undefined]);
+  sub1.abort();
+
+  const sub2 = new AbortController();
+  const seen2: (string | undefined)[] = [];
+  subscribeBookmark("9001", (id) => seen2.push(id), sub2.signal);
+  assert.deepEqual(seen2, []);
+  sub2.abort();
+
+  await toggleBookmark("9002", undefined);
+  clearKnownBookmark("9002");
+  const sub3 = new AbortController();
+  const seen3: (string | undefined)[] = [];
+  subscribeBookmark("9002", (id) => seen3.push(id), sub3.signal);
+  assert.deepEqual(seen3, []);
+  sub3.abort();
+} finally {
+  (g.window as { GM: { xmlHttpRequest: unknown } }).GM.xmlHttpRequest =
+    origGmXhr;
+  if (prevGetElementById) {
+    docObj.getElementById = prevGetElementById;
+  } else {
+    delete docObj.getElementById;
+  }
+}
+
+const makeListItem = (overrides: Record<string, unknown>) =>
+  ({
+    aiType: AiType.NONE_AI,
+    alt: "",
+    bookmarkData: null,
+    createDate: "",
+    description: "",
+    height: 100,
+    id: "1",
+    illustType: IllustType.ILLUST,
+    isBookmarkable: true,
+    isMasked: false,
+    isUnlisted: false,
+    pageCount: 1,
+    profileImageUrl: "",
+    restrict: 0,
+    sl: 0,
+    tags: [],
+    title: "",
+    updateDate: "",
+    url: "",
+    userId: "100",
+    userName: "author",
+    visibilityScope: 0,
+    width: 100,
+    xRestrict: 0,
+    ...overrides,
+  }) as Parameters<typeof filterListIllustrations>[0][number];
+
+const filteredList = filterListIllustrations(
+  [
+    makeListItem({ id: "deleted", userId: "0" }),
+    makeListItem({
+      id: "bookmarked",
+      bookmarkData: { id: "bm", private: false },
+    }),
+    makeListItem({ id: "ai", aiType: AiType.AI }),
+    makeListItem({ id: "ai-assisted", tags: ["AI-assisted"] }),
+    makeListItem({ id: "excluded-tag", tags: ["R-18G"] }),
+    makeListItem({ id: "keep", tags: ["miku"] }),
+  ],
+  {
+    hideFavorite: true,
+    hideByTag: true,
+    hideByTagList: "r-18g, gore",
+    aiFilter: true,
+    aiAssistedFilter: true,
+  }
+);
+assert.deepEqual(
+  filteredList.map((item) => item.id),
+  ["keep"]
+);
 
 const realSetTimeout = globalThis.setTimeout;
 const debounceDelays: number[] = [];

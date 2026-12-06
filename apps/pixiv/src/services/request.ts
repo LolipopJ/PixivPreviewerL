@@ -62,7 +62,7 @@ export const requestWithRetry = async <TContext = unknown>(
       maxRetryTimes?: number | null;
       /** 重试回调 */
       onRetry?: (
-        response: Tampermonkey.Response<TContext>,
+        response: Tampermonkey.Response<TContext> | unknown,
         retryTimes: number
       ) => void;
     }
@@ -81,28 +81,45 @@ export const requestWithRetry = async <TContext = unknown>(
       : (maxRetryTimes ?? Infinity);
 
   let response: Tampermonkey.Response<TContext> | undefined;
+  let lastError: unknown;
   let attempts = 0;
   while (attempts < maxAttempts) {
-    response = await requestAttempt(restOptions, signal);
+    signal?.throwIfAborted();
+    response = undefined;
+    lastError = undefined;
+    try {
+      response = await requestAttempt(restOptions, signal);
+    } catch (error) {
+      signal?.throwIfAborted();
+      lastError = error;
+    }
     signal?.throwIfAborted();
 
-    if (response.status === 200) {
-      const responseData = response.response as PixivStandardResponse<unknown>;
-      if (!responseData.error) {
+    if (response?.status === 200) {
+      const responseData =
+        response.response as PixivStandardResponse<unknown> | null;
+      if (responseData && !responseData.error) {
         return response;
       }
     }
 
     attempts += 1;
     const willRetry = attempts < maxAttempts;
-    if (response.status === 429 && onRateLimit) {
+    if (response?.status === 429 && onRateLimit) {
       onRateLimit(willRetry ? attempts : attempts - 1);
     } else if (willRetry) {
-      onRetry?.(response, attempts);
+      onRetry?.(response ?? lastError, attempts);
     }
     if (willRetry) {
       await pause(retryDelay ?? getSettings().requestRetryIntervalMs, signal);
     }
+  }
+  if (!response && lastError !== undefined) {
+    throw lastError instanceof Error
+      ? lastError
+      : new Error(
+          `Request for ${restOptions.url} failed: ${String(lastError)}`
+        );
   }
   throw Object.assign(
     new Error(

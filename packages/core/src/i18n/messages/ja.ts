@@ -38,6 +38,7 @@ export default {
   saveFailed: "設定を保存できませんでした。",
   loading: "読み込み中…",
   downloaded: "保存済み",
+  sentToBrowser: "ブラウザに送信済み",
   downloading: "ダウンロード中",
   downloadingHere: "ダウンロード中 %1",
   downloadingElsewhere: "別のタブでダウンロード中 %1",

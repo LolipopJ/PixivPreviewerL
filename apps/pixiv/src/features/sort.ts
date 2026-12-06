@@ -83,6 +83,54 @@ const parseExcludedTags = (raw: string) =>
     .map((tag) => tag.trim().toLowerCase())
     .filter(Boolean);
 
+/** 仅依据列表字段即可判定的过滤条件，在请求作品详情前先剔除。 */
+export const filterListIllustrations = (
+  illustrations: IllustrationListItem[],
+  {
+    hideFavorite,
+    hideByTag,
+    hideByTagList,
+    aiFilter,
+    aiAssistedFilter,
+  }: Pick<
+    SortRuntimeSettings,
+    | "hideFavorite"
+    | "hideByTag"
+    | "hideByTagList"
+    | "aiFilter"
+    | "aiAssistedFilter"
+  >
+) => {
+  const excludedTags = hideByTag ? parseExcludedTags(hideByTagList) : [];
+  return illustrations.filter((illustration) => {
+    if (String(illustration.userId) === "0") {
+      // 跳过已删除或不可查看的作品
+      return false;
+    }
+
+    if (hideFavorite && illustration.bookmarkData) {
+      return false;
+    }
+
+    if (aiFilter && checkIsAiGenerated(illustration.aiType)) {
+      return false;
+    }
+
+    if (aiAssistedFilter && checkIsAiAssisted(illustration.tags)) {
+      return false;
+    }
+
+    if (
+      excludedTags.length > 0 &&
+      illustration.tags.some((tag) => excludedTags.includes(tag.toLowerCase()))
+    ) {
+      return false;
+    }
+
+    return true;
+  });
+};
+
 let isInitialized = false;
 export const loadIllustSort = (
   setButtonsVisible: (visible: boolean) => void,
@@ -172,17 +220,7 @@ export const loadIllustSort = (
     }) {
       iLog.i("Start to sort illustrations.");
 
-      const {
-        pageCount,
-        favFilter,
-        orderType,
-        hideFavorite,
-        hideByTag,
-        hideByTagList,
-        aiFilter,
-        aiAssistedFilter,
-      } = settings;
-      const excludedTags = hideByTag ? parseExcludedTags(hideByTagList) : [];
+      const { pageCount, favFilter, orderType } = settings;
 
       try {
         setSortBusy(true);
@@ -281,30 +319,18 @@ export const loadIllustSort = (
         //#endregion
 
         //#region 获取作品详情信息，合并到列表中
-        const illustrations = Array.from(illustrationsById.values());
-        const getDetailedIllustrationPromises: (() => Promise<
-          IllustrationListItem & {
-            bookmarkUserTotal: number;
-            bookmarkCountUnknown: boolean;
-          }
-        >)[] = [];
-        for (let i = 0; i < illustrations.length; i += 1) {
-          const illustration = illustrations[i];
-          const illustrationId = illustration.id;
-          const illustrationAuthorId = illustration.userId;
-
-          if (String(illustrationAuthorId) === "0") {
-            // 跳过已删除或不可查看的作品
-            continue;
-          }
-
-          getDetailedIllustrationPromises.push(async () => {
+        const candidates = filterListIllustrations(
+          Array.from(illustrationsById.values()),
+          settings
+        );
+        const getDetailedIllustrationPromises = candidates.map(
+          (illustration, index) => async () => {
             retryControls.signal.throwIfAborted();
             this.setProgress(
-              formatText(Texts.sort_getDetails, i + 1, illustrations.length)
+              formatText(Texts.sort_getDetails, index + 1, candidates.length)
             );
             const illustrationDetails = await getIllustrationDetailsWithCache(
-              illustrationId,
+              illustration.id,
               { retry: retryControls }
             );
             const bookmarkUserTotal = illustrationDetails?.bookmarkUserTotal;
@@ -313,8 +339,8 @@ export const loadIllustSort = (
               bookmarkUserTotal: bookmarkUserTotal ?? 0,
               bookmarkCountUnknown: bookmarkUserTotal === undefined,
             };
-          });
-        }
+          }
+        );
         const detailedIllustrations = await execLimitConcurrentPromises(
           getDetailedIllustrationPromises
         );
@@ -326,27 +352,6 @@ export const loadIllustSort = (
         this.setProgress(Texts.sort_filtering);
         const filteredIllustrations = detailedIllustrations.filter(
           (illustration) => {
-            if (hideFavorite && illustration.bookmarkData) {
-              return false;
-            }
-
-            if (aiFilter && checkIsAiGenerated(illustration.aiType)) {
-              return false;
-            }
-
-            if (aiAssistedFilter && checkIsAiAssisted(illustration.tags)) {
-              return false;
-            }
-
-            if (
-              excludedTags.length > 0 &&
-              illustration.tags.some((tag) =>
-                excludedTags.includes(tag.toLowerCase())
-              )
-            ) {
-              return false;
-            }
-
             if (illustration.bookmarkCountUnknown) return favFilter <= 0;
             return illustration.bookmarkUserTotal >= favFilter;
           }

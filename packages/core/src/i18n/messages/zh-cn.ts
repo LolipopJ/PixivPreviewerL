@@ -38,6 +38,7 @@ export default {
   saveFailed: "设置保存失败。",
   loading: "正在加载…",
   downloaded: "已保存",
+  sentToBrowser: "已交给浏览器",
   downloading: "下载中",
   downloadingHere: "下载中 %1",
   downloadingElsewhere: "其他标签页下载中 %1",

@@ -71,7 +71,7 @@ test("status detail lookup keeps likes and the complete gallery", async () => {
   assert.equal(requests, 1);
 });
 
-test("the image wall keeps one mid per album tile and resets on a new album", () => {
+test("the image wall keeps one mid per album tile and scopes albums per uid", () => {
   const index = createStatusIndex();
   const wall =
     "https://weibo.com/ajax/profile/getImageWall?uid=1&sinceid=0&has_album=true";
@@ -101,7 +101,41 @@ test("the image wall keeps one mid per album tile and resets on a new album", ()
     "https://weibo.com/ajax/profile/getImageWall?uid=2&sinceid=0&has_album=true"
   );
   assert.equal(index.albumStatusAt(0), "d");
+  assert.equal(index.albumStatusAt(0, "2"), "d");
   assert.equal(index.albumStatusAt(1), undefined);
+
+  // A late paginated response from profile 1 must not hijack profile 2 or wipe it.
+  index.add(
+    { ok: 1, data: { list: [{ mid: "e" }] } },
+    "https://weibo.com/ajax/profile/getImageWall?uid=1&sinceid=456"
+  );
+  assert.equal(index.albumStatusAt(0), "d");
+  assert.equal(index.albumStatusAt(0, "2"), "d");
+  assert.equal(index.albumStatusAt(4, "1"), "e");
+  assert.equal(index.albumStatusAt(0, "3"), undefined);
+});
+
+test("album entries with pid resolve by picture and reject mismatched pictures", () => {
+  const index = createStatusIndex();
+  index.add(
+    {
+      ok: 1,
+      data: {
+        list: [
+          { mid: "m1", pid: "p1" },
+          { mid: "m2", pic_id: "p2" },
+        ],
+      },
+    },
+    "https://weibo.com/ajax/profile/getImageWall?uid=10&sinceid=0&has_album=true"
+  );
+  assert.equal(index.albumStatusByPicture("p1", "10"), "m1");
+  assert.equal(index.albumStatusByPicture("p2", "10"), "m2");
+  assert.equal(index.albumStatusByPicture("p1", "99"), undefined);
+  assert.equal(index.albumStatusAt(0, "10", "p1"), "m1");
+  assert.equal(index.albumStatusAt(0, "10", "other"), undefined);
+  assert.equal(index.albumStatusAt(1, "10", "p2"), "m2");
+  assert.equal(index.albumStatusAt(1, "10", "other"), undefined);
 });
 
 test("subscribers receive later like updates for the previewed status", () => {
