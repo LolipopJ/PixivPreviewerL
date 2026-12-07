@@ -54,12 +54,28 @@ function installDomEnv(pathname = "/u/2") {
         ) {
           return current;
         }
+        if (
+          selector === ".retweet, [class*='_retweet_']" &&
+          (current.className.split(/\s+/).includes("retweet") ||
+            current.className.includes("_retweet_"))
+        ) {
+          return current;
+        }
         if (current.matches(selector)) {
           return current;
         }
         current = current.parentElement;
       }
       return null;
+    }
+
+    contains(other) {
+      let current = other;
+      while (current) {
+        if (current === this) return true;
+        current = current.parentElement;
+      }
+      return false;
     }
 
     getAttribute(name) {
@@ -237,4 +253,91 @@ test("resolveGallery prefers verified ids over positional index and discards mis
     fallbackGallery?.items.map((item) => item.originalUrl),
     ["https://wx1.sinaimg.cn/large/targetPic.jpg"]
   );
+});
+
+test("retweeted post preview reads the original status metadata and link", async (t) => {
+  const env = installDomEnv("/");
+  t.after(() => env.restore());
+
+  const img = new env.FakeHTMLImageElement(
+    "https://wx4.sinaimg.cn/orj360/005JaqOjgy1ijpefx5v17j335p28eu0x.jpg",
+    { naturalWidth: 168, naturalHeight: 126 }
+  );
+  const pictureMain = new env.FakeElement({ className: "woo-picture-main" });
+  const retweet = new env.FakeElement({
+    className: "retweet _retweet_ecgcn_86",
+    queryResults: {
+      "a[href]": [
+        { href: "https://weibo.com/u/5248085623" },
+        { href: "https://weibo.com/5248085623/Rusn6A4li" },
+      ],
+    },
+  });
+  const article = new env.FakeElement({
+    matches: (selector) => selector.includes("article"),
+    queryResults: {
+      "a[href]": [
+        { href: "https://weibo.com/1750916184/RuyryjbzQ" },
+        { href: "https://weibo.com/5248085623/Rusn6A4li" },
+      ],
+    },
+  });
+  img.parentElement = pictureMain;
+  pictureMain.parentElement = retweet;
+  retweet.parentElement = article;
+
+  const index = createStatusIndex();
+  index.add({
+    mid: "500",
+    mblogid: "RuyryjbzQ",
+    attitudes_status: 0,
+    attitudes_count: 3,
+    user: { idstr: "1750916184" },
+    retweeted_status: {
+      mid: "400",
+      mblogid: "Rusn6A4li",
+      attitudes_status: 0,
+      attitudes_count: 561,
+      user: { idstr: "5248085623" },
+      pic_ids: ["005JaqOjgy1ijpefx5v17j335p28eu0x"],
+      pic_infos: {
+        "005JaqOjgy1ijpefx5v17j335p28eu0x": {
+          type: "pic",
+          largest: {
+            url: "https://wx4.sinaimg.cn/large/005JaqOjgy1ijpefx5v17j335p28eu0x.jpg",
+            width: 4093,
+            height: 2894,
+          },
+        },
+      },
+    },
+  });
+
+  const adapter = createWeiboPreviewAdapter(index);
+  assert.equal(adapter.findTarget(img), img);
+
+  const signal = new AbortController().signal;
+  const gallery = await adapter.resolveGallery(img, signal);
+  assert.ok(gallery);
+  assert.equal(gallery.id, "400");
+  assert.equal(gallery.context?.statusId, "400");
+  assert.equal(
+    gallery.items[0]?.recordLink,
+    "https://weibo.com/5248085623/Rusn6A4li"
+  );
+
+  const meta = await adapter.loadMeta(img, gallery.id, signal, gallery.context);
+  assert.deepEqual(meta, {
+    favorite: { count: 561, favorited: false },
+  });
+
+  const updates = [];
+  const controller = new AbortController();
+  adapter.subscribeFavorite(gallery.context, controller.signal, (fav) => {
+    updates.push(fav);
+  });
+  index.add({ mid: "500", attitudes_status: 1, attitudes_count: 4 });
+  index.add({ mid: "400", attitudes_status: 1, attitudes_count: 562 });
+  controller.abort();
+  assert.deepEqual(updates, [{ count: 562, favorited: true }]);
 });

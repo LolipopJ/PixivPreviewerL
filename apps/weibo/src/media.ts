@@ -17,6 +17,8 @@ export interface WeiboStatusRecord {
   liked?: boolean;
   likeCount?: number;
   pictures: WeiboPicture[];
+  /** 转发微博的外层键，用于从转发记录索引到被转发的原微博。 */
+  aliases?: string[];
   /** 列表只展示封面且没有可预览的静态图片，例如独立视频。 */
   video?: boolean;
   /** 详情或时间线提供了完整档位信息；仅含 pid 的相册列表为 false。 */
@@ -246,13 +248,28 @@ function hasMedia(node: Record<string, unknown>) {
   );
 }
 
-function mediaSource(
-  node: Record<string, unknown>,
-  depth = 0
-): Record<string, unknown> {
-  if (hasMedia(node) || depth > 2) return node;
-  const retweeted = object(node.retweeted_status);
-  return retweeted ? mediaSource(retweeted, depth + 1) : node;
+function statusIds(node: Record<string, unknown>) {
+  return {
+    mid: text(node.mid) ?? text(node.idstr),
+    mblogid: text(node.mblogid),
+  };
+}
+
+function resolveMediaSource(node: Record<string, unknown>) {
+  const outerAliases: string[] = [];
+  let current = node;
+  for (let depth = 0; depth <= 2; depth += 1) {
+    if (hasMedia(current)) break;
+    const retweeted = object(current.retweeted_status);
+    if (!retweeted) break;
+    const nextIds = statusIds(retweeted);
+    if (!nextIds.mid && !nextIds.mblogid && !hasMedia(retweeted)) break;
+    const currentIds = statusIds(current);
+    if (currentIds.mid) outerAliases.push(currentIds.mid);
+    if (currentIds.mblogid) outerAliases.push(currentIds.mblogid);
+    current = retweeted;
+  }
+  return { source: current, outerAliases };
 }
 
 function looksLikeStatus(node: Record<string, unknown>) {
@@ -295,21 +312,28 @@ function hasVideoContent(node: Record<string, unknown>) {
 export function parseStatus(
   node: Record<string, unknown>
 ): WeiboStatusRecord | undefined {
-  const mid = text(node.mid) ?? text(node.idstr);
-  const mblogid = text(node.mblogid);
-  if ((!mid && !mblogid) || !looksLikeStatus(node)) return;
+  const outerIds = statusIds(node);
+  if ((!outerIds.mid && !outerIds.mblogid) || !looksLikeStatus(node)) return;
 
-  const user = object(node.user);
+  const { source, outerAliases } = resolveMediaSource(node);
+  const sourceIds = statusIds(source);
+  const mid = sourceIds.mid ?? (source === node ? outerIds.mid : undefined);
+  const mblogid =
+    sourceIds.mblogid ?? (source === node ? outerIds.mblogid : undefined);
+  const id = mid ?? mblogid ?? outerIds.mid ?? outerIds.mblogid!;
+  const user = object(source.user);
   const uid = text(user?.idstr) ?? text(user?.id);
-  const source = mediaSource(node);
   const pictures = parsePictures(source);
-  const liking = readLiked(node);
-  const likeCount = number(node.attitudes_count);
-  const id = mid ?? mblogid!;
+  const liking = readLiked(source);
+  const likeCount = number(source.attitudes_count);
   const link =
     uid && mblogid
       ? `https://weibo.com/${uid}/${mblogid}`
       : `https://weibo.com/detail/${id}`;
+  const ownKeys = new Set([id, mid, mblogid]);
+  const aliases = Array.from(new Set(outerAliases)).filter(
+    (alias) => !ownKeys.has(alias)
+  );
   return {
     id,
     ...(mid ? { mid } : {}),
@@ -319,6 +343,7 @@ export function parseStatus(
     ...(liking === undefined ? {} : { liked: liking }),
     ...(likeCount === undefined ? {} : { likeCount }),
     pictures,
+    ...(aliases.length ? { aliases } : {}),
     ...(pictures.length === 0 && hasVideoContent(source)
       ? { video: true }
       : {}),

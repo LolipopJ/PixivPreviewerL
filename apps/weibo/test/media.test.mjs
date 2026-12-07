@@ -11,18 +11,22 @@ import {
   toThumbnailUrl,
 } from "../src/media.ts";
 
-test("a retweeted status uses the displayed media and keeps the outer like state", () => {
+test("a retweeted status uses the retweeted media, link, and like state", () => {
   const records = collectStatuses({
     data: {
       list: [
         {
           mid: "500",
-          mblogid: "AbC123",
+          mblogid: "RuyryjbzQ",
           attitudes_status: 1,
-          attitudes_count: 9,
-          user: { idstr: "42" },
+          attitudes_count: 3,
+          user: { idstr: "1750916184" },
           retweeted_status: {
             mid: "400",
+            mblogid: "Rusn6A4li",
+            attitudes_status: 0,
+            attitudes_count: 561,
+            user: { idstr: "5248085623" },
             pic_ids: ["p1", "p2"],
             pic_infos: {
               p1: {
@@ -40,17 +44,20 @@ test("a retweeted status uses the displayed media and keeps the outer like state
       ],
     },
   });
-  const outer = records.find((record) => record.id === "500");
-  assert.ok(outer);
-  assert.equal(outer.mid, "500");
-  assert.equal(outer.mblogid, "AbC123");
-  assert.equal(outer.uid, "42");
-  assert.equal(outer.link, "https://weibo.com/42/AbC123");
-  assert.equal(outer.liked, true);
-  assert.equal(outer.likeCount, 9);
-  assert.equal(outer.complete, true);
+  assert.equal(records.length, 1);
+  const original = records[0];
+  assert.ok(original);
+  assert.equal(original.id, "400");
+  assert.equal(original.mid, "400");
+  assert.equal(original.mblogid, "Rusn6A4li");
+  assert.equal(original.uid, "5248085623");
+  assert.equal(original.link, "https://weibo.com/5248085623/Rusn6A4li");
+  assert.equal(original.liked, false);
+  assert.equal(original.likeCount, 561);
+  assert.deepEqual(original.aliases, ["500", "RuyryjbzQ"]);
+  assert.equal(original.complete, true);
   assert.deepEqual(
-    outer.pictures.map(({ id, url, animatedUrl }) => ({
+    original.pictures.map(({ id, url, animatedUrl }) => ({
       id,
       url,
       animatedUrl,
@@ -68,6 +75,24 @@ test("a retweeted status uses the displayed media and keeps the outer like state
       },
     ]
   );
+});
+
+test("a retweet with a deleted stub falls back to the outer status", () => {
+  const [record] = collectStatuses({
+    mid: "501",
+    mblogid: "OuterOnly",
+    attitudes_status: 0,
+    attitudes_count: 2,
+    user: { idstr: "42" },
+    retweeted_status: {
+      text: "抱歉，此微博已被作者删除。",
+    },
+  });
+  assert.ok(record);
+  assert.equal(record.id, "501");
+  assert.equal(record.mblogid, "OuterOnly");
+  assert.equal(record.likeCount, 2);
+  assert.equal(record.aliases, undefined);
 });
 
 test("an image-wall entry without metadata keeps pic order and marks itself incomplete", () => {

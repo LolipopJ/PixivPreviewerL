@@ -91,26 +91,32 @@ export function createStatusIndex(options: StatusIndexOptions = {}) {
   }
 
   function store(record: WeiboStatusRecord) {
-    const existing = records.get(record.id);
+    const { aliases: recordAliases, ...rest } = record;
+    const existing = records.get(rest.id);
     const picturesFromRecord =
-      record.complete || !existing?.pictures.length
-        ? record.pictures
+      rest.complete || !existing?.pictures.length
+        ? rest.pictures
         : existing.pictures;
     const merged: WeiboStatusRecord = {
       ...existing,
-      ...record,
-      mid: record.mid ?? existing?.mid,
-      mblogid: record.mblogid ?? existing?.mblogid,
-      uid: record.uid ?? existing?.uid,
-      link: record.link ?? existing?.link,
-      liked: record.liked === undefined ? existing?.liked : record.liked,
-      likeCount: record.likeCount ?? existing?.likeCount,
+      ...rest,
+      mid: rest.mid ?? existing?.mid,
+      mblogid: rest.mblogid ?? existing?.mblogid,
+      uid: rest.uid ?? existing?.uid,
+      link: rest.link ?? existing?.link,
+      liked: rest.liked === undefined ? existing?.liked : rest.liked,
+      likeCount: rest.likeCount ?? existing?.likeCount,
       pictures: picturesFromRecord,
-      complete: Boolean(record.complete || existing?.complete),
-      video: record.complete ? record.video : (record.video ?? existing?.video),
+      complete: Boolean(rest.complete || existing?.complete),
+      video: rest.complete ? rest.video : (rest.video ?? existing?.video),
     };
     records.set(merged.id, merged);
-    for (const alias of [merged.id, merged.mid, merged.mblogid]) {
+    for (const alias of [
+      merged.id,
+      merged.mid,
+      merged.mblogid,
+      ...(recordAliases ?? []),
+    ]) {
       if (alias) remember(aliases, alias, merged.id);
     }
     for (const picture of merged.pictures) {

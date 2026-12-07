@@ -166,3 +166,54 @@ test("only Weibo JSON endpoints are observed", () => {
   assert.equal(isWeiboAjax("https://weibo.com/u/12345"), false);
   assert.equal(isWeiboAjax("https://example.com/ajax/statuses/show"), false);
 });
+
+test("retweeted statuses index under the original id and alias outer keys", () => {
+  const index = createStatusIndex();
+  const seen = [];
+  const unsubscribe = index.subscribe((record) => {
+    seen.push({ id: record.id, liked: record.liked, count: record.likeCount });
+  });
+  index.add({
+    mid: "500",
+    mblogid: "RuyryjbzQ",
+    attitudes_status: 0,
+    attitudes_count: 3,
+    user: { idstr: "1750916184" },
+    retweeted_status: {
+      mid: "400",
+      mblogid: "Rusn6A4li",
+      attitudes_status: 0,
+      attitudes_count: 561,
+      user: { idstr: "5248085623" },
+      pic_ids: ["p1"],
+      pic_infos: {
+        p1: {
+          type: "pic",
+          largest: { url: "https://wx4.sinaimg.cn/large/p1.jpg" },
+        },
+      },
+    },
+  });
+
+  assert.equal(index.get("Rusn6A4li")?.id, "400");
+  assert.equal(index.get("Rusn6A4li")?.likeCount, 561);
+  assert.equal(index.get("RuyryjbzQ")?.id, "400");
+  assert.equal(index.get("500")?.likeCount, 561);
+  assert.equal(index.byPicture("p1")?.id, "400");
+
+  // Liking the outer retweet does not overwrite the original status.
+  index.add({ mid: "500", attitudes_status: 1, attitudes_count: 4 });
+  assert.equal(index.get("400")?.likeCount, 561);
+  assert.equal(index.get("400")?.liked, false);
+
+  // Liking the original status updates the indexed record and notifies listeners.
+  index.add({ mid: "400", attitudes_status: 1, attitudes_count: 562 });
+  unsubscribe();
+  assert.equal(index.get("400")?.likeCount, 562);
+  assert.equal(index.get("400")?.liked, true);
+  assert.deepEqual(seen, [
+    { id: "400", liked: false, count: 561 },
+    { id: "500", liked: true, count: 4 },
+    { id: "400", liked: true, count: 562 },
+  ]);
+});

@@ -5,6 +5,7 @@ export const pictureImageSelector =
 const pictureTargetSelector = `${pictureImageSelector}, video[poster]`;
 const pictureContainerSelector = ".woo-picture-main";
 const postSelector = "article, [action-type='feed_list_item'], .vue-feed-item";
+const retweetSelector = ".retweet, [class*='_retweet_']";
 const commentSelector = ".item1 .con1";
 
 export type WeiboPictureTarget = HTMLImageElement | HTMLVideoElement;
@@ -56,18 +57,15 @@ export function findPictureTarget(eventTarget: EventTarget | null) {
   );
 }
 
-export function findStatusKey(element: Element) {
-  const holder = element.closest("[mid], [data-mid]");
+function readStatusAttribute(holder: Element | null) {
   const attribute =
     holder?.getAttribute("mid") ?? holder?.getAttribute("data-mid");
-  if (attribute && /^[A-Za-z0-9]+$/.test(attribute)) return attribute;
+  return attribute && /^[A-Za-z0-9]+$/.test(attribute) ? attribute : undefined;
+}
 
-  const scope =
-    element.closest("article") ??
-    element.closest(pictureContainerSelector) ??
-    element;
+function readStatusLink(scope: ParentNode, direct?: HTMLAnchorElement | null) {
   const candidates = [
-    element.closest<HTMLAnchorElement>("a[href]"),
+    direct ?? null,
     ...scope.querySelectorAll<HTMLAnchorElement>("a[href]"),
   ];
   for (const link of candidates) {
@@ -77,6 +75,34 @@ export function findStatusKey(element: Element) {
       /weibo\.com\/(?:detail|status)\/([A-Za-z0-9]+)/.exec(link.href);
     if (match) return match[1];
   }
+}
+
+export function findRetweetScope(element: Element) {
+  return element.closest<HTMLElement>(retweetSelector);
+}
+
+export function findStatusKey(element: Element) {
+  const retweet = findRetweetScope(element);
+  const holder = element.closest("[mid], [data-mid]");
+  if (holder && (!retweet || retweet.contains(holder))) {
+    const attribute = readStatusAttribute(holder);
+    if (attribute) return attribute;
+  }
+
+  const directLink = element.closest<HTMLAnchorElement>("a[href]");
+  if (retweet) {
+    const retweetKey = readStatusLink(retweet, directLink);
+    if (retweetKey) return retweetKey;
+  }
+
+  const fallbackAttribute = readStatusAttribute(holder);
+  if (fallbackAttribute) return fallbackAttribute;
+
+  const scope =
+    element.closest("article") ??
+    element.closest(pictureContainerSelector) ??
+    element;
+  return readStatusLink(scope, directLink);
 }
 
 export function findPostScope(element: Element) {
@@ -112,6 +138,7 @@ export function findGalleryScope(
   if (album) return document;
   return (
     findCommentScope(image) ??
+    findRetweetScope(image) ??
     findPostScope(image) ??
     image.closest(pictureContainerSelector)?.parentElement ??
     document

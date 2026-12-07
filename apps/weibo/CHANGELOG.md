@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Resolve retweeted post previews to the original retweeted status so preview metadata (like count and liked state), live like updates, and download record links reflect the original Weibo post instead of the outer repost.
+
 ## [2026.1206.0] - 2026-12-06
 
 ### Fixed
