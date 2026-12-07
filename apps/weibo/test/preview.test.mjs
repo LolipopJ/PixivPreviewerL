@@ -341,3 +341,140 @@ test("retweeted post preview reads the original status metadata and link", async
   controller.abort();
   assert.deepEqual(updates, [{ count: 562, favorited: true }]);
 });
+
+test("toggleFavorite likes and unlikes the original status on retweeted posts and skips comments", async (t) => {
+  const env = installDomEnv("/");
+  t.after(() => env.restore());
+
+  const img = new env.FakeHTMLImageElement(
+    "https://wx4.sinaimg.cn/orj360/005JaqOjgy1ijpefx5v17j335p28eu0x.jpg",
+    { naturalWidth: 168, naturalHeight: 126 }
+  );
+  const pictureMain = new env.FakeElement({ className: "woo-picture-main" });
+  const retweet = new env.FakeElement({
+    className: "retweet _retweet_ecgcn_86",
+    queryResults: {
+      "a[href]": [{ href: "https://weibo.com/5248085623/Rusn6A4li" }],
+    },
+  });
+  const article = new env.FakeElement({
+    matches: (selector) => selector.includes("article"),
+    queryResults: {
+      "a[href]": [
+        { href: "https://weibo.com/1750916184/RuyryjbzQ" },
+        { href: "https://weibo.com/5248085623/Rusn6A4li" },
+      ],
+    },
+  });
+  img.parentElement = pictureMain;
+  pictureMain.parentElement = retweet;
+  retweet.parentElement = article;
+
+  const index = createStatusIndex();
+  index.add({
+    mid: "500",
+    mblogid: "RuyryjbzQ",
+    attitudes_status: 0,
+    attitudes_count: 3,
+    user: { idstr: "1750916184" },
+    retweeted_status: {
+      mid: "400",
+      mblogid: "Rusn6A4li",
+      attitudes_status: 0,
+      attitudes_count: 561,
+      user: { idstr: "5248085623" },
+      pic_ids: ["005JaqOjgy1ijpefx5v17j335p28eu0x"],
+      pic_infos: {
+        "005JaqOjgy1ijpefx5v17j335p28eu0x": {
+          type: "pic",
+          largest: {
+            url: "https://wx4.sinaimg.cn/large/005JaqOjgy1ijpefx5v17j335p28eu0x.jpg",
+            width: 4093,
+            height: 2894,
+          },
+        },
+      },
+    },
+  });
+
+  const calls = [];
+  const adapter = createWeiboPreviewAdapter(index, {
+    setLike: async (id, liked, signal) => {
+      calls.push({ id, liked, aborted: signal.aborted });
+      return {};
+    },
+  });
+
+  const signal = new AbortController().signal;
+  const gallery = await adapter.resolveGallery(img, signal);
+  assert.ok(gallery);
+
+  const liked = await adapter.toggleFavorite({
+    gallery,
+    context: gallery.context,
+    favorite: { count: 561, favorited: false },
+    signal,
+  });
+  assert.deepEqual(liked, { count: 562, favorited: true });
+  assert.equal(index.get("400")?.liked, true);
+  assert.equal(index.get("400")?.likeCount, 562);
+
+  const unliked = await adapter.toggleFavorite({
+    gallery,
+    context: gallery.context,
+    favorite: { count: 562, favorited: true },
+    signal,
+  });
+  assert.deepEqual(unliked, { count: 561, favorited: false });
+  assert.equal(index.get("400")?.liked, false);
+  assert.equal(index.get("400")?.likeCount, 561);
+  assert.deepEqual(calls, [
+    { id: "400", liked: true, aborted: false },
+    { id: "400", liked: false, aborted: false },
+  ]);
+
+  const commentResult = await adapter.toggleFavorite({
+    gallery,
+    context: { ...gallery.context, comment: true },
+    favorite: { count: 561, favorited: false },
+    signal,
+  });
+  assert.equal(commentResult, null);
+  assert.equal(calls.length, 2);
+});
+
+test("toggleFavorite resolves numeric mid when only mblogid is known", async () => {
+  const index = createStatusIndex({
+    requestDetail: async (id) => ({
+      ok: 1,
+      mid: "777",
+      mblogid: id,
+      attitudes_status: 0,
+      attitudes_count: 10,
+      pic_ids: ["p1"],
+    }),
+  });
+  const calls = [];
+  const adapter = createWeiboPreviewAdapter(index, {
+    setLike: async (id, liked) => {
+      calls.push({ id, liked });
+      return {};
+    },
+  });
+  const signal = new AbortController().signal;
+  const gallery = {
+    id: "Rusn6A4li",
+    items: [],
+    context: { statusId: "Rusn6A4li", pictures: [] },
+  };
+  const next = await adapter.toggleFavorite({
+    gallery,
+    context: gallery.context,
+    favorite: { count: 10, favorited: false },
+    signal,
+  });
+  assert.deepEqual(next, { count: 11, favorited: true });
+  assert.deepEqual(calls, [{ id: "777", liked: true }]);
+  assert.equal(index.get("777")?.liked, true);
+  assert.equal(index.get("777")?.likeCount, 11);
+});

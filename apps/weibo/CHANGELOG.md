@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Like or unlike the original Weibo post directly by clicking the like badge in the hover preview.
+
 ### Fixed
 
 - Resolve retweeted post previews to the original retweeted status so preview metadata (like count and liked state), live like updates, and download record links reflect the original Weibo post instead of the outer repost.

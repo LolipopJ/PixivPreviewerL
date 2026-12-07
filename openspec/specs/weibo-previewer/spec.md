@@ -79,3 +79,7 @@
 #### Scenario: Read available like metadata without delaying the preview
 - **WHEN** 当前微博的原图先就绪，点赞信息稍后才可用，且用户启用了点赞数显示
 - **THEN** 预览 SHALL 先显示图片，并只为仍在预览的微博更新「点赞」计数与本人点赞状态
+
+#### Scenario: Toggle like on the original post from the preview badge
+- **WHEN** 用户在非评论区预览中点击点赞徽章（包括转发微博的预览）
+- **THEN** 脚本 SHALL 向微博点赞或取消点赞接口提交原始微博的 `mid`，在接口确认成功后同步更新徽章计数、点赞状态及内存索引；请求失败或处于评论区预览时 SHALL 保持原状态不变

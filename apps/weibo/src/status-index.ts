@@ -165,6 +165,32 @@ export function createStatusIndex(options: StatusIndexOptions = {}) {
     return album?.byPid.get(picture);
   }
 
+  function setLike(id: string, liked: boolean, likeCount: number) {
+    const key = aliases.get(id) ?? id;
+    const existing = records.get(key);
+    const updated: WeiboStatusRecord = existing
+      ? { ...existing, liked, likeCount }
+      : {
+          id: key,
+          ...(/^\d+$/.test(key) ? { mid: key } : {}),
+          liked,
+          likeCount,
+          pictures: [],
+        };
+    records.set(updated.id, updated);
+    for (const alias of [updated.id, updated.mid, updated.mblogid]) {
+      if (alias) remember(aliases, alias, updated.id);
+    }
+    for (const listener of listeners) {
+      try {
+        listener(updated);
+      } catch {
+        // A preview update must not interrupt the page response.
+      }
+    }
+    return updated;
+  }
+
   function subscribe(listener: (record: WeiboStatusRecord) => void) {
     listeners.add(listener);
     return () => {
@@ -205,6 +231,7 @@ export function createStatusIndex(options: StatusIndexOptions = {}) {
     byPicture,
     albumStatusAt,
     albumStatusByPicture,
+    setLike,
     subscribe,
     resolve,
   };
@@ -217,7 +244,8 @@ export function isWeiboAjax(url: string) {
     const parsed = new URL(url);
     return (
       /(?:^|\.)weibo\.com$/i.test(parsed.hostname) &&
-      parsed.pathname.includes("/ajax/")
+      parsed.pathname.includes("/ajax/") &&
+      !/\/ajax\/statuses\/(?:setLike|cancelLike)(?:\/|$)/i.test(parsed.pathname)
     );
   } catch {
     return false;

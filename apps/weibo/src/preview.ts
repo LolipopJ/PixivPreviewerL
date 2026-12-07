@@ -18,6 +18,7 @@ import {
   pictureImageSelector,
   readTargetUrl,
 } from "#dom";
+import { setStatusLike } from "#likes";
 import { renderLivePhoto } from "#live-photo";
 import type { WeiboPicture, WeiboStatusRecord } from "#media";
 import { pictureFilename, pictureId } from "#media";
@@ -33,6 +34,7 @@ export interface WeiboPreviewContext {
 
 interface AdapterOptions {
   showFavoriteCount?: () => boolean;
+  setLike?: typeof setStatusLike;
 }
 
 function matchesPicture(picture: WeiboPicture, id: string | undefined) {
@@ -207,8 +209,8 @@ export function createWeiboPreviewAdapter(
       if (context?.comment) return null;
       if (options.showFavoriteCount && !options.showFavoriteCount())
         return null;
-      const statusId = context?.statusId ?? context?.record?.id ?? galleryId;
-      const record = context?.record ?? index.get(statusId);
+      const statusId = context?.record?.id ?? context?.statusId ?? galleryId;
+      const record = index.get(statusId) ?? context?.record;
       if (
         signal.aborted ||
         !record ||
@@ -223,6 +225,30 @@ export function createWeiboPreviewAdapter(
         },
       };
       return meta;
+    },
+    async toggleFavorite({ gallery, context, favorite, signal }) {
+      if (context?.comment) return null;
+      const statusKey = context?.record?.id ?? context?.statusId ?? gallery.id;
+      let record =
+        (statusKey ? index.get(statusKey) : undefined) ?? context?.record;
+      let mid =
+        record?.mid ??
+        (record?.id && /^\d+$/.test(record.id) ? record.id : undefined) ??
+        (statusKey && /^\d+$/.test(statusKey) ? statusKey : undefined);
+      if (!mid && statusKey) {
+        record = (await index.resolve(statusKey, signal)) ?? record;
+        mid =
+          record?.mid ??
+          (record?.id && /^\d+$/.test(record.id) ? record.id : undefined);
+      }
+      if (!mid || signal.aborted) return null;
+
+      const liked = !favorite.favorited;
+      const setLike = options.setLike ?? setStatusLike;
+      await setLike(mid, liked, signal);
+      const count = Math.max(0, favorite.count + (liked ? 1 : -1));
+      index.setLike(record?.id ?? mid, liked, count);
+      return { ...favorite, count, favorited: liked };
     },
     subscribeFavorite(context, signal, onChange) {
       if (context?.comment) return;

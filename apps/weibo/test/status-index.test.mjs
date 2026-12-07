@@ -163,6 +163,11 @@ test("only Weibo JSON endpoints are observed", () => {
     isWeiboAjax("https://www.weibo.com/ajax/profile/getImageWall?uid=1"),
     true
   );
+  assert.equal(isWeiboAjax("https://weibo.com/ajax/statuses/setLike"), false);
+  assert.equal(
+    isWeiboAjax("https://weibo.com/ajax/statuses/cancelLike"),
+    false
+  );
   assert.equal(isWeiboAjax("https://weibo.com/u/12345"), false);
   assert.equal(isWeiboAjax("https://example.com/ajax/statuses/show"), false);
 });
@@ -216,4 +221,30 @@ test("retweeted statuses index under the original id and alias outer keys", () =
     { id: "500", liked: true, count: 4 },
     { id: "400", liked: true, count: 562 },
   ]);
+});
+
+test("setLike updates the original status through aliases and notifies subscribers", () => {
+  const index = createStatusIndex();
+  const seen = [];
+  const unsubscribe = index.subscribe((record) => {
+    seen.push({ id: record.id, liked: record.liked, count: record.likeCount });
+  });
+  index.add({
+    mid: "500",
+    mblogid: "RuyryjbzQ",
+    retweeted_status: {
+      mid: "400",
+      mblogid: "Rusn6A4li",
+      attitudes_status: 0,
+      attitudes_count: 561,
+      pic_ids: ["p1"],
+    },
+  });
+
+  const updated = index.setLike("RuyryjbzQ", true, 562);
+  unsubscribe();
+  assert.equal(updated.id, "400");
+  assert.equal(index.get("400")?.liked, true);
+  assert.equal(index.get("400")?.likeCount, 562);
+  assert.deepEqual(seen.at(-1), { id: "400", liked: true, count: 562 });
 });

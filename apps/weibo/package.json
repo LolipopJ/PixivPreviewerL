@@ -22,6 +22,7 @@
   "imports": {
     "#dom": "./src/dom.ts",
     "#i18n": "./src/i18n/index.ts",
+    "#likes": "./src/likes.ts",
     "#live-photo": "./src/live-photo.ts",
     "#media": "./src/media.ts",
     "#native-dock": "./src/native-dock.ts",
