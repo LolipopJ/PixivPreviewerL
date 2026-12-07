@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [2026.1207.0] - 2026-12-07
+
+### Changed
+
+- Proxy-click X's native like/unlike button when toggling likes from the hover preview badge if a unique, state-matched native button belongs to the target post, confirming the GraphQL response and button state to keep the page heart and count in sync; fall back to direct `FavoriteTweet`/`UnfavoriteTweet` requests for quoted-tweet photos, `/media` grids, detached/missing controls, or state conflicts.
+
 ## [2026.1206.0] - 2026-12-06
 
 ### Changed
@@ -55,6 +61,7 @@
 - Give X's native like state priority once it changes from the state observed before a like or unlike made from the preview, including changes seen without a new timeline response.
 - Download and retry the same original URL candidates used by the preview, keeping the filename of the URL that succeeds and moving on when a candidate succeeds with a non-image body.
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1206.0...master
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1207.0...master
+[2026.1207.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1206.0...v2026.1207.0
 [2026.1206.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1204.0...v2026.1206.0
 [2026.1204.0]: https://github.com/LolipopJ/PixivPreviewerL/releases/tag/v2026.1204.0

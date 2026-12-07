@@ -8,9 +8,14 @@
 
 - Like or unlike the original Weibo post directly by clicking the like badge in the hover preview.
 
+### Changed
+
+- Proxy-click Weibo's native like button when toggling likes from the hover preview badge if a unique, state-matched native button belongs to the target post, confirming `/ajax/statuses/setLike` or `/ajax/statuses/cancelLike` to keep the page button and count in sync; fall back to direct API requests for retweeted embedded posts (avoiding the outer repost button), album grids, detached/missing controls, or state conflicts.
+
 ### Fixed
 
 - Resolve retweeted post previews to the original retweeted status so preview metadata (like count and liked state), live like updates, and download record links reflect the original Weibo post instead of the outer repost.
+- Recognize playing Live photo `<video>` elements (`livephoto=` URLs with a valid poster) as previewable picture targets so hovering them opens the preview gallery.
 
 ## [2026.1206.0] - 2026-12-06
 

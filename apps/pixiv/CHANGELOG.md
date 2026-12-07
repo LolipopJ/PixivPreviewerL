@@ -6,6 +6,12 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ## [Unreleased]
 
+## [2026.1207.0] - 2026-12-07
+
+### Changed
+
+- Proxy-click Pixiv's native bookmark button when toggling bookmarks from the hover preview badge if a unique, state-matched native button exists for the artwork, confirming `/ajax/illusts/bookmarks/add` or `/ajax/illusts/bookmarks/delete` to keep the page button, local bookmark state (including `last_bookmark_id`), and preview badge in sync; fall back to direct `toggleBookmark` calls on sorted cards (`.pp-sort-bookmark`), detached/missing controls, or state conflicts.
+
 ## [2026.1206.0] - 2026-12-06
 
 ### Changed
@@ -129,7 +135,8 @@ This section covers the `1.10.0-20261119` userscript on Greasy Fork, including t
 
 - Fixed missing local tag controls on English, Japanese, and Korean Pixiv tag pages.
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1206.0...master
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1207.0...master
+[2026.1207.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1206.0...v2026.1207.0
 [2026.1206.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1204.0...v2026.1206.0
 [2026.1204.0]: https://github.com/LolipopJ/PixivPreviewerL/releases/tag/v2026.1204.0
 [1.10.2]: https://github.com/LolipopJ/PixivPreviewerL/compare/1.10.1...1.10.2
