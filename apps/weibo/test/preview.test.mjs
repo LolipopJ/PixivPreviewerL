@@ -27,6 +27,12 @@ function installDomEnv(pathname = "/u/2") {
       if (selector === '[class*="_album_"]') {
         return this.className.includes("_album_");
       }
+      if (
+        selector.includes("video[poster]") &&
+        this instanceof FakeHTMLVideoElement
+      ) {
+        return Boolean(this.poster);
+      }
       if (selector.includes("woo-picture-img")) {
         return this instanceof FakeHTMLImageElement;
       }
@@ -102,7 +108,14 @@ function installDomEnv(pathname = "/u/2") {
     }
   }
 
-  class FakeHTMLVideoElement extends FakeElement {}
+  class FakeHTMLVideoElement extends FakeElement {
+    constructor(src, poster, options = {}) {
+      super(options);
+      this.src = src;
+      this.currentSrc = src;
+      this.poster = poster;
+    }
+  }
 
   globalThis.Element = FakeElement;
   globalThis.HTMLImageElement = FakeHTMLImageElement;
@@ -118,6 +131,7 @@ function installDomEnv(pathname = "/u/2") {
 
   return {
     FakeElement,
+    FakeHTMLVideoElement,
     FakeHTMLImageElement,
     restore() {
       globalThis.Element = originals.Element;
@@ -477,4 +491,62 @@ test("toggleFavorite resolves numeric mid when only mblogid is known", async () 
   assert.deepEqual(calls, [{ id: "777", liked: true }]);
   assert.equal(index.get("777")?.liked, true);
   assert.equal(index.get("777")?.likeCount, 11);
+});
+
+test("findTarget and resolveGallery preview playing Live photo video elements", async () => {
+  const env = installDomEnv("/");
+  try {
+    const index = createStatusIndex();
+    const adapter = createWeiboPreviewAdapter(index);
+    const posterUrl =
+      "https://wx2.sinaimg.cn/orj360/ad691b0dgy1ijq925ps97j21401hcarl.jpg";
+    const videoUrl =
+      "https://video.weibo.com/media/play?livephoto=https%3A%2F%2Fus.sinaimg.cn%2F0016uw8Tgx08CUfOtYdx0f0f0100fmzX0k01.mov&Expires=1796650160&ssig=jAaHjObeOv&KID=unistore,video";
+    const liveVideo = new env.FakeHTMLVideoElement(videoUrl, posterUrl);
+    const placeholderImg = new env.FakeHTMLImageElement(
+      "data:image/svg+xml;utf-8,%3Csvg/%3E"
+    );
+    const picMain = new env.FakeElement({
+      className: "woo-picture-main",
+      queryResults: {
+        "img.woo-picture-img, img[class*='_focusImg_'], img[class*='_customPoster_'], video[poster]":
+          [placeholderImg, liveVideo],
+      },
+    });
+    const hoverMask = new env.FakeElement({
+      className: "woo-picture-hoverMask",
+    });
+    const post = new env.FakeElement({
+      attrs: { mid: "5373191310282199" },
+      matches: (selector) => selector.includes("article"),
+      queryResults: {
+        "img.woo-picture-img, img[class*='_focusImg_'], img[class*='_customPoster_'], video[poster]":
+          [placeholderImg, liveVideo],
+      },
+    });
+    picMain.parentElement = post;
+    liveVideo.parentElement = picMain;
+    placeholderImg.parentElement = picMain;
+    hoverMask.parentElement = picMain;
+
+    assert.equal(adapter.findTarget(liveVideo), liveVideo);
+    assert.equal(adapter.findTarget(hoverMask), liveVideo);
+    assert.equal(
+      adapter.getTargetId(liveVideo),
+      "ad691b0dgy1ijq925ps97j21401hcarl"
+    );
+
+    const gallery = await adapter.resolveGallery(
+      liveVideo,
+      new AbortController().signal
+    );
+    assert.ok(gallery);
+    assert.equal(gallery.items.length, 1);
+    assert.equal(
+      gallery.items[0].originalUrl,
+      "https://wx2.sinaimg.cn/large/ad691b0dgy1ijq925ps97j21401hcarl.jpg"
+    );
+  } finally {
+    env.restore();
+  }
 });

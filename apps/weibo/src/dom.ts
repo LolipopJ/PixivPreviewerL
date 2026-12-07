@@ -17,7 +17,7 @@ export function readImageUrl(image: HTMLImageElement) {
 
 function isAnimatedVideo(video: HTMLVideoElement) {
   return (
-    /(?:^|[?&])label=(?:gif|dynamic)_mp4(?:&|$)/i.test(
+    /(?:^|[?&])(?:label=(?:gif|dynamic)_mp4(?:&|$)|livephoto=)/i.test(
       video.currentSrc || video.src
     ) || /\.gif(?:[?#]|$)/i.test(video.poster)
   );
@@ -35,7 +35,11 @@ function isPictureTarget(element: Element): element is WeiboPictureTarget {
   if (element instanceof HTMLImageElement) {
     return readImageUrl(element) !== undefined;
   }
-  return element instanceof HTMLVideoElement && isAnimatedVideo(element);
+  return (
+    element instanceof HTMLVideoElement &&
+    isAnimatedVideo(element) &&
+    readTargetUrl(element) !== undefined
+  );
 }
 
 export function isVideoCover(container: Element) {
