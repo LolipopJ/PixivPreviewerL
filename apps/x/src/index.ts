@@ -19,7 +19,11 @@ import {
 } from "@previewer/core/settings";
 
 import { messages } from "./i18n";
-import { setTweetLike } from "./likes";
+import {
+  clickNativeLikeButton,
+  resolveNativeLikeButton,
+  setTweetLike,
+} from "./likes";
 import { mountNativeDock } from "./native-dock";
 import type { Photo } from "./photos";
 import {
@@ -84,7 +88,14 @@ function readLikeState(target: HTMLAnchorElement, id: string) {
   };
 }
 
-const preview: PreviewAdapter<HTMLAnchorElement | HTMLImageElement> = {
+interface XPreviewContext {
+  target: HTMLAnchorElement;
+}
+
+const preview: PreviewAdapter<
+  HTMLAnchorElement | HTMLImageElement,
+  XPreviewContext
+> = {
   findTarget(eventTarget) {
     if (isDirectMedia)
       return eventTarget instanceof HTMLImageElement ? eventTarget : null;
@@ -121,6 +132,7 @@ const preview: PreviewAdapter<HTMLAnchorElement | HTMLImageElement> = {
           id: link.status,
           items: gallery.photos.map((photo) => item(photo, link.status)),
           initialIndex: gallery.start,
+          context: { target },
         }
       : null;
   },
@@ -131,9 +143,29 @@ const preview: PreviewAdapter<HTMLAnchorElement | HTMLImageElement> = {
       ? { favorite: { count, favorited } }
       : null;
   },
-  async toggleFavorite({ gallery, favorite, signal }) {
+  async toggleFavorite({ gallery, context, favorite, signal }) {
     if (!tweets) return null;
     const favorited = !favorite.favorited;
+    const nativeMatch = resolveNativeLikeButton(
+      context?.target,
+      gallery.id,
+      favorite.favorited
+    );
+    if (nativeMatch?.status === "ready") {
+      await clickNativeLikeButton(nativeMatch.button, favorited, signal, {
+        page: unsafeWindow,
+      });
+      const current = context?.target
+        ? readPostTweet(context.target, gallery.id)
+        : undefined;
+      const count =
+        current?.favorited === favorited &&
+        typeof current.favorite_count === "number"
+          ? current.favorite_count
+          : Math.max(0, favorite.count + (favorited ? 1 : -1));
+      tweets.syncNative(gallery.id, favorited, count);
+      return { ...favorite, count, favorited };
+    }
     await setTweetLike(gallery.id, favorited, signal);
     const count = Math.max(0, favorite.count + (favorited ? 1 : -1));
     tweets.setLike(gallery.id, favorited, count, favorite.favorited);

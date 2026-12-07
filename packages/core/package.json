@@ -5,6 +5,7 @@
   "imports": {
     "#downloads-manager": "./src/downloads/manager.ts",
     "#i18n-messages/*": "./src/i18n/messages/*.ts",
+    "#network-interceptor": "./src/infra/network-interceptor.ts",
     "#preview-styles": "./src/preview/styles.ts",
     "#settings-store": "./src/settings/store.ts"
   },

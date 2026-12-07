@@ -113,19 +113,36 @@ export function createTweetIndex(capacity = 1_000) {
       });
     },
     /** 记录 X 原生状态；一旦偏离操作前的基线，覆盖状态即解除。 */
-    syncNative(id: string, favorited: boolean | undefined) {
+    syncNative(
+      id: string,
+      favorited: boolean | undefined,
+      favoriteCount?: number
+    ) {
       const existing = index.get(id);
       if (!existing || favorited === undefined) return;
       if (existing.likeOverride) {
         if (favorited === existing.likeBase) return;
-        const next = { ...existing, favorited };
+        const next = {
+          ...existing,
+          favorited,
+          ...(favoriteCount !== undefined ? { favoriteCount } : {}),
+        };
         delete next.likeOverride;
         delete next.likeBase;
         index.set(id, next);
         return;
       }
-      if (favorited !== existing.favorited)
-        index.set(id, { ...existing, favorited });
+      if (
+        favorited !== existing.favorited ||
+        (favoriteCount !== undefined &&
+          favoriteCount !== existing.favoriteCount)
+      ) {
+        index.set(id, {
+          ...existing,
+          favorited,
+          ...(favoriteCount !== undefined ? { favoriteCount } : {}),
+        });
+      }
     },
     add(payload: unknown) {
       const pending = [payload];

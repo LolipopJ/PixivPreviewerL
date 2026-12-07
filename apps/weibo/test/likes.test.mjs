@@ -22,7 +22,229 @@ globalThis.fetch = async (url, options) => {
   return nextResponse(url, options);
 };
 
-const { setStatusLike } = await import("../src/likes.ts");
+const {
+  clickNativeLikeButton,
+  isWeiboLikeMutationUrl,
+  readWeiboLikeButtonState,
+  resolveNativeLikeButton,
+  setStatusLike,
+} = await import("../src/likes.ts");
+
+class FakeElement {
+  constructor(tagName, attrs = {}, children = []) {
+    this.tagName = tagName.toUpperCase();
+    this.attrs = new Map(Object.entries(attrs));
+    this.children = [];
+    this.parentElement = null;
+    this.isConnected = true;
+    this.disabled = false;
+    this.onClick = null;
+    this.observers = new Set();
+    for (const child of children) this.append(child);
+  }
+
+  get className() {
+    return this.getAttribute("class") ?? "";
+  }
+
+  get href() {
+    const raw = this.getAttribute("href");
+    if (!raw) return "";
+    try {
+      return new URL(raw, "https://weibo.com").href;
+    } catch {
+      return raw;
+    }
+  }
+
+  append(child) {
+    child.parentElement = this;
+    this.children.push(child);
+    return child;
+  }
+
+  getAttribute(name) {
+    return this.attrs.has(name) ? this.attrs.get(name) : null;
+  }
+
+  setAttribute(name, value) {
+    this.attrs.set(name, String(value));
+    for (let node = this; node; node = node.parentElement) {
+      for (const callback of node.observers) callback();
+    }
+  }
+
+  click() {
+    this.onClick?.();
+  }
+
+  hasClass(name) {
+    return this.className.split(/\s+/).includes(name);
+  }
+
+  contains(other) {
+    for (let node = other; node; node = node.parentElement) {
+      if (node === this) return true;
+    }
+    return false;
+  }
+
+  matches(selector) {
+    return selector.split(",").some((raw) => {
+      const part = raw.trim();
+      if (part === "article") return this.tagName === "ARTICLE";
+      if (part === "[action-type='feed_list_item']") {
+        return this.getAttribute("action-type") === "feed_list_item";
+      }
+      if (part === ".vue-feed-item") return this.hasClass("vue-feed-item");
+      if (part === ".retweet") return this.hasClass("retweet");
+      if (part === "[class*='_retweet_']") {
+        return this.className.includes("_retweet_");
+      }
+      if (part === ".item1 .con1") {
+        return (
+          this.hasClass("con1") &&
+          Boolean(this.parentElement?.closest(".item1"))
+        );
+      }
+      if (part === ".item1") return this.hasClass("item1");
+      if (part === '[class*="_album_"]') {
+        return this.className.includes("_album_");
+      }
+      if (part === ".woo-picture-main")
+        return this.hasClass("woo-picture-main");
+      if (part === "[mid]") return this.attrs.has("mid");
+      if (part === "[data-mid]") return this.attrs.has("data-mid");
+      if (part === "a[href]") {
+        return this.tagName === "A" && this.attrs.has("href");
+      }
+      if (part === "button") return this.tagName === "BUTTON";
+      if (part === ".woo-like-main") return this.hasClass("woo-like-main");
+      if (part === ".woo-like-liked") return this.hasClass("woo-like-liked");
+      if (part === ".woo-like-an") return this.hasClass("woo-like-an");
+      if (part === ".woo-font--liked") return this.hasClass("woo-font--liked");
+      if (part === ".woo-like-iconWrap") {
+        return this.hasClass("woo-like-iconWrap");
+      }
+      if (part === "[class]") return this.attrs.has("class");
+      if (part === "use") return this.tagName === "USE";
+      if (part === "svg") return this.tagName === "SVG";
+      if (part === "svg path") {
+        return (
+          this.tagName === "PATH" && Boolean(this.parentElement?.closest("svg"))
+        );
+      }
+      return false;
+    });
+  }
+
+  closest(selector) {
+    for (let node = this; node; node = node.parentElement) {
+      if (node.matches(selector)) return node;
+    }
+    return null;
+  }
+
+  querySelectorAll(selector) {
+    const results = [];
+    const visit = (node) => {
+      for (const child of node.children) {
+        if (child.matches(selector)) results.push(child);
+        visit(child);
+      }
+    };
+    visit(this);
+    return results;
+  }
+
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+}
+
+function setSubtreeConnected(node, connected) {
+  node.isConnected = connected;
+  for (const child of node.children) setSubtreeConnected(child, connected);
+}
+
+function createLikeButton({ liked = false } = {}) {
+  return new FakeElement(
+    "button",
+    {
+      class: liked ? "woo-like-main woo-like-liked" : "woo-like-main",
+      title: liked ? "取消赞" : "赞",
+    },
+    [new FakeElement("span", { class: "woo-like-iconWrap" })]
+  );
+}
+
+function createFeedPost({
+  mid = "5373191310282100",
+  liked = false,
+  includeButton = true,
+  retweetMid,
+  retweetButtonKind = "none",
+} = {}) {
+  const article = new FakeElement("article", { mid });
+  const img = article.append(
+    new FakeElement("img", { class: "woo-picture-img" })
+  );
+
+  let retweetImg = null;
+  let retweetButton = null;
+  if (retweetMid) {
+    const retweet = article.append(
+      new FakeElement("div", { class: "retweet", mid: retweetMid })
+    );
+    retweetImg = retweet.append(
+      new FakeElement("img", { class: "woo-picture-img" })
+    );
+    if (retweetButtonKind === "link") {
+      retweet.append(
+        new FakeElement("a", {
+          href: `/123/${retweetMid}`,
+          class: "woo-like-main",
+        })
+      );
+    } else if (retweetButtonKind === "button") {
+      retweetButton = retweet.append(createLikeButton({ liked: false }));
+    }
+  }
+
+  let button = null;
+  if (includeButton) {
+    button = article.append(createLikeButton({ liked }));
+  }
+  return { article, img, button, retweetImg, retweetButton };
+}
+
+function createFakePage(fetchImpl) {
+  return {
+    fetch: fetchImpl,
+    XMLHttpRequest: class {
+      addEventListener() {}
+      send() {}
+    },
+  };
+}
+
+function createJsonResponse(payload, url) {
+  return {
+    url,
+    headers: {
+      get(name) {
+        return name.toLowerCase() === "content-type"
+          ? "application/json; charset=utf-8"
+          : null;
+      },
+    },
+    clone() {
+      return {
+        json: async () => payload,
+      };
+    },
+  };
+}
 
 test("likes and unlikes post form data to the matching Weibo AJAX endpoint", async () => {
   calls.length = 0;
@@ -98,4 +320,279 @@ test("rejects non-numeric ids, missing XSRF token, HTTP failures, and unconfirme
   } finally {
     globalThis.document.cookie = originalCookie;
   }
+});
+
+test("isWeiboLikeMutationUrl matches setLike and cancelLike on weibo.com", () => {
+  assert.equal(
+    isWeiboLikeMutationUrl(
+      "https://weibo.com/ajax/statuses/setLike",
+      "setLike"
+    ),
+    true
+  );
+  assert.equal(
+    isWeiboLikeMutationUrl("/ajax/statuses/cancelLike", "cancelLike"),
+    true
+  );
+  assert.equal(
+    isWeiboLikeMutationUrl(
+      "https://evil.example/ajax/statuses/setLike",
+      "setLike"
+    ),
+    false
+  );
+});
+
+test("resolveNativeLikeButton matches regular posts, isolates retweets, excludes album/comment/missing/disconnected/disabled, and detects conflicts", () => {
+  const regular = createFeedPost({ mid: "5373191310282100", liked: false });
+  assert.deepEqual(
+    resolveNativeLikeButton(regular.img, "5373191310282100", false),
+    { status: "ready", button: regular.button, favorited: false }
+  );
+  assert.deepEqual(
+    resolveNativeLikeButton(regular.img, "5373191310282100", true),
+    { status: "conflict", button: regular.button, favorited: false }
+  );
+
+  // Retweet without own button or with only <a> link must NEVER resolve to outer post button
+  const retweetLinkOnly = createFeedPost({
+    mid: "1000001",
+    retweetMid: "2000002",
+    retweetButtonKind: "link",
+  });
+  assert.equal(
+    resolveNativeLikeButton(retweetLinkOnly.retweetImg, "2000002", false),
+    null
+  );
+  assert.equal(
+    resolveNativeLikeButton(retweetLinkOnly.retweetImg, "1000001", false),
+    null
+  );
+
+  // Retweet with its own explicit <button> resolves only inside retweet scope
+  const retweetWithBtn = createFeedPost({
+    mid: "1000001",
+    retweetMid: "2000002",
+    retweetButtonKind: "button",
+  });
+  assert.deepEqual(
+    resolveNativeLikeButton(retweetWithBtn.retweetImg, "2000002", false),
+    { status: "ready", button: retweetWithBtn.retweetButton, favorited: false }
+  );
+
+  // Album grid & comment area must return null
+  const album = new FakeElement("div", { class: "_album_123" });
+  const albumPost = album.append(createFeedPost({ mid: "3000003" }).article);
+  const albumImg = albumPost.querySelector("img") ?? albumPost.children[0];
+  assert.equal(resolveNativeLikeButton(albumImg, "3000003", false), null);
+
+  const commentPost = new FakeElement("article", { mid: "4000004" });
+  const item1 = commentPost.append(new FakeElement("div", { class: "item1" }));
+  const con1 = item1.append(new FakeElement("div", { class: "con1" }));
+  const commentImg = con1.append(new FakeElement("img"));
+  commentPost.append(createLikeButton());
+  assert.equal(resolveNativeLikeButton(commentImg, "4000004", false), null);
+
+  // Missing button / disconnected / disabled
+  const noBtn = createFeedPost({ mid: "5000005", includeButton: false });
+  assert.equal(resolveNativeLikeButton(noBtn.img, "5000005", false), null);
+
+  const disconnected = createFeedPost({ mid: "6000006" });
+  setSubtreeConnected(disconnected.article, false);
+  assert.equal(
+    resolveNativeLikeButton(disconnected.img, "6000006", false),
+    null
+  );
+
+  const disabled = createFeedPost({ mid: "7000007" });
+  disabled.button.disabled = true;
+  assert.equal(resolveNativeLikeButton(disabled.img, "7000007", false), null);
+});
+
+test("clickNativeLikeButton resolves on ok === 1 and rejects on error, rollback, timeout, and abort", async () => {
+  const previousObserver = globalThis.MutationObserver;
+  globalThis.MutationObserver = class {
+    constructor(callback) {
+      this.callback = callback;
+      this.target = null;
+    }
+    observe(target) {
+      this.target = target;
+      target.observers.add(this.callback);
+    }
+    disconnect() {
+      this.target?.observers.delete(this.callback);
+    }
+  };
+
+  try {
+    // Success like & cancelLike
+    const { button } = createFeedPost({ mid: "8000001", liked: false });
+    const okPage = createFakePage(async (url) =>
+      createJsonResponse({ ok: 1 }, url)
+    );
+    button.onClick = () => {
+      button.setAttribute("class", "woo-like-main woo-like-liked");
+      button.setAttribute("title", "取消赞");
+      void okPage.fetch("https://weibo.com/ajax/statuses/setLike", {
+        method: "POST",
+      });
+    };
+    await clickNativeLikeButton(button, true, new AbortController().signal, {
+      page: okPage,
+      timeoutMs: 300,
+    });
+
+    button.onClick = () => {
+      button.setAttribute("class", "woo-like-main");
+      button.setAttribute("title", "赞");
+      void okPage.fetch("https://weibo.com/ajax/statuses/cancelLike", {
+        method: "POST",
+      });
+    };
+    await clickNativeLikeButton(button, false, new AbortController().signal, {
+      page: okPage,
+      timeoutMs: 300,
+    });
+
+    // Error response (ok !== 1)
+    const errPost = createFeedPost({ mid: "8000002", liked: false });
+    const errPage = createFakePage(async (url) =>
+      createJsonResponse({ ok: 0, msg: "too fast" }, url)
+    );
+    errPost.button.onClick = () => {
+      void errPage.fetch("https://weibo.com/ajax/statuses/setLike");
+    };
+    await assert.rejects(
+      () =>
+        clickNativeLikeButton(
+          errPost.button,
+          true,
+          new AbortController().signal,
+          { page: errPage, timeoutMs: 300 }
+        ),
+      /setLike failed: too fast/
+    );
+
+    // Rollback
+    const rollbackPost = createFeedPost({ mid: "8000003", liked: false });
+    const idlePage = createFakePage(async (url) =>
+      createJsonResponse({ ok: 1 }, url)
+    );
+    rollbackPost.button.onClick = () => {
+      rollbackPost.button.setAttribute("class", "woo-like-main woo-like-liked");
+      rollbackPost.button.setAttribute("title", "取消赞");
+      setTimeout(() => {
+        rollbackPost.button.setAttribute("class", "woo-like-main");
+        rollbackPost.button.setAttribute("title", "赞");
+      }, 10);
+    };
+    await assert.rejects(
+      () =>
+        clickNativeLikeButton(
+          rollbackPost.button,
+          true,
+          new AbortController().signal,
+          { page: idlePage, timeoutMs: 300 }
+        ),
+      /setLike rolled back on the page\./
+    );
+
+    // Timeout
+    const timeoutPost = createFeedPost({ mid: "8000004", liked: false });
+    await assert.rejects(
+      () =>
+        clickNativeLikeButton(
+          timeoutPost.button,
+          true,
+          new AbortController().signal,
+          { page: idlePage, timeoutMs: 35 }
+        ),
+      /setLike timed out\./
+    );
+
+    // Abort
+    const abortPost = createFeedPost({ mid: "8000005", liked: false });
+    const controller = new AbortController();
+    abortPost.button.onClick = () => {
+      setTimeout(() => controller.abort(new Error("preview dismissed")), 10);
+    };
+    await assert.rejects(
+      () =>
+        clickNativeLikeButton(abortPost.button, true, controller.signal, {
+          page: idlePage,
+          timeoutMs: 300,
+        }),
+      /preview dismissed/
+    );
+  } finally {
+    globalThis.MutationObserver = previousObserver;
+  }
+});
+
+test("readWeiboLikeButtonState recognizes liked buttons even when title stays 赞", () => {
+  // 1. Static title="赞" with .woo-like-liked class
+  const withClass = new FakeElement(
+    "button",
+    { class: "woo-like-main woo-like-liked", title: "赞" },
+    [new FakeElement("span", { class: "woo-like-iconWrap" })]
+  );
+  assert.equal(readWeiboLikeButtonState(withClass), true);
+
+  // 2. Static title="赞" with SVG <use xlink:href="#woo_svg_liked">
+  const withSvgUse = new FakeElement(
+    "button",
+    { class: "woo-like-main", title: "赞" },
+    [
+      new FakeElement("span", { class: "woo-like-iconWrap" }, [
+        new FakeElement("svg", {}, [
+          new FakeElement("use", { "xlink:href": "#woo_svg_liked" }),
+        ]),
+      ]),
+    ]
+  );
+  assert.equal(readWeiboLikeButtonState(withSvgUse), true);
+
+  // 3. Static title="赞" with .woo-like-an on iconWrap
+  const withAnimClass = new FakeElement(
+    "button",
+    { class: "woo-like-main", title: "赞" },
+    [new FakeElement("span", { class: "woo-like-iconWrap woo-like-an" })]
+  );
+  assert.equal(readWeiboLikeButtonState(withAnimClass), true);
+
+  // 4. Static title="赞" with liked class on parent wrapper
+  const wrapper = new FakeElement("div", {
+    class: "toolbar_likebox_abc _liked_xyz",
+  });
+  const childBtn = wrapper.append(
+    new FakeElement("button", { class: "woo-like-main", title: "赞" })
+  );
+  assert.equal(readWeiboLikeButtonState(childBtn), true);
+
+  // 5. Static title="赞" with Weibo brand orange/red color on icon
+  const withColor = new FakeElement(
+    "button",
+    { class: "woo-like-main", title: "赞" },
+    [
+      new FakeElement("span", { class: "woo-like-iconWrap" }, [
+        new FakeElement("svg", { color: "rgb(255, 130, 0)" }),
+      ]),
+    ]
+  );
+  assert.equal(readWeiboLikeButtonState(withColor), true);
+
+  // 6. Unliked button with #woo_svg_like stays false
+  const unlikedSvg = new FakeElement(
+    "button",
+    { class: "woo-like-main", title: "赞" },
+    [
+      new FakeElement("span", { class: "woo-like-iconWrap" }, [
+        new FakeElement("svg", {}, [
+          new FakeElement("use", { "xlink:href": "#woo_svg_like" }),
+        ]),
+      ]),
+    ]
+  );
+  assert.equal(readWeiboLikeButtonState(unlikedSvg), false);
 });

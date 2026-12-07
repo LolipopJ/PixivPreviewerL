@@ -18,13 +18,18 @@ import {
   pictureImageSelector,
   readTargetUrl,
 } from "#dom";
-import { setStatusLike } from "#likes";
+import {
+  clickNativeLikeButton,
+  resolveNativeLikeButton,
+  setStatusLike,
+} from "#likes";
 import { renderLivePhoto } from "#live-photo";
 import type { WeiboPicture, WeiboStatusRecord } from "#media";
 import { pictureFilename, pictureId } from "#media";
 import type { StatusIndex } from "#status-index";
 
 export interface WeiboPreviewContext {
+  target?: WeiboPictureTarget;
   statusId?: string;
   record?: WeiboStatusRecord;
   pictures: WeiboPicture[];
@@ -124,6 +129,7 @@ function buildGallery(
     })),
     initialIndex,
     context: {
+      target,
       statusId: statusId ?? record?.id,
       record,
       pictures,
@@ -244,8 +250,17 @@ export function createWeiboPreviewAdapter(
       if (!mid || signal.aborted) return null;
 
       const liked = !favorite.favorited;
-      const setLike = options.setLike ?? setStatusLike;
-      await setLike(mid, liked, signal);
+      const nativeMatch = resolveNativeLikeButton(
+        context?.target,
+        [mid, record?.id, record?.mblogid, context?.statusId],
+        favorite.favorited
+      );
+      if (nativeMatch?.status === "ready") {
+        await clickNativeLikeButton(nativeMatch.button, liked, signal);
+      } else {
+        const setLike = options.setLike ?? setStatusLike;
+        await setLike(mid, liked, signal);
+      }
       const count = Math.max(0, favorite.count + (liked ? 1 : -1));
       index.setLike(record?.id ?? mid, liked, count);
       return { ...favorite, count, favorited: liked };

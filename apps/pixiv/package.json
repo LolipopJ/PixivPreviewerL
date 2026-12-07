@@ -6,7 +6,8 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint src scripts tsdown.config.ts",
+    "lint": "eslint src test scripts tsdown.config.ts",
+    "test": "node --test",
     "verify:regression": "node scripts/run-regression.mjs"
   },
   "repository": {

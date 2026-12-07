@@ -22,7 +22,7 @@ XPreviewer adds hover previews for X photos: open a post's original gallery, lik
 - **Original gallery.** Hover over a post photo to open the post's original gallery starting at the photo you hovered.
 - **One-handed mode.** Hold `Ctrl`/`Command` or long-press the primary mouse button to keep the preview open. Turn pages with the wheel anywhere on the page, the arrow keys, or a click on the preview. Press `Esc` or click outside the preview to exit.
 - **Retry on failure.** If a gallery page fails to load, the preview keeps the previous photo and shows a retry button.
-- **Likes.** The preview shows the post's current like count and your like state. Click the like count to like or unlike the post.
+- **Likes.** The preview shows the post's current like count and your like state. Click the like count to like or unlike the post; when the post's native like button is available on the page, it clicks that button so X's own icon and count stay in sync, and falls back to the direct API on `/media` grids or quoted posts.
 - **Remembered page.** On a profile's `/media` page, the preview remembers the last page you viewed for each post. Other pages start at the photo you hovered.
 - **Hide liked posts.** On a profile's `/media` page, click **Hide liked posts** to hide currently loaded liked posts. Click it again after scrolling to filter newly loaded posts.
 - **Cross-tab downloads.** The preview download button saves the selected original, including while it loads. The **Downloads** button in the bottom-right toolbar opens the cross-tab list with progress, cancellation, and retries. Each record shows a thumbnail you can hover to preview the larger image, and downloads, including **Retry all**, run up to five at a time.

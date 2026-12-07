@@ -29,7 +29,13 @@ import {
   type GetIllustPagesResponse,
   getIllustrationDetailsWithCache,
 } from "../services";
-import { subscribeBookmark, toggleBookmark } from "../services/bookmark";
+import {
+  clickNativeBookmarkButton,
+  resolveNativeBookmarkButton,
+  subscribeBookmark,
+  syncNativeBookmark,
+  toggleBookmark,
+} from "../services/bookmark";
 import type { IllustrationDetails } from "../types";
 import {
   applyArtworkLinkBlank,
@@ -134,6 +140,7 @@ function isUgoiraArtwork({ type, tags }: IllustrationDetails) {
 }
 
 interface PixivGalleryContext {
+  target: HTMLAnchorElement;
   details: Promise<IllustrationDetails | null>;
   resolved?: IllustrationDetails;
 }
@@ -270,6 +277,7 @@ pixiv-icon[name="24/Play"] {
       if (directUgoira && !getSettings().enableAnimePreview) return null;
 
       const context: PixivGalleryContext = {
+        target,
         details: getIllustrationDetailsWithCache(illustId, {
           maxStale: getSettings().previewDetailsMaxStaleMs,
         }).catch((error) => {
@@ -346,7 +354,26 @@ pixiv-icon[name="24/Play"] {
       const details = context?.resolved ?? (await context?.details);
       if (!details) return null;
       signal.throwIfAborted();
+      const currentlyBookmarked = Boolean(details.bookmarkId);
+      const nextBookmarked = !currentlyBookmarked;
       try {
+        const nativeMatch = resolveNativeBookmarkButton(
+          context?.target,
+          details.id,
+          currentlyBookmarked
+        );
+        if (nativeMatch?.status === "ready") {
+          const nextBookmarkId = await clickNativeBookmarkButton(
+            nativeMatch.button,
+            nextBookmarked,
+            signal,
+            { page: unsafeWindow }
+          );
+          return applyBookmark(
+            details,
+            syncNativeBookmark(details.id, nextBookmarkId)
+          );
+        }
         return applyBookmark(
           details,
           await toggleBookmark(details.id, details.bookmarkId)

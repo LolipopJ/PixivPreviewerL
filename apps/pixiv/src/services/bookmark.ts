@@ -1,35 +1,29 @@
 import { deleteCachedIllustrationDetails } from "../databases";
 import Texts from "../i18n";
 import type { RequestResponse } from "../types";
+import {
+  clickNativeBookmarkButton as clickNativeBookmark,
+  type NativeBookmarkClickOptions,
+  readPixivSession,
+} from "./native-bookmark";
 import request from "./request";
+
+export {
+  confirmPixivBookmarkPayload,
+  isBookmarkMutationUrl,
+  type NativeBookmarkButtonMatch,
+  type NativeBookmarkClickOptions,
+  type PixivSession,
+  readPixivBookmarkButtonState,
+  readPixivSession,
+  resolveNativeBookmarkButton,
+} from "./native-bookmark";
 
 const postBookmark = async <T>(
   action: "add" | "delete",
   data: string | URLSearchParams
 ) => {
-  const rawPageData = document.getElementById("__NEXT_DATA__")?.textContent;
-  const pageData = rawPageData
-    ? (JSON.parse(rawPageData) as {
-        props?: {
-          pageProps?: {
-            isLoggedIn?: boolean;
-            serverSerializedPreloadedState?: string;
-            gaUserData?: { userId?: string | number };
-          };
-        };
-      })
-    : undefined;
-  const props = pageData?.props?.pageProps;
-  if (!props?.isLoggedIn || !props.serverSerializedPreloadedState) {
-    throw new Error(Texts.sort_bookmarkSignIn);
-  }
-
-  // 仅对 Pixiv 原生收藏请求使用页面已有的防跨站请求伪造令牌。
-  const state = JSON.parse(props.serverSerializedPreloadedState) as {
-    api?: { token?: string };
-  };
-  const token = state.api?.token;
-  if (!token) throw new Error(Texts.sort_bookmarkSignIn);
+  const session = readPixivSession(Texts.sort_bookmarkSignIn);
 
   const response = await request({
     url: `/ajax/illusts/bookmarks/${action}`,
@@ -39,10 +33,8 @@ const postBookmark = async <T>(
         typeof data === "string"
           ? "application/json"
           : "application/x-www-form-urlencoded;charset=UTF-8",
-      "x-csrf-token": token,
-      ...(props.gaUserData?.userId
-        ? { "x-user-id": String(props.gaUserData.userId) }
-        : {}),
+      "x-csrf-token": session.token,
+      ...(session.userId ? { "x-user-id": session.userId } : {}),
     },
     data: data.toString(),
   });
@@ -69,6 +61,18 @@ export const deleteBookmark = async (bookmarkId: string) => {
     new URLSearchParams({ bookmark_id: bookmarkId })
   );
 };
+
+export const clickNativeBookmarkButton = (
+  button: HTMLElement,
+  favorited: boolean,
+  signal: AbortSignal,
+  options: NativeBookmarkClickOptions = {}
+) =>
+  clickNativeBookmark(button, favorited, signal, {
+    signInMessage: Texts.sort_bookmarkSignIn,
+    unconfirmedMessage: Texts.sort_bookmarkUnconfirmed,
+    ...options,
+  });
 
 type BookmarkListener = (bookmarkId: string | undefined) => void;
 
@@ -124,6 +128,19 @@ export const clearKnownBookmark = (illustId: string) => {
   knownBookmarks.delete(illustId);
 };
 
+/** 同步原生按钮代理点击或直调接口后的收藏状态，失效详情缓存并通知订阅者。 */
+export const syncNativeBookmark = (
+  illustId: string,
+  nextBookmarkId: string | undefined
+) => {
+  const next = nextBookmarkId || undefined;
+  bookmarkVersion += 1;
+  knownBookmarks.set(illustId, { bookmarkId: next, version: bookmarkVersion });
+  void deleteCachedIllustrationDetails([illustId]);
+  for (const listener of listeners.get(illustId) ?? []) listener(next);
+  return next;
+};
+
 /** 切换作品收藏，成功后让缓存的详情失效并通知所有订阅者。 */
 export const toggleBookmark = async (
   illustId: string,
@@ -135,9 +152,5 @@ export const toggleBookmark = async (
   } else {
     next = await addBookmark(illustId);
   }
-  bookmarkVersion += 1;
-  knownBookmarks.set(illustId, { bookmarkId: next, version: bookmarkVersion });
-  void deleteCachedIllustrationDetails([illustId]);
-  for (const listener of listeners.get(illustId) ?? []) listener(next);
-  return next;
+  return syncNativeBookmark(illustId, next);
 };
