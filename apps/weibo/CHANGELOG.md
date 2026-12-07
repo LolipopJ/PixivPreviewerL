@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2026.1207.0] - 2026-12-07
+
 ### Added
 
 - Like or unlike the original Weibo post directly by clicking the like badge in the hover preview.
@@ -37,6 +39,7 @@
 
 - Open previews for animated GIF and Live tiles whose visible image is a custom poster instead of a static thumbnail, including GIFs that Weibo plays as a `gif_mp4` video, and keep a GIF's animated variant when the status payload provides one.
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1206.0...master
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1207.0...master
+[2026.1207.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1206.0...v2026.1207.0
 [2026.1206.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1204.0...v2026.1206.0
 [2026.1204.0]: https://github.com/LolipopJ/PixivPreviewerL/releases/tag/v2026.1204.0

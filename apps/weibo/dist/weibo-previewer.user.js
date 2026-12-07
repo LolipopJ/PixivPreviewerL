@@ -8,7 +8,7 @@
 // @name:de             Weibo Previewer
 // @name:fr             Weibo Previewer
 // @namespace           https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/weibo
-// @version             2026.1206.0
+// @version             2026.1207.0
 // @description         Hover to preview and download original photos on Weibo.
 // @description:zh-CN   悬浮预览并下载微博原图。
 // @description:zh-TW   懸浮預覽並下載微博原圖。
@@ -4037,10 +4037,30 @@ function hasMedia(node) {
 	const items = object(node.mix_media_info)?.items;
 	return Array.isArray(node.pic_ids) && node.pic_ids.length > 0 || Array.isArray(node.pics) && node.pics.length > 0 || Array.isArray(items) && items.length > 0;
 }
-function mediaSource(node, depth = 0) {
-	if (hasMedia(node) || depth > 2) return node;
-	const retweeted = object(node.retweeted_status);
-	return retweeted ? mediaSource(retweeted, depth + 1) : node;
+function statusIds(node) {
+	return {
+		mid: text(node.mid) ?? text(node.idstr),
+		mblogid: text(node.mblogid)
+	};
+}
+function resolveMediaSource(node) {
+	const outerAliases = [];
+	let current = node;
+	for (let depth = 0; depth <= 2; depth += 1) {
+		if (hasMedia(current)) break;
+		const retweeted = object(current.retweeted_status);
+		if (!retweeted) break;
+		const nextIds = statusIds(retweeted);
+		if (!nextIds.mid && !nextIds.mblogid && !hasMedia(retweeted)) break;
+		const currentIds = statusIds(current);
+		if (currentIds.mid) outerAliases.push(currentIds.mid);
+		if (currentIds.mblogid) outerAliases.push(currentIds.mblogid);
+		current = retweeted;
+	}
+	return {
+		source: current,
+		outerAliases
+	};
 }
 function looksLikeStatus(node) {
 	return hasMedia(node) || object(node.pic_infos) !== void 0 || object(node.page_info) !== void 0 || object(node.retweeted_status) !== void 0 || typeof node.text === "string" || typeof node.text_raw === "string" || typeof node.attitudes_count === "number" || typeof node.attitudes_status === "number";
@@ -4058,17 +4078,25 @@ function hasVideoContent(node) {
 	});
 }
 function parseStatus(node) {
-	const mid = text(node.mid) ?? text(node.idstr);
-	const mblogid = text(node.mblogid);
-	if (!mid && !mblogid || !looksLikeStatus(node)) return;
-	const user = object(node.user);
+	const outerIds = statusIds(node);
+	if (!outerIds.mid && !outerIds.mblogid || !looksLikeStatus(node)) return;
+	const { source, outerAliases } = resolveMediaSource(node);
+	const sourceIds = statusIds(source);
+	const mid = sourceIds.mid ?? (source === node ? outerIds.mid : void 0);
+	const mblogid = sourceIds.mblogid ?? (source === node ? outerIds.mblogid : void 0);
+	const id = mid ?? mblogid ?? outerIds.mid ?? outerIds.mblogid;
+	const user = object(source.user);
 	const uid = text(user?.idstr) ?? text(user?.id);
-	const source = mediaSource(node);
 	const pictures = parsePictures(source);
-	const liking = readLiked(node);
-	const likeCount = number(node.attitudes_count);
-	const id = mid ?? mblogid;
+	const liking = readLiked(source);
+	const likeCount = number(source.attitudes_count);
 	const link = uid && mblogid ? `https://weibo.com/${uid}/${mblogid}` : `https://weibo.com/detail/${id}`;
+	const ownKeys = /* @__PURE__ */ new Set([
+		id,
+		mid,
+		mblogid
+	]);
+	const aliases = Array.from(new Set(outerAliases)).filter((alias) => !ownKeys.has(alias));
 	return {
 		id,
 		...mid ? { mid } : {},
@@ -4078,6 +4106,7 @@ function parseStatus(node) {
 		...liking === void 0 ? {} : { liked: liking },
 		...likeCount === void 0 ? {} : { likeCount },
 		pictures,
+		...aliases.length ? { aliases } : {},
 		...pictures.length === 0 && hasVideoContent(source) ? { video: true } : {},
 		complete: source !== node || object(source.pic_infos) !== void 0 || object(source.page_info) !== void 0 || Array.isArray(source.pics) || object(source.mix_media_info) !== void 0
 	};
@@ -4112,13 +4141,14 @@ const pictureImageSelector = "img.woo-picture-img, img[class*='_focusImg_'], img
 const pictureTargetSelector = `${pictureImageSelector}, video[poster]`;
 const pictureContainerSelector = ".woo-picture-main";
 const postSelector = "article, [action-type='feed_list_item'], .vue-feed-item";
+const retweetSelector = ".retweet, [class*='_retweet_']";
 const commentSelector = ".item1 .con1";
 function readImageUrl(image) {
 	const url = normalizeImageUrl(image.currentSrc || image.src);
 	return url ? toLargeImageUrl(url) : void 0;
 }
 function isAnimatedVideo(video) {
-	return /(?:^|[?&])label=(?:gif|dynamic)_mp4(?:&|$)/i.test(video.currentSrc || video.src) || /\.gif(?:[?#]|$)/i.test(video.poster);
+	return /(?:^|[?&])(?:label=(?:gif|dynamic)_mp4(?:&|$)|livephoto=)/i.test(video.currentSrc || video.src) || /\.gif(?:[?#]|$)/i.test(video.poster);
 }
 function readTargetUrl(target) {
 	if (target instanceof HTMLVideoElement) {
@@ -4129,7 +4159,7 @@ function readTargetUrl(target) {
 }
 function isPictureTarget(element) {
 	if (element instanceof HTMLImageElement) return readImageUrl(element) !== void 0;
-	return element instanceof HTMLVideoElement && isAnimatedVideo(element);
+	return element instanceof HTMLVideoElement && isAnimatedVideo(element) && readTargetUrl(element) !== void 0;
 }
 function isVideoCover(container) {
 	return Boolean(container.querySelector("[class*=\"_videotime_\"], [class*=\"_videobox_\"], [class*=\"woo-picture-video\"], .woo-font--play"));
@@ -4142,17 +4172,36 @@ function findPictureTarget(eventTarget) {
 	if (direct && isPictureTarget(direct)) return direct;
 	return Array.from(container.querySelectorAll(pictureTargetSelector)).find(isPictureTarget);
 }
-function findStatusKey(element) {
-	const holder = element.closest("[mid], [data-mid]");
+function readStatusAttribute$1(holder) {
 	const attribute = holder?.getAttribute("mid") ?? holder?.getAttribute("data-mid");
-	if (attribute && /^[A-Za-z0-9]+$/.test(attribute)) return attribute;
-	const scope = element.closest("article") ?? element.closest(pictureContainerSelector) ?? element;
-	const candidates = [element.closest("a[href]"), ...scope.querySelectorAll("a[href]")];
+	return attribute && /^[A-Za-z0-9]+$/.test(attribute) ? attribute : void 0;
+}
+function readStatusLink(scope, direct) {
+	const candidates = [direct ?? null, ...scope.querySelectorAll("a[href]")];
 	for (const link of candidates) {
 		if (!link) continue;
 		const match = /weibo\.com\/(?:u\/)?\d+\/([A-Za-z0-9]+)/.exec(link.href) ?? /weibo\.com\/(?:detail|status)\/([A-Za-z0-9]+)/.exec(link.href);
 		if (match) return match[1];
 	}
+}
+function findRetweetScope(element) {
+	return element.closest(retweetSelector);
+}
+function findStatusKey(element) {
+	const retweet = findRetweetScope(element);
+	const holder = element.closest("[mid], [data-mid]");
+	if (holder && (!retweet || retweet.contains(holder))) {
+		const attribute = readStatusAttribute$1(holder);
+		if (attribute) return attribute;
+	}
+	const directLink = element.closest("a[href]");
+	if (retweet) {
+		const retweetKey = readStatusLink(retweet, directLink);
+		if (retweetKey) return retweetKey;
+	}
+	const fallbackAttribute = readStatusAttribute$1(holder);
+	if (fallbackAttribute) return fallbackAttribute;
+	return readStatusLink(element.closest("article") ?? element.closest(pictureContainerSelector) ?? element, directLink);
 }
 function findPostScope(element) {
 	return element.closest(postSelector);
@@ -4172,7 +4221,7 @@ function hasFeedSurface(scope = document) {
 }
 function findGalleryScope(image, album) {
 	if (album) return document;
-	return findCommentScope(image) ?? findPostScope(image) ?? image.closest(pictureContainerSelector)?.parentElement ?? document;
+	return findCommentScope(image) ?? findRetweetScope(image) ?? findPostScope(image) ?? image.closest(pictureContainerSelector)?.parentElement ?? document;
 }
 function collectPostImages(image, album) {
 	if (album) return [image];
@@ -4350,6 +4399,479 @@ function mountNativeDock(dock, doc = document) {
 	};
 }
 
+// ../../packages/core/src/infra/network-interceptor.ts
+const subscribersByPage = /* @__PURE__ */ new WeakMap();
+function jsonType(contentType) {
+	return /[/+]json$/i.test(contentType?.split(";")[0].trim() ?? "");
+}
+function matching(subscribers, url) {
+	return Array.from(subscribers).filter(({ matches }) => {
+		try {
+			return matches(url);
+		} catch {
+			return false;
+		}
+	});
+}
+async function dispatch(subscribers, data, url) {
+	await Promise.allSettled(subscribers.map(async ({ consume }) => consume(data, url)));
+}
+function install(page, subscribers) {
+	const fetch = page.fetch;
+	page.fetch = function(...args) {
+		const result = Reflect.apply(fetch, this, args);
+		result.then(async (response) => {
+			if (!jsonType(response.headers.get("content-type"))) return;
+			const input = args[0];
+			const url = response.url || (typeof input === "object" && "url" in input ? input.url : String(input));
+			const receivers = matching(subscribers, url);
+			if (receivers.length) await dispatch(receivers, await response.clone().json(), url);
+		}).catch(() => {});
+		return result;
+	};
+	const prototype = page.XMLHttpRequest.prototype;
+	const send = prototype.send;
+	const observed = /* @__PURE__ */ new WeakSet();
+	prototype.send = function(body) {
+		if (!observed.has(this)) {
+			this.addEventListener("load", () => {
+				try {
+					const url = this.responseURL;
+					if (!jsonType(this.getResponseHeader("content-type"))) return;
+					const receivers = matching(subscribers, url);
+					if (!receivers.length) return;
+					const kind = this.responseType;
+					const response = kind === "" || kind === "text" ? this.responseText : this.response;
+					Promise.resolve().then(async () => {
+						if (kind === "json") await dispatch(receivers, structuredClone(response), url);
+						else {
+							const text = response instanceof Blob ? await response.text() : response instanceof ArrayBuffer ? new TextDecoder().decode(response) : response;
+							if (typeof text === "string") await dispatch(receivers, JSON.parse(text), url);
+						}
+					}).catch(() => {});
+				} catch {}
+			});
+			observed.add(this);
+		}
+		return send.call(this, body);
+	};
+}
+function interceptNetwork(page, matches, consume) {
+	let subscribers = subscribersByPage.get(page);
+	if (!subscribers) {
+		subscribers = /* @__PURE__ */ new Set();
+		install(page, subscribers);
+		subscribersByPage.set(page, subscribers);
+	}
+	const subscription = {
+		matches,
+		consume
+	};
+	subscribers.add(subscription);
+	return () => {
+		subscribers.delete(subscription);
+	};
+}
+
+// ../../packages/core/src/infra/native-favorite.ts
+const defaultTimeoutMs = 8e3;
+const defaultSettleDelayMs = 50;
+function abortError(signal) {
+	return signal.reason instanceof Error ? signal.reason : new DOMException("The operation was aborted.", "AbortError");
+}
+function isNativeFavoriteButtonEnabled(button) {
+	if (!button.isConnected) return false;
+	if ("disabled" in button && Boolean(button.disabled)) return false;
+	if (button.getAttribute("aria-disabled") === "true") return false;
+	return typeof button.click === "function";
+}
+function resolveNativeFavoriteButton(options) {
+	const { target, expectedFavorited, findScope, isExcludedTarget, verifyScope, findButtons, readState } = options;
+	if (!target || !target.isConnected) return null;
+	const scope = findScope(target);
+	if (!scope || !scope.isConnected) return null;
+	if (isExcludedTarget?.(target, scope)) return null;
+	if (verifyScope && !verifyScope(scope, target)) return null;
+	const candidates = Array.from(findButtons(scope));
+	if (candidates.length !== 1) return null;
+	const button = candidates[0];
+	if (!isNativeFavoriteButtonEnabled(button)) return null;
+	const favorited = readState(button);
+	if (favorited === void 0) return null;
+	return {
+		status: favorited === expectedFavorited ? "ready" : "conflict",
+		button,
+		favorited
+	};
+}
+async function clickNativeFavoriteButton(options) {
+	const { button, favorited, signal, matchesUrl, confirmPayload, readState, resolveCurrentButton, observeTarget, observeOptions, ensureSession, label = "Native favorite", timeoutMs = defaultTimeoutMs, flipTimeoutMs, settleDelayMs = defaultSettleDelayMs } = options;
+	ensureSession?.();
+	if (signal.aborted) throw abortError(signal);
+	const expectedFavorited = favorited;
+	const previousFavorited = !favorited;
+	const page = options.page ?? globalThis;
+	const readCurrentState = () => {
+		if (button.isConnected) return readState(button);
+		const current = resolveCurrentButton?.();
+		return current ? readState(current) : void 0;
+	};
+	if (readCurrentState() !== previousFavorited) throw new Error(`${label} native button state no longer matches expected pre-click state.`);
+	return new Promise((resolve, reject) => {
+		let settled = false;
+		let hasFlipped = false;
+		let confirmedResult;
+		let flipTimer;
+		let settleTimer;
+		let observer;
+		const cleanup = () => {
+			if (flipTimer !== void 0) clearTimeout(flipTimer);
+			if (settleTimer !== void 0) clearTimeout(settleTimer);
+			clearTimeout(timeoutTimer);
+			observer?.disconnect();
+			unsubscribe();
+			signal.removeEventListener("abort", onAbort);
+		};
+		const finishResolve = (value) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			resolve(value);
+		};
+		const finishReject = (error) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			reject(error instanceof Error ? error : new Error(String(error)));
+		};
+		const checkDomState = () => {
+			if (settled) return;
+			const current = readCurrentState();
+			if (current === expectedFavorited) {
+				hasFlipped = true;
+				if (flipTimer !== void 0) {
+					clearTimeout(flipTimer);
+					flipTimer = void 0;
+				}
+				if (confirmedResult) finishResolve(confirmedResult.value);
+			} else if (hasFlipped && current === previousFavorited) finishReject(/* @__PURE__ */ new Error(`${label} rolled back on the page.`));
+			else if (confirmedResult && hasFlipped && current === void 0) finishResolve(confirmedResult.value);
+		};
+		const onAbort = () => finishReject(abortError(signal));
+		signal.addEventListener("abort", onAbort, { once: true });
+		if (typeof MutationObserver === "function") {
+			const targetNode = observeTarget ?? button;
+			try {
+				observer = new MutationObserver(checkDomState);
+				observer.observe(targetNode, observeOptions ?? (targetNode === button ? { attributes: true } : {
+					attributes: true,
+					subtree: true,
+					childList: true
+				}));
+			} catch {
+				observer = void 0;
+			}
+		}
+		const unsubscribe = interceptNetwork(page, matchesUrl, (payload, url) => {
+			if (settled) return;
+			let result;
+			try {
+				result = confirmPayload(payload, url);
+			} catch (error) {
+				finishReject(error);
+				return;
+			}
+			checkDomState();
+			if (settled) return;
+			const current = readCurrentState();
+			if (current === expectedFavorited || hasFlipped && current === void 0) {
+				finishResolve(result);
+				return;
+			}
+			if (flipTimeoutMs !== void 0) {
+				finishReject(/* @__PURE__ */ new Error(`${label} did not update the native button.`));
+				return;
+			}
+			confirmedResult = { value: result };
+			if (settleTimer === void 0) settleTimer = setTimeout(() => {
+				checkDomState();
+				if (!settled) finishResolve(result);
+			}, settleDelayMs);
+		});
+		const timeoutTimer = setTimeout(() => {
+			finishReject(/* @__PURE__ */ new Error(`${label} timed out.`));
+		}, timeoutMs);
+		if (flipTimeoutMs !== void 0) flipTimer = setTimeout(() => {
+			checkDomState();
+			if (!settled && !hasFlipped) finishReject(/* @__PURE__ */ new Error(`${label} native button did not respond.`));
+		}, flipTimeoutMs);
+		try {
+			button.click();
+		} catch (error) {
+			finishReject(error);
+			return;
+		}
+		checkDomState();
+	});
+}
+
+// src/likes.ts
+const weiboHosts = /* @__PURE__ */ new Set(["weibo.com", "www.weibo.com"]);
+const defaultLikeTimeoutMs = 8e3;
+function csrfToken() {
+	const raw = document.cookie.split(";").map((entry) => entry.trim()).find((entry) => entry.startsWith("XSRF-TOKEN="))?.slice(11);
+	if (!raw) return;
+	try {
+		return decodeURIComponent(raw);
+	} catch {
+		return raw;
+	}
+}
+function requireCsrfToken() {
+	const token = csrfToken();
+	if (!token) throw new Error("Weibo likes require a signed-in session.");
+	return token;
+}
+function assertLikePayload(payload, operation) {
+	const body = typeof payload === "object" && payload !== null && !Array.isArray(payload) ? payload : void 0;
+	if (body?.ok !== 1) {
+		const detail = typeof body?.msg === "string" && body.msg.trim() ? body.msg.trim() : typeof body?.message === "string" && body.message.trim() ? body.message.trim() : void 0;
+		throw new Error(detail ? `${operation} failed: ${detail}` : `${operation} did not confirm the update.`);
+	}
+}
+function isWeiboLikeMutationUrl(input, operation) {
+	try {
+		const url = new URL(input, location.origin);
+		return weiboHosts.has(url.hostname) && url.pathname === `/ajax/statuses/${operation}`;
+	} catch {
+		return false;
+	}
+}
+function isInsideRetweet(node, scope) {
+	const retweet = findRetweetScope(node);
+	return Boolean(retweet && retweet !== scope && scope.contains(retweet));
+}
+function isInsideComment(node, scope) {
+	const comment = findCommentScope(node);
+	return Boolean(comment && comment !== scope && scope.contains(comment));
+}
+function extractWeiboStatusKeyFromHref(rawHref) {
+	if (!rawHref) return void 0;
+	return (/weibo\.com\/(?:u\/)?\d+\/([A-Za-z0-9]+)/.exec(rawHref) ?? /weibo\.com\/(?:detail|status)\/([A-Za-z0-9]+)/.exec(rawHref) ?? /^\/(?:u\/)?\d+\/([A-Za-z0-9]+)(?:[/?#]|$)/.exec(rawHref) ?? /^\/(?:detail|status)\/([A-Za-z0-9]+)(?:[/?#]|$)/.exec(rawHref))?.[1];
+}
+function readStatusAttribute(holder) {
+	const attribute = holder?.getAttribute("mid") ?? holder?.getAttribute("data-mid");
+	return attribute && /^[A-Za-z0-9]+$/.test(attribute) ? attribute : void 0;
+}
+function collectScopeStatusKeys(scope, excludeRetweet) {
+	const keys = /* @__PURE__ */ new Set();
+	const selfAttr = readStatusAttribute(scope);
+	if (selfAttr) keys.add(selfAttr);
+	for (const holder of scope.querySelectorAll("[mid], [data-mid]")) {
+		if (isInsideComment(holder, scope)) continue;
+		if (excludeRetweet && isInsideRetweet(holder, scope)) continue;
+		const attr = readStatusAttribute(holder);
+		if (attr) keys.add(attr);
+	}
+	for (const link of scope.querySelectorAll("a[href]")) {
+		if (isInsideComment(link, scope)) continue;
+		if (excludeRetweet && isInsideRetweet(link, scope)) continue;
+		const key = extractWeiboStatusKeyFromHref(link.href || link.getAttribute("href"));
+		if (key) keys.add(key);
+	}
+	return keys;
+}
+function normalizeExpectedKeys(statusKeys) {
+	const set = /* @__PURE__ */ new Set();
+	if (typeof statusKeys === "string") {
+		if (statusKeys) set.add(statusKeys);
+		return set;
+	}
+	for (const key of statusKeys) if (key) set.add(key);
+	return set;
+}
+function isNativeLikeButtonElement(button) {
+	if (button.tagName !== "BUTTON") return false;
+	return button.matches(".woo-like-main") || Boolean(button.querySelector(".woo-like-iconWrap"));
+}
+function findWeiboLikeButtons(scope, excludeRetweet) {
+	const candidates = [];
+	for (const button of scope.querySelectorAll("button")) {
+		if (!isNativeLikeButtonElement(button)) continue;
+		if (isInsideComment(button, scope)) continue;
+		if (excludeRetweet && isInsideRetweet(button, scope)) continue;
+		candidates.push(button);
+	}
+	return candidates;
+}
+const likedTokenRe = /(?:^|[_-])liked(?:$|[_-])/i;
+const likedSvgHrefRe = /#?[^#]*liked\b/i;
+const unlikedTokenRe = /unliked/i;
+function hasLikedClassName(element) {
+	if (!element) return false;
+	if (element.matches(".woo-like-liked, .woo-like-an, .woo-font--liked")) return true;
+	const raw = element.getAttribute("class") ?? "";
+	for (const token of raw.split(/\s+/)) {
+		if (!token || unlikedTokenRe.test(token)) continue;
+		if (likedTokenRe.test(token)) return true;
+	}
+	return false;
+}
+function hasLikedSvgUse(button) {
+	for (const use of button.querySelectorAll("use")) {
+		const href = use.getAttribute("xlink:href") ?? use.getAttribute("href") ?? "";
+		if (href && !unlikedTokenRe.test(href) && likedSvgHrefRe.test(href)) return true;
+	}
+	return false;
+}
+function isWeiboLikedColor(raw) {
+	if (!raw) return false;
+	const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(raw.trim());
+	if (rgb) {
+		const r = Number(rgb[1]);
+		const g = Number(rgb[2]);
+		const b = Number(rgb[3]);
+		return r >= 200 && g <= 160 && b <= 120 && r - b >= 100;
+	}
+	const hex = /^#([0-9a-f]{6})$/i.exec(raw.trim());
+	if (hex) {
+		const r = parseInt(hex[1].slice(0, 2), 16);
+		const g = parseInt(hex[1].slice(2, 4), 16);
+		const b = parseInt(hex[1].slice(4, 6), 16);
+		return r >= 200 && g <= 160 && b <= 120 && r - b >= 100;
+	}
+	return false;
+}
+function hasLikedColor(button) {
+	const targets = [
+		button,
+		button.querySelector(".woo-like-iconWrap"),
+		button.querySelector("svg"),
+		...Array.from(button.querySelectorAll("svg path"))
+	];
+	for (const node of targets) {
+		if (!node) continue;
+		if (typeof getComputedStyle === "function") try {
+			const computed = getComputedStyle(node);
+			if (isWeiboLikedColor(computed?.color) || isWeiboLikedColor(computed?.fill)) return true;
+		} catch {}
+		const style = node.style;
+		if (isWeiboLikedColor(style?.color) || isWeiboLikedColor(style?.fill) || isWeiboLikedColor(node.getAttribute("color")) || isWeiboLikedColor(node.getAttribute("fill"))) return true;
+	}
+	return false;
+}
+function hasLikedIndicator(button) {
+	if (hasLikedClassName(button) || hasLikedClassName(button.parentElement)) return true;
+	if (button.querySelector(".woo-like-liked, .woo-like-an, .woo-font--liked")) return true;
+	for (const child of button.querySelectorAll("[class]")) if (hasLikedClassName(child)) return true;
+	if (hasLikedSvgUse(button)) return true;
+	if (hasLikedColor(button)) return true;
+	return false;
+}
+function readWeiboLikeButtonState(button) {
+	const pressed = button.getAttribute("aria-pressed");
+	const pressedState = pressed === "true" ? true : pressed === "false" ? false : void 0;
+	const title = (button.getAttribute("title") ?? "").trim();
+	const titleLiked = title === "取消赞" || title.toLowerCase() === "unlike";
+	const titleUnliked = title === "赞" || title.toLowerCase() === "like";
+	if (titleLiked || hasLikedIndicator(button)) {
+		if (pressedState === false) return void 0;
+		return true;
+	}
+	if (pressedState !== void 0) return pressedState;
+	if (titleUnliked || button.matches(".woo-like-main") || Boolean(button.querySelector(".woo-like-iconWrap"))) return false;
+}
+function resolveNativeLikeButton(target, statusKeys, expectedFavorited) {
+	const expected = normalizeExpectedKeys(statusKeys);
+	if (!expected.size) return null;
+	let isRetweet = false;
+	return resolveNativeFavoriteButton({
+		target,
+		expectedFavorited,
+		findScope: (node) => {
+			if (findCommentScope(node) || findAlbumScope(node)) return null;
+			const retweet = findRetweetScope(node);
+			if (retweet) {
+				isRetweet = true;
+				return retweet;
+			}
+			isRetweet = false;
+			return findPostScope(node);
+		},
+		verifyScope: (scope, node) => {
+			const scopeKeys = collectScopeStatusKeys(scope, !isRetweet);
+			const targetKey = findStatusKey(node);
+			if (targetKey) scopeKeys.add(targetKey);
+			if (!scopeKeys.size) return false;
+			for (const key of scopeKeys) if (expected.has(key)) return true;
+			return false;
+		},
+		findButtons: (scope) => findWeiboLikeButtons(scope, !isRetweet),
+		readState: readWeiboLikeButtonState
+	});
+}
+async function clickNativeLikeButton(button, liked, signal, options = {}) {
+	const operation = liked ? "setLike" : "cancelLike";
+	const page = options.page ?? (typeof unsafeWindow === "undefined" ? globalThis : unsafeWindow);
+	const retweetScope = findRetweetScope(button);
+	const postScope = retweetScope ? null : findPostScope(button);
+	const scope = retweetScope ?? postScope;
+	return clickNativeFavoriteButton({
+		button,
+		favorited: liked,
+		signal,
+		page,
+		label: operation,
+		ensureSession: () => {
+			requireCsrfToken();
+		},
+		matchesUrl: (url) => isWeiboLikeMutationUrl(url, operation),
+		confirmPayload: (payload) => {
+			assertLikePayload(payload, operation);
+		},
+		readState: readWeiboLikeButtonState,
+		resolveCurrentButton: () => {
+			if (!scope?.isConnected) return void 0;
+			const buttons = findWeiboLikeButtons(scope, !retweetScope);
+			return buttons.length === 1 ? buttons[0] : void 0;
+		},
+		observeTarget: button.parentElement ?? button,
+		observeOptions: {
+			attributes: true,
+			subtree: true,
+			childList: true
+		},
+		timeoutMs: options.timeoutMs ?? defaultLikeTimeoutMs,
+		settleDelayMs: options.settleDelayMs
+	});
+}
+async function setStatusLike(statusId, liked, signal) {
+	if (!/^\d+$/.test(statusId)) throw new Error("Weibo likes require a numeric status id.");
+	const token = requireCsrfToken();
+	const operation = liked ? "setLike" : "cancelLike";
+	const page = typeof unsafeWindow === "undefined" ? globalThis : unsafeWindow;
+	const response = await page.fetch.bind(page)(`${page.location?.origin ?? location.origin}/ajax/statuses/${operation}`, {
+		method: "POST",
+		credentials: "same-origin",
+		signal,
+		headers: {
+			Accept: "application/json, text/plain, */*",
+			"Content-Type": "application/x-www-form-urlencoded",
+			"X-Requested-With": "XMLHttpRequest",
+			"X-XSRF-TOKEN": token
+		},
+		body: new URLSearchParams({ id: statusId }).toString()
+	});
+	if (!response.ok) throw new Error(`${operation} failed with HTTP ${response.status}`);
+	let payload;
+	try {
+		payload = await response.json();
+	} catch {
+		throw new Error(`${operation} returned an unreadable response.`);
+	}
+	assertLikePayload(payload, operation);
+}
+
 // src/live-photo.ts
 function renderLivePhoto(container, picture, signal, onReady, onError) {
 	if (!picture.animatedUrl) return false;
@@ -4458,6 +4980,7 @@ function buildGallery(record, statusId, target, albumScope) {
 		})),
 		initialIndex,
 		context: {
+			target,
 			statusId: statusId ?? record?.id,
 			record,
 			pictures,
@@ -4517,13 +5040,40 @@ function createWeiboPreviewAdapter(index, options = {}) {
 		async loadMeta(_image, galleryId, signal, context) {
 			if (context?.comment) return null;
 			if (options.showFavoriteCount && !options.showFavoriteCount()) return null;
-			const statusId = context?.statusId ?? context?.record?.id ?? galleryId;
-			const record = context?.record ?? index.get(statusId);
+			const statusId = context?.record?.id ?? context?.statusId ?? galleryId;
+			const record = index.get(statusId) ?? context?.record;
 			if (signal.aborted || !record || record.likeCount === void 0 || record.liked === void 0) return null;
 			return { favorite: {
 				count: record.likeCount,
 				favorited: record.liked
 			} };
+		},
+		async toggleFavorite({ gallery, context, favorite, signal }) {
+			if (context?.comment) return null;
+			const statusKey = context?.record?.id ?? context?.statusId ?? gallery.id;
+			let record = (statusKey ? index.get(statusKey) : void 0) ?? context?.record;
+			let mid = record?.mid ?? (record?.id && /^\d+$/.test(record.id) ? record.id : void 0) ?? (statusKey && /^\d+$/.test(statusKey) ? statusKey : void 0);
+			if (!mid && statusKey) {
+				record = await index.resolve(statusKey, signal) ?? record;
+				mid = record?.mid ?? (record?.id && /^\d+$/.test(record.id) ? record.id : void 0);
+			}
+			if (!mid || signal.aborted) return null;
+			const liked = !favorite.favorited;
+			const nativeMatch = resolveNativeLikeButton(context?.target, [
+				mid,
+				record?.id,
+				record?.mblogid,
+				context?.statusId
+			], favorite.favorited);
+			if (nativeMatch?.status === "ready") await clickNativeLikeButton(nativeMatch.button, liked, signal);
+			else await (options.setLike ?? setStatusLike)(mid, liked, signal);
+			const count = Math.max(0, favorite.count + (liked ? 1 : -1));
+			index.setLike(record?.id ?? mid, liked, count);
+			return {
+				...favorite,
+				count,
+				favorited: liked
+			};
 		},
 		subscribeFavorite(context, signal, onChange) {
 			if (context?.comment) return;
@@ -4546,80 +5096,6 @@ function createWeiboPreviewAdapter(index, options = {}) {
 			if (!picture?.animatedUrl) return false;
 			return renderLivePhoto(container, picture, signal, onReady, onError);
 		}
-	};
-}
-
-// ../../packages/core/src/infra/network-interceptor.ts
-const subscribersByPage = /* @__PURE__ */ new WeakMap();
-function jsonType(contentType) {
-	return /[/+]json$/i.test(contentType?.split(";")[0].trim() ?? "");
-}
-function matching(subscribers, url) {
-	return Array.from(subscribers).filter(({ matches }) => {
-		try {
-			return matches(url);
-		} catch {
-			return false;
-		}
-	});
-}
-async function dispatch(subscribers, data, url) {
-	await Promise.allSettled(subscribers.map(async ({ consume }) => consume(data, url)));
-}
-function install(page, subscribers) {
-	const fetch = page.fetch;
-	page.fetch = function(...args) {
-		const result = Reflect.apply(fetch, this, args);
-		result.then(async (response) => {
-			if (!jsonType(response.headers.get("content-type"))) return;
-			const input = args[0];
-			const url = response.url || (typeof input === "object" && "url" in input ? input.url : String(input));
-			const receivers = matching(subscribers, url);
-			if (receivers.length) await dispatch(receivers, await response.clone().json(), url);
-		}).catch(() => {});
-		return result;
-	};
-	const prototype = page.XMLHttpRequest.prototype;
-	const send = prototype.send;
-	const observed = /* @__PURE__ */ new WeakSet();
-	prototype.send = function(body) {
-		if (!observed.has(this)) {
-			this.addEventListener("load", () => {
-				try {
-					const url = this.responseURL;
-					if (!jsonType(this.getResponseHeader("content-type"))) return;
-					const receivers = matching(subscribers, url);
-					if (!receivers.length) return;
-					const kind = this.responseType;
-					const response = kind === "" || kind === "text" ? this.responseText : this.response;
-					Promise.resolve().then(async () => {
-						if (kind === "json") await dispatch(receivers, structuredClone(response), url);
-						else {
-							const text = response instanceof Blob ? await response.text() : response instanceof ArrayBuffer ? new TextDecoder().decode(response) : response;
-							if (typeof text === "string") await dispatch(receivers, JSON.parse(text), url);
-						}
-					}).catch(() => {});
-				} catch {}
-			});
-			observed.add(this);
-		}
-		return send.call(this, body);
-	};
-}
-function interceptNetwork(page, matches, consume) {
-	let subscribers = subscribersByPage.get(page);
-	if (!subscribers) {
-		subscribers = /* @__PURE__ */ new Set();
-		install(page, subscribers);
-		subscribersByPage.set(page, subscribers);
-	}
-	const subscription = {
-		matches,
-		consume
-	};
-	subscribers.add(subscription);
-	return () => {
-		subscribers.delete(subscription);
 	};
 }
 
@@ -4677,26 +5153,28 @@ function createStatusIndex(options = {}) {
 		}
 	}
 	function store(record) {
-		const existing = records.get(record.id);
-		const picturesFromRecord = record.complete || !existing?.pictures.length ? record.pictures : existing.pictures;
+		const { aliases: recordAliases, ...rest } = record;
+		const existing = records.get(rest.id);
+		const picturesFromRecord = rest.complete || !existing?.pictures.length ? rest.pictures : existing.pictures;
 		const merged = {
 			...existing,
-			...record,
-			mid: record.mid ?? existing?.mid,
-			mblogid: record.mblogid ?? existing?.mblogid,
-			uid: record.uid ?? existing?.uid,
-			link: record.link ?? existing?.link,
-			liked: record.liked === void 0 ? existing?.liked : record.liked,
-			likeCount: record.likeCount ?? existing?.likeCount,
+			...rest,
+			mid: rest.mid ?? existing?.mid,
+			mblogid: rest.mblogid ?? existing?.mblogid,
+			uid: rest.uid ?? existing?.uid,
+			link: rest.link ?? existing?.link,
+			liked: rest.liked === void 0 ? existing?.liked : rest.liked,
+			likeCount: rest.likeCount ?? existing?.likeCount,
 			pictures: picturesFromRecord,
-			complete: Boolean(record.complete || existing?.complete),
-			video: record.complete ? record.video : record.video ?? existing?.video
+			complete: Boolean(rest.complete || existing?.complete),
+			video: rest.complete ? rest.video : rest.video ?? existing?.video
 		};
 		records.set(merged.id, merged);
 		for (const alias of [
 			merged.id,
 			merged.mid,
-			merged.mblogid
+			merged.mblogid,
+			...recordAliases ?? []
 		]) if (alias) remember(aliases, alias, merged.id);
 		for (const picture of merged.pictures) remember(pictures, picture.id, merged.id);
 		for (const listener of listeners) try {
@@ -4727,6 +5205,31 @@ function createStatusIndex(options = {}) {
 		if (!picture) return void 0;
 		const targetUid = uid ?? activeAlbumUid;
 		return (targetUid !== void 0 ? albums.get(targetUid) : void 0)?.byPid.get(picture);
+	}
+	function setLike(id, liked, likeCount) {
+		const key = aliases.get(id) ?? id;
+		const existing = records.get(key);
+		const updated = existing ? {
+			...existing,
+			liked,
+			likeCount
+		} : {
+			id: key,
+			.../^\d+$/.test(key) ? { mid: key } : {},
+			liked,
+			likeCount,
+			pictures: []
+		};
+		records.set(updated.id, updated);
+		for (const alias of [
+			updated.id,
+			updated.mid,
+			updated.mblogid
+		]) if (alias) remember(aliases, alias, updated.id);
+		for (const listener of listeners) try {
+			listener(updated);
+		} catch {}
+		return updated;
 	}
 	function subscribe(listener) {
 		listeners.add(listener);
@@ -4759,6 +5262,7 @@ function createStatusIndex(options = {}) {
 		byPicture,
 		albumStatusAt,
 		albumStatusByPicture,
+		setLike,
 		subscribe,
 		resolve
 	};
@@ -4766,7 +5270,7 @@ function createStatusIndex(options = {}) {
 function isWeiboAjax(url) {
 	try {
 		const parsed = new URL(url);
-		return /(?:^|\.)weibo\.com$/i.test(parsed.hostname) && parsed.pathname.includes("/ajax/");
+		return /(?:^|\.)weibo\.com$/i.test(parsed.hostname) && parsed.pathname.includes("/ajax/") && !/\/ajax\/statuses\/(?:setLike|cancelLike)(?:\/|$)/i.test(parsed.pathname);
 	} catch {
 		return false;
 	}

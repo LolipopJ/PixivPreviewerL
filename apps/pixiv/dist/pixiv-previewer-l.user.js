@@ -8,7 +8,7 @@
 // @name:de             Pixiv Previewer L
 // @name:fr             Pixiv Previewer L
 // @namespace           https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/pixiv
-// @version             2026.1206.0
+// @version             2026.1207.0
 // @description         Pixiv userscript to preview illustrations, manga, and Ugoira on hover. Supports sorting by bookmarks, original image downloads with progress tracking, hiding bookmarked artworks, and local tag management.
 // @description:zh-CN   Pixiv 油猴脚本。鼠标悬停即可预览插画、漫画和动图。支持按收藏数排序、原图下载与进度追踪、隐藏已收藏作品和本地标签管理。
 // @description:zh-TW   Pixiv 油猴腳本。滑鼠懸停即可預覽插畫、漫畫與動圖。支援依收藏數排序、原圖下載與進度追蹤、隱藏已收藏作品和本地標籤管理。
@@ -6865,7 +6865,7 @@ function mountPixivFavoriteFilter(host) {
 
 // src/constants/index.ts
 /** 版本号，发生改变时将会弹窗 */
-const g_version = "2026.1206.0";
+const g_version = "2026.1207.0";
 /** 默认设置 */
 const g_defaultSettings = pixivSettingsSchema.defaults;
 /** 加载中占位图片 */
@@ -7792,6 +7792,405 @@ const Texts = new Proxy({}, { get(_target, prop) {
 } });
 const formatText = formatMessage;
 
+// ../../packages/core/src/infra/network-interceptor.ts
+const subscribersByPage = /* @__PURE__ */ new WeakMap();
+function jsonType(contentType) {
+	return /[/+]json$/i.test(contentType?.split(";")[0].trim() ?? "");
+}
+function matching(subscribers, url) {
+	return Array.from(subscribers).filter(({ matches }) => {
+		try {
+			return matches(url);
+		} catch {
+			return false;
+		}
+	});
+}
+async function dispatch(subscribers, data, url) {
+	await Promise.allSettled(subscribers.map(async ({ consume }) => consume(data, url)));
+}
+function install(page, subscribers) {
+	const fetch = page.fetch;
+	page.fetch = function(...args) {
+		const result = Reflect.apply(fetch, this, args);
+		result.then(async (response) => {
+			if (!jsonType(response.headers.get("content-type"))) return;
+			const input = args[0];
+			const url = response.url || (typeof input === "object" && "url" in input ? input.url : String(input));
+			const receivers = matching(subscribers, url);
+			if (receivers.length) await dispatch(receivers, await response.clone().json(), url);
+		}).catch(() => {});
+		return result;
+	};
+	const prototype = page.XMLHttpRequest.prototype;
+	const send = prototype.send;
+	const observed = /* @__PURE__ */ new WeakSet();
+	prototype.send = function(body) {
+		if (!observed.has(this)) {
+			this.addEventListener("load", () => {
+				try {
+					const url = this.responseURL;
+					if (!jsonType(this.getResponseHeader("content-type"))) return;
+					const receivers = matching(subscribers, url);
+					if (!receivers.length) return;
+					const kind = this.responseType;
+					const response = kind === "" || kind === "text" ? this.responseText : this.response;
+					Promise.resolve().then(async () => {
+						if (kind === "json") await dispatch(receivers, structuredClone(response), url);
+						else {
+							const text = response instanceof Blob ? await response.text() : response instanceof ArrayBuffer ? new TextDecoder().decode(response) : response;
+							if (typeof text === "string") await dispatch(receivers, JSON.parse(text), url);
+						}
+					}).catch(() => {});
+				} catch {}
+			});
+			observed.add(this);
+		}
+		return send.call(this, body);
+	};
+}
+function interceptNetwork(page, matches, consume) {
+	let subscribers = subscribersByPage.get(page);
+	if (!subscribers) {
+		subscribers = /* @__PURE__ */ new Set();
+		install(page, subscribers);
+		subscribersByPage.set(page, subscribers);
+	}
+	const subscription = {
+		matches,
+		consume
+	};
+	subscribers.add(subscription);
+	return () => {
+		subscribers.delete(subscription);
+	};
+}
+
+// ../../packages/core/src/infra/native-favorite.ts
+const defaultTimeoutMs = 8e3;
+const defaultSettleDelayMs = 50;
+function abortError(signal) {
+	return signal.reason instanceof Error ? signal.reason : new DOMException("The operation was aborted.", "AbortError");
+}
+function isNativeFavoriteButtonEnabled(button) {
+	if (!button.isConnected) return false;
+	if ("disabled" in button && Boolean(button.disabled)) return false;
+	if (button.getAttribute("aria-disabled") === "true") return false;
+	return typeof button.click === "function";
+}
+function resolveNativeFavoriteButton(options) {
+	const { target, expectedFavorited, findScope, isExcludedTarget, verifyScope, findButtons, readState } = options;
+	if (!target || !target.isConnected) return null;
+	const scope = findScope(target);
+	if (!scope || !scope.isConnected) return null;
+	if (isExcludedTarget?.(target, scope)) return null;
+	if (verifyScope && !verifyScope(scope, target)) return null;
+	const candidates = Array.from(findButtons(scope));
+	if (candidates.length !== 1) return null;
+	const button = candidates[0];
+	if (!isNativeFavoriteButtonEnabled(button)) return null;
+	const favorited = readState(button);
+	if (favorited === void 0) return null;
+	return {
+		status: favorited === expectedFavorited ? "ready" : "conflict",
+		button,
+		favorited
+	};
+}
+async function clickNativeFavoriteButton(options) {
+	const { button, favorited, signal, matchesUrl, confirmPayload, readState, resolveCurrentButton, observeTarget, observeOptions, ensureSession, label = "Native favorite", timeoutMs = defaultTimeoutMs, flipTimeoutMs, settleDelayMs = defaultSettleDelayMs } = options;
+	ensureSession?.();
+	if (signal.aborted) throw abortError(signal);
+	const expectedFavorited = favorited;
+	const previousFavorited = !favorited;
+	const page = options.page ?? globalThis;
+	const readCurrentState = () => {
+		if (button.isConnected) return readState(button);
+		const current = resolveCurrentButton?.();
+		return current ? readState(current) : void 0;
+	};
+	if (readCurrentState() !== previousFavorited) throw new Error(`${label} native button state no longer matches expected pre-click state.`);
+	return new Promise((resolve, reject) => {
+		let settled = false;
+		let hasFlipped = false;
+		let confirmedResult;
+		let flipTimer;
+		let settleTimer;
+		let observer;
+		const cleanup = () => {
+			if (flipTimer !== void 0) clearTimeout(flipTimer);
+			if (settleTimer !== void 0) clearTimeout(settleTimer);
+			clearTimeout(timeoutTimer);
+			observer?.disconnect();
+			unsubscribe();
+			signal.removeEventListener("abort", onAbort);
+		};
+		const finishResolve = (value) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			resolve(value);
+		};
+		const finishReject = (error) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			reject(error instanceof Error ? error : new Error(String(error)));
+		};
+		const checkDomState = () => {
+			if (settled) return;
+			const current = readCurrentState();
+			if (current === expectedFavorited) {
+				hasFlipped = true;
+				if (flipTimer !== void 0) {
+					clearTimeout(flipTimer);
+					flipTimer = void 0;
+				}
+				if (confirmedResult) finishResolve(confirmedResult.value);
+			} else if (hasFlipped && current === previousFavorited) finishReject(/* @__PURE__ */ new Error(`${label} rolled back on the page.`));
+			else if (confirmedResult && hasFlipped && current === void 0) finishResolve(confirmedResult.value);
+		};
+		const onAbort = () => finishReject(abortError(signal));
+		signal.addEventListener("abort", onAbort, { once: true });
+		if (typeof MutationObserver === "function") {
+			const targetNode = observeTarget ?? button;
+			try {
+				observer = new MutationObserver(checkDomState);
+				observer.observe(targetNode, observeOptions ?? (targetNode === button ? { attributes: true } : {
+					attributes: true,
+					subtree: true,
+					childList: true
+				}));
+			} catch {
+				observer = void 0;
+			}
+		}
+		const unsubscribe = interceptNetwork(page, matchesUrl, (payload, url) => {
+			if (settled) return;
+			let result;
+			try {
+				result = confirmPayload(payload, url);
+			} catch (error) {
+				finishReject(error);
+				return;
+			}
+			checkDomState();
+			if (settled) return;
+			const current = readCurrentState();
+			if (current === expectedFavorited || hasFlipped && current === void 0) {
+				finishResolve(result);
+				return;
+			}
+			if (flipTimeoutMs !== void 0) {
+				finishReject(/* @__PURE__ */ new Error(`${label} did not update the native button.`));
+				return;
+			}
+			confirmedResult = { value: result };
+			if (settleTimer === void 0) settleTimer = setTimeout(() => {
+				checkDomState();
+				if (!settled) finishResolve(result);
+			}, settleDelayMs);
+		});
+		const timeoutTimer = setTimeout(() => {
+			finishReject(/* @__PURE__ */ new Error(`${label} timed out.`));
+		}, timeoutMs);
+		if (flipTimeoutMs !== void 0) flipTimer = setTimeout(() => {
+			checkDomState();
+			if (!settled && !hasFlipped) finishReject(/* @__PURE__ */ new Error(`${label} native button did not respond.`));
+		}, flipTimeoutMs);
+		try {
+			button.click();
+		} catch (error) {
+			finishReject(error);
+			return;
+		}
+		checkDomState();
+	});
+}
+
+// src/services/native-bookmark.ts
+const pixivHosts = /* @__PURE__ */ new Set(["www.pixiv.net", "pixiv.net"]);
+const artworkPathRe = /^\/(?:[a-z]{2}\/)?artworks\/(\d+)(?:\/|$)/;
+const defaultBookmarkTimeoutMs = 8e3;
+function readPixivSession(signInMessage = "Pixiv bookmarks require a signed-in session.") {
+	const rawPageData = document.getElementById("__NEXT_DATA__")?.textContent;
+	if (!rawPageData) throw new Error(signInMessage);
+	let pageData;
+	try {
+		pageData = JSON.parse(rawPageData);
+	} catch {
+		throw new Error(signInMessage);
+	}
+	const props = pageData?.props?.pageProps;
+	if (!props?.isLoggedIn || !props.serverSerializedPreloadedState) throw new Error(signInMessage);
+	let state;
+	try {
+		state = JSON.parse(props.serverSerializedPreloadedState);
+	} catch {
+		throw new Error(signInMessage);
+	}
+	const token = state.api?.token;
+	if (!token) throw new Error(signInMessage);
+	return {
+		token,
+		userId: props.gaUserData?.userId ? String(props.gaUserData.userId) : void 0
+	};
+}
+function extractArtworkId(anchor) {
+	const rawHref = anchor.getAttribute("href");
+	if (!rawHref) return void 0;
+	try {
+		const url = new URL(rawHref, location.origin);
+		if (url.origin !== location.origin) return void 0;
+		return artworkPathRe.exec(url.pathname)?.[1];
+	} catch {
+		return;
+	}
+}
+function currentArtworkPageId() {
+	try {
+		return artworkPathRe.exec(location.pathname)?.[1];
+	} catch {
+		return;
+	}
+}
+function collectArtworkIds(container) {
+	const ids = /* @__PURE__ */ new Set();
+	for (const anchor of container.querySelectorAll("a[href*=\"/artworks/\"]")) {
+		const id = extractArtworkId(anchor);
+		if (id) ids.add(id);
+	}
+	return ids;
+}
+function isSortBookmarkButton(button) {
+	return button.matches(".pp-sort-bookmark");
+}
+function isPixivRedColor(raw) {
+	if (!raw) return false;
+	const normalized = raw.trim().toLowerCase().replace(/\s+/g, "");
+	return normalized === "rgb(255,64,96)" || normalized === "#ff4060";
+}
+function readPixivBookmarkButtonState(button) {
+	const pressed = button.getAttribute("aria-pressed");
+	if (pressed === "true") return true;
+	if (pressed === "false") return false;
+	const svg = button.querySelector("svg");
+	if (!svg) return void 0;
+	if (typeof getComputedStyle === "function") try {
+		const computed = getComputedStyle(svg);
+		if (isPixivRedColor(computed?.color) || isPixivRedColor(computed?.fill)) return true;
+	} catch {}
+	const svgStyle = svg.style;
+	if (isPixivRedColor(svgStyle?.color) || isPixivRedColor(svgStyle?.fill) || isPixivRedColor(svg.getAttribute("color")) || isPixivRedColor(svg.getAttribute("fill"))) return true;
+	for (const path of svg.querySelectorAll("path")) if (isPixivRedColor(path.style?.fill) || isPixivRedColor(path.getAttribute("fill"))) return true;
+	return false;
+}
+function findCardBookmarkButtons(container) {
+	const candidates = [];
+	for (const button of container.querySelectorAll("button")) {
+		if (isSortBookmarkButton(button)) continue;
+		if (readPixivBookmarkButtonState(button) === void 0) continue;
+		candidates.push(button);
+	}
+	return candidates;
+}
+function findMainBookmarkButtons(container) {
+	const candidates = [];
+	for (const button of container.querySelectorAll("button.gtm-main-bookmark")) {
+		if (isSortBookmarkButton(button)) continue;
+		if (readPixivBookmarkButtonState(button) === void 0) continue;
+		candidates.push(button);
+	}
+	return candidates;
+}
+function findPixivBookmarkScope(target, illustId) {
+	for (let current = target.parentElement; current && current.tagName !== "BODY" && current.tagName !== "HTML"; current = current.parentElement) {
+		const ids = collectArtworkIds(current);
+		if (ids.size > 1) break;
+		if (ids.size === 1 && !ids.has(illustId)) break;
+		if (current.querySelector(".pp-sort-bookmark")) return {
+			scope: current,
+			mode: "card"
+		};
+		if (ids.size === 1 && ids.has(illustId)) {
+			if (findCardBookmarkButtons(current).length > 0) return {
+				scope: current,
+				mode: "card"
+			};
+		}
+	}
+	if (currentArtworkPageId() === illustId && !target.closest("aside, nav")) {
+		const main = target.closest("main");
+		if (main && findMainBookmarkButtons(main).length === 1) return {
+			scope: main,
+			mode: "detail"
+		};
+	}
+	return null;
+}
+function isBookmarkMutationUrl(input, action) {
+	try {
+		const url = new URL(input, location.origin);
+		return pixivHosts.has(url.hostname) && url.pathname === `/ajax/illusts/bookmarks/${action}`;
+	} catch {
+		return false;
+	}
+}
+function confirmPixivBookmarkPayload(payload, favorited, unconfirmedMessage = "Pixiv bookmark update was not confirmed.") {
+	const body = typeof payload === "object" && payload !== null && !Array.isArray(payload) ? payload : void 0;
+	if (!body || body.error) throw new Error(body?.message || "Pixiv bookmark request failed.");
+	if (favorited) {
+		const bookmarkId = body.body?.last_bookmark_id;
+		if (!bookmarkId) throw new Error(unconfirmedMessage);
+		return String(bookmarkId);
+	}
+}
+function resolveNativeBookmarkButton(target, illustId, expectedFavorited) {
+	let scopeMode = "card";
+	return resolveNativeFavoriteButton({
+		target,
+		expectedFavorited,
+		findScope: (node) => {
+			const matched = findPixivBookmarkScope(node, illustId);
+			if (!matched) return null;
+			scopeMode = matched.mode;
+			return matched.scope;
+		},
+		isExcludedTarget: (_node, scope) => Boolean(scope.querySelector(".pp-sort-bookmark")),
+		verifyScope: (scope) => {
+			if (scopeMode === "detail") return currentArtworkPageId() === illustId;
+			const ids = collectArtworkIds(scope);
+			return ids.size === 1 && ids.has(illustId);
+		},
+		findButtons: (scope) => scopeMode === "detail" ? findMainBookmarkButtons(scope) : findCardBookmarkButtons(scope),
+		readState: readPixivBookmarkButtonState
+	});
+}
+async function clickNativeBookmarkButton$1(button, favorited, signal, options = {}) {
+	const action = favorited ? "add" : "delete";
+	return clickNativeFavoriteButton({
+		button,
+		favorited,
+		signal,
+		page: options.page,
+		label: `Pixiv bookmark ${action}`,
+		ensureSession: () => {
+			readPixivSession(options.signInMessage);
+		},
+		matchesUrl: (url) => isBookmarkMutationUrl(url, action),
+		confirmPayload: (payload) => confirmPixivBookmarkPayload(payload, favorited, options.unconfirmedMessage),
+		readState: readPixivBookmarkButtonState,
+		observeTarget: button,
+		observeOptions: {
+			attributes: true,
+			subtree: true,
+			childList: true
+		},
+		timeoutMs: options.timeoutMs ?? defaultBookmarkTimeoutMs,
+		settleDelayMs: options.settleDelayMs
+	});
+}
+
 // src/services/request.ts
 const request = (options) => {
 	const { headers, ...restOptions } = options;
@@ -7851,18 +8250,14 @@ const requestWithRetry = async (options) => {
 
 // src/services/bookmark.ts
 const postBookmark = async (action, data) => {
-	const rawPageData = document.getElementById("__NEXT_DATA__")?.textContent;
-	const props = (rawPageData ? JSON.parse(rawPageData) : void 0)?.props?.pageProps;
-	if (!props?.isLoggedIn || !props.serverSerializedPreloadedState) throw new Error(Texts.sort_bookmarkSignIn);
-	const token = JSON.parse(props.serverSerializedPreloadedState).api?.token;
-	if (!token) throw new Error(Texts.sort_bookmarkSignIn);
+	const session = readPixivSession(Texts.sort_bookmarkSignIn);
 	const response = await request({
 		url: `/ajax/illusts/bookmarks/${action}`,
 		method: "POST",
 		headers: {
 			"Content-Type": typeof data === "string" ? "application/json" : "application/x-www-form-urlencoded;charset=UTF-8",
-			"x-csrf-token": token,
-			...props.gaUserData?.userId ? { "x-user-id": String(props.gaUserData.userId) } : {}
+			"x-csrf-token": session.token,
+			...session.userId ? { "x-user-id": session.userId } : {}
 		},
 		data: data.toString()
 	});
@@ -7883,6 +8278,11 @@ const addBookmark = async (illustId) => {
 const deleteBookmark = async (bookmarkId) => {
 	await postBookmark("delete", new URLSearchParams({ bookmark_id: bookmarkId }));
 };
+const clickNativeBookmarkButton = (button, favorited, signal, options = {}) => clickNativeBookmarkButton$1(button, favorited, signal, {
+	signInMessage: Texts.sort_bookmarkSignIn,
+	unconfirmedMessage: Texts.sort_bookmarkUnconfirmed,
+	...options
+});
 const listeners = /* @__PURE__ */ new Map();
 /** 本页最近一次成功的收藏状态及其递增版本号，供之后打开或重建的控件复用。 */
 const knownBookmarks = /* @__PURE__ */ new Map();
@@ -7913,11 +8313,9 @@ const reconcileBookmark = (illustId, bookmarkId, sinceVersion) => {
 const clearKnownBookmark = (illustId) => {
 	knownBookmarks.delete(illustId);
 };
-/** 切换作品收藏，成功后让缓存的详情失效并通知所有订阅者。 */
-const toggleBookmark = async (illustId, bookmarkId) => {
-	let next;
-	if (bookmarkId) await deleteBookmark(bookmarkId);
-	else next = await addBookmark(illustId);
+/** 同步原生按钮代理点击或直调接口后的收藏状态，失效详情缓存并通知订阅者。 */
+const syncNativeBookmark = (illustId, nextBookmarkId) => {
+	const next = nextBookmarkId || void 0;
 	bookmarkVersion += 1;
 	knownBookmarks.set(illustId, {
 		bookmarkId: next,
@@ -7926,6 +8324,13 @@ const toggleBookmark = async (illustId, bookmarkId) => {
 	deleteCachedIllustrationDetails([illustId]);
 	for (const listener of listeners.get(illustId) ?? []) listener(next);
 	return next;
+};
+/** 切换作品收藏，成功后让缓存的详情失效并通知所有订阅者。 */
+const toggleBookmark = async (illustId, bookmarkId) => {
+	let next;
+	if (bookmarkId) await deleteBookmark(bookmarkId);
+	else next = await addBookmark(illustId);
+	return syncNativeBookmark(illustId, next);
 };
 
 // src/services/illustration.ts
@@ -8967,10 +9372,13 @@ pixiv-icon[name="24/Play"] {
 			const { illustId, explicitIndex } = parsed;
 			const directUgoira = isDirectUgoiraAnchor(target);
 			if (directUgoira && !getSettings().enableAnimePreview) return null;
-			const context = { details: getIllustrationDetailsWithCache(illustId, { maxStale: getSettings().previewDetailsMaxStaleMs }).catch((error) => {
-				iLog.e(`An error occurred while fetching illustration details of ${illustId}:`, error);
-				return null;
-			}) };
+			const context = {
+				target,
+				details: getIllustrationDetailsWithCache(illustId, { maxStale: getSettings().previewDetailsMaxStaleMs }).catch((error) => {
+					iLog.e(`An error occurred while fetching illustration details of ${illustId}:`, error);
+					return null;
+				})
+			};
 			if (directUgoira) {
 				disableUgoiraPlayOverlay(target);
 				return {
@@ -9022,7 +9430,14 @@ pixiv-icon[name="24/Play"] {
 			const details = context?.resolved ?? await context?.details;
 			if (!details) return null;
 			signal.throwIfAborted();
+			const currentlyBookmarked = Boolean(details.bookmarkId);
+			const nextBookmarked = !currentlyBookmarked;
 			try {
+				const nativeMatch = resolveNativeBookmarkButton(context?.target, details.id, currentlyBookmarked);
+				if (nativeMatch?.status === "ready") {
+					const nextBookmarkId = await clickNativeBookmarkButton(nativeMatch.button, nextBookmarked, signal, { page: unsafeWindow });
+					return applyBookmark(details, syncNativeBookmark(details.id, nextBookmarkId));
+				}
 				return applyBookmark(details, await toggleBookmark(details.id, details.bookmarkId));
 			} catch (error) {
 				iLog.e(`Failed to change bookmark for illustration ${details.id}:`, error);
@@ -9129,80 +9544,6 @@ function debounce(func, delay = 100) {
 	};
 	debounced.isPending = () => timeout !== null;
 	return debounced;
-}
-
-// ../../packages/core/src/infra/network-interceptor.ts
-const subscribersByPage = /* @__PURE__ */ new WeakMap();
-function jsonType(contentType) {
-	return /[/+]json$/i.test(contentType?.split(";")[0].trim() ?? "");
-}
-function matching(subscribers, url) {
-	return Array.from(subscribers).filter(({ matches }) => {
-		try {
-			return matches(url);
-		} catch {
-			return false;
-		}
-	});
-}
-async function dispatch(subscribers, data, url) {
-	await Promise.allSettled(subscribers.map(async ({ consume }) => consume(data, url)));
-}
-function install(page, subscribers) {
-	const fetch = page.fetch;
-	page.fetch = function(...args) {
-		const result = Reflect.apply(fetch, this, args);
-		result.then(async (response) => {
-			if (!jsonType(response.headers.get("content-type"))) return;
-			const input = args[0];
-			const url = response.url || (typeof input === "object" && "url" in input ? input.url : String(input));
-			const receivers = matching(subscribers, url);
-			if (receivers.length) await dispatch(receivers, await response.clone().json(), url);
-		}).catch(() => {});
-		return result;
-	};
-	const prototype = page.XMLHttpRequest.prototype;
-	const send = prototype.send;
-	const observed = /* @__PURE__ */ new WeakSet();
-	prototype.send = function(body) {
-		if (!observed.has(this)) {
-			this.addEventListener("load", () => {
-				try {
-					const url = this.responseURL;
-					if (!jsonType(this.getResponseHeader("content-type"))) return;
-					const receivers = matching(subscribers, url);
-					if (!receivers.length) return;
-					const kind = this.responseType;
-					const response = kind === "" || kind === "text" ? this.responseText : this.response;
-					Promise.resolve().then(async () => {
-						if (kind === "json") await dispatch(receivers, structuredClone(response), url);
-						else {
-							const text = response instanceof Blob ? await response.text() : response instanceof ArrayBuffer ? new TextDecoder().decode(response) : response;
-							if (typeof text === "string") await dispatch(receivers, JSON.parse(text), url);
-						}
-					}).catch(() => {});
-				} catch {}
-			});
-			observed.add(this);
-		}
-		return send.call(this, body);
-	};
-}
-function interceptNetwork(page, matches, consume) {
-	let subscribers = subscribersByPage.get(page);
-	if (!subscribers) {
-		subscribers = /* @__PURE__ */ new Set();
-		install(page, subscribers);
-		subscribersByPage.set(page, subscribers);
-	}
-	const subscription = {
-		matches,
-		consume
-	};
-	subscribers.add(subscription);
-	return () => {
-		subscribers.delete(subscription);
-	};
 }
 
 // src/icons/settings.svg
@@ -11000,7 +11341,7 @@ const initializeDom = () => {
 			if (next.enableLocalTags) loadLocalTags();
 			else unloadLocalTags();
 		});
-		if (getStoredVersion() !== "2026.1206.0") showUpgradeNotice(host, pixivI18n, g_version, () => setStoredVersion(g_version));
+		if (getStoredVersion() !== "2026.1207.0") showUpgradeNotice(host, pixivI18n, g_version, () => setStoredVersion(g_version));
 		let cancelDeletedArtworkProbe;
 		const refreshDeletedArtworkLinks = () => {
 			cancelDeletedArtworkProbe?.();

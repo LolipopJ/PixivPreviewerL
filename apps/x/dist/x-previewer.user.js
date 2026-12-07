@@ -8,7 +8,7 @@
 // @name:de             X Previewer
 // @name:fr             X Previewer
 // @namespace           https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/x
-// @version             2026.1206.0
+// @version             2026.1207.0
 // @description         Hover to preview and download original photos on X.
 // @description:zh-CN   悬浮预览并下载 X 推文原图。
 // @description:zh-TW   懸浮預覽並下載 X 推文原圖。
@@ -4010,6 +4010,222 @@ const messages = {
 	"zh-TW": zh_tw_default
 };
 
+// ../../packages/core/src/infra/network-interceptor.ts
+const subscribersByPage = /* @__PURE__ */ new WeakMap();
+function jsonType(contentType) {
+	return /[/+]json$/i.test(contentType?.split(";")[0].trim() ?? "");
+}
+function matching(subscribers, url) {
+	return Array.from(subscribers).filter(({ matches }) => {
+		try {
+			return matches(url);
+		} catch {
+			return false;
+		}
+	});
+}
+async function dispatch(subscribers, data, url) {
+	await Promise.allSettled(subscribers.map(async ({ consume }) => consume(data, url)));
+}
+function install(page, subscribers) {
+	const fetch = page.fetch;
+	page.fetch = function(...args) {
+		const result = Reflect.apply(fetch, this, args);
+		result.then(async (response) => {
+			if (!jsonType(response.headers.get("content-type"))) return;
+			const input = args[0];
+			const url = response.url || (typeof input === "object" && "url" in input ? input.url : String(input));
+			const receivers = matching(subscribers, url);
+			if (receivers.length) await dispatch(receivers, await response.clone().json(), url);
+		}).catch(() => {});
+		return result;
+	};
+	const prototype = page.XMLHttpRequest.prototype;
+	const send = prototype.send;
+	const observed = /* @__PURE__ */ new WeakSet();
+	prototype.send = function(body) {
+		if (!observed.has(this)) {
+			this.addEventListener("load", () => {
+				try {
+					const url = this.responseURL;
+					if (!jsonType(this.getResponseHeader("content-type"))) return;
+					const receivers = matching(subscribers, url);
+					if (!receivers.length) return;
+					const kind = this.responseType;
+					const response = kind === "" || kind === "text" ? this.responseText : this.response;
+					Promise.resolve().then(async () => {
+						if (kind === "json") await dispatch(receivers, structuredClone(response), url);
+						else {
+							const text = response instanceof Blob ? await response.text() : response instanceof ArrayBuffer ? new TextDecoder().decode(response) : response;
+							if (typeof text === "string") await dispatch(receivers, JSON.parse(text), url);
+						}
+					}).catch(() => {});
+				} catch {}
+			});
+			observed.add(this);
+		}
+		return send.call(this, body);
+	};
+}
+function interceptNetwork(page, matches, consume) {
+	let subscribers = subscribersByPage.get(page);
+	if (!subscribers) {
+		subscribers = /* @__PURE__ */ new Set();
+		install(page, subscribers);
+		subscribersByPage.set(page, subscribers);
+	}
+	const subscription = {
+		matches,
+		consume
+	};
+	subscribers.add(subscription);
+	return () => {
+		subscribers.delete(subscription);
+	};
+}
+
+// ../../packages/core/src/infra/native-favorite.ts
+const defaultTimeoutMs = 8e3;
+const defaultSettleDelayMs = 50;
+function abortError(signal) {
+	return signal.reason instanceof Error ? signal.reason : new DOMException("The operation was aborted.", "AbortError");
+}
+function isNativeFavoriteButtonEnabled(button) {
+	if (!button.isConnected) return false;
+	if ("disabled" in button && Boolean(button.disabled)) return false;
+	if (button.getAttribute("aria-disabled") === "true") return false;
+	return typeof button.click === "function";
+}
+function resolveNativeFavoriteButton(options) {
+	const { target, expectedFavorited, findScope, isExcludedTarget, verifyScope, findButtons, readState } = options;
+	if (!target || !target.isConnected) return null;
+	const scope = findScope(target);
+	if (!scope || !scope.isConnected) return null;
+	if (isExcludedTarget?.(target, scope)) return null;
+	if (verifyScope && !verifyScope(scope, target)) return null;
+	const candidates = Array.from(findButtons(scope));
+	if (candidates.length !== 1) return null;
+	const button = candidates[0];
+	if (!isNativeFavoriteButtonEnabled(button)) return null;
+	const favorited = readState(button);
+	if (favorited === void 0) return null;
+	return {
+		status: favorited === expectedFavorited ? "ready" : "conflict",
+		button,
+		favorited
+	};
+}
+async function clickNativeFavoriteButton(options) {
+	const { button, favorited, signal, matchesUrl, confirmPayload, readState, resolveCurrentButton, observeTarget, observeOptions, ensureSession, label = "Native favorite", timeoutMs = defaultTimeoutMs, flipTimeoutMs, settleDelayMs = defaultSettleDelayMs } = options;
+	ensureSession?.();
+	if (signal.aborted) throw abortError(signal);
+	const expectedFavorited = favorited;
+	const previousFavorited = !favorited;
+	const page = options.page ?? globalThis;
+	const readCurrentState = () => {
+		if (button.isConnected) return readState(button);
+		const current = resolveCurrentButton?.();
+		return current ? readState(current) : void 0;
+	};
+	if (readCurrentState() !== previousFavorited) throw new Error(`${label} native button state no longer matches expected pre-click state.`);
+	return new Promise((resolve, reject) => {
+		let settled = false;
+		let hasFlipped = false;
+		let confirmedResult;
+		let flipTimer;
+		let settleTimer;
+		let observer;
+		const cleanup = () => {
+			if (flipTimer !== void 0) clearTimeout(flipTimer);
+			if (settleTimer !== void 0) clearTimeout(settleTimer);
+			clearTimeout(timeoutTimer);
+			observer?.disconnect();
+			unsubscribe();
+			signal.removeEventListener("abort", onAbort);
+		};
+		const finishResolve = (value) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			resolve(value);
+		};
+		const finishReject = (error) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			reject(error instanceof Error ? error : new Error(String(error)));
+		};
+		const checkDomState = () => {
+			if (settled) return;
+			const current = readCurrentState();
+			if (current === expectedFavorited) {
+				hasFlipped = true;
+				if (flipTimer !== void 0) {
+					clearTimeout(flipTimer);
+					flipTimer = void 0;
+				}
+				if (confirmedResult) finishResolve(confirmedResult.value);
+			} else if (hasFlipped && current === previousFavorited) finishReject(/* @__PURE__ */ new Error(`${label} rolled back on the page.`));
+			else if (confirmedResult && hasFlipped && current === void 0) finishResolve(confirmedResult.value);
+		};
+		const onAbort = () => finishReject(abortError(signal));
+		signal.addEventListener("abort", onAbort, { once: true });
+		if (typeof MutationObserver === "function") {
+			const targetNode = observeTarget ?? button;
+			try {
+				observer = new MutationObserver(checkDomState);
+				observer.observe(targetNode, observeOptions ?? (targetNode === button ? { attributes: true } : {
+					attributes: true,
+					subtree: true,
+					childList: true
+				}));
+			} catch {
+				observer = void 0;
+			}
+		}
+		const unsubscribe = interceptNetwork(page, matchesUrl, (payload, url) => {
+			if (settled) return;
+			let result;
+			try {
+				result = confirmPayload(payload, url);
+			} catch (error) {
+				finishReject(error);
+				return;
+			}
+			checkDomState();
+			if (settled) return;
+			const current = readCurrentState();
+			if (current === expectedFavorited || hasFlipped && current === void 0) {
+				finishResolve(result);
+				return;
+			}
+			if (flipTimeoutMs !== void 0) {
+				finishReject(/* @__PURE__ */ new Error(`${label} did not update the native button.`));
+				return;
+			}
+			confirmedResult = { value: result };
+			if (settleTimer === void 0) settleTimer = setTimeout(() => {
+				checkDomState();
+				if (!settled) finishResolve(result);
+			}, settleDelayMs);
+		});
+		const timeoutTimer = setTimeout(() => {
+			finishReject(/* @__PURE__ */ new Error(`${label} timed out.`));
+		}, timeoutMs);
+		if (flipTimeoutMs !== void 0) flipTimer = setTimeout(() => {
+			checkDomState();
+			if (!settled && !hasFlipped) finishReject(/* @__PURE__ */ new Error(`${label} native button did not respond.`));
+		}, flipTimeoutMs);
+		try {
+			button.click();
+		} catch (error) {
+			finishReject(error);
+			return;
+		}
+		checkDomState();
+	});
+}
+
 // src/likes.ts
 const operations = {
 	favorite: {
@@ -4023,12 +4239,133 @@ const operations = {
 		resultKey: "unfavorite_tweet"
 	}
 };
+const xHosts$1 = /* @__PURE__ */ new Set([
+	"x.com",
+	"twitter.com",
+	"mobile.twitter.com"
+]);
+const statusPath = /^\/(?:\w+|i\/web)\/status\/(\d+)(?:\/|$)/;
+const mediaStatusPath = /^\/(?:\w+\vert{}i\/web)\/status\/\d+\/(?:photo\vert{}video)(?:\/\vert{}$)/;
+const defaultLikeTimeoutMs = 8e3;
+const defaultFlipTimeoutMs = 500;
 function csrfToken() {
 	return document.cookie.split("; ").find((entry) => entry.startsWith("ct0="))?.slice(4);
 }
-async function setTweetLike(tweetId, favorited, signal) {
+function requireCsrfToken() {
 	const token = csrfToken();
 	if (!token) throw new Error("X likes require a signed-in session.");
+	return token;
+}
+function assertLikePayload(payload, operation) {
+	const body = typeof payload === "object" && payload !== null && !Array.isArray(payload) ? payload : void 0;
+	if (Array.isArray(body?.errors) && body.errors.length) throw new Error(`${operation.name} returned an error.`);
+	if (body?.data?.[operation.resultKey] !== "Done") throw new Error(`${operation.name} did not confirm the update.`);
+}
+function isInsideQuotedContainer(node, article) {
+	for (let current = node.parentElement; current && current !== article; current = current.parentElement) if (current.tagName === "ARTICLE" || current.getAttribute("role") === "link") return true;
+	return false;
+}
+function extractStatusLink(anchor) {
+	const rawHref = anchor.getAttribute("href");
+	if (!rawHref) return;
+	let url;
+	try {
+		url = new URL(rawHref, location.origin);
+	} catch {
+		return;
+	}
+	if (url.origin !== location.origin) return;
+	const match = statusPath.exec(url.pathname);
+	if (!match) return;
+	return {
+		id: match[1],
+		isMedia: mediaStatusPath.test(url.pathname)
+	};
+}
+function resolveArticleTweetId(article) {
+	const timeIds = /* @__PURE__ */ new Set();
+	const nonMediaIds = /* @__PURE__ */ new Set();
+	for (const anchor of article.querySelectorAll("a[href*=\"/status/\"]")) {
+		if (anchor.closest("article") !== article) continue;
+		if (isInsideQuotedContainer(anchor, article)) continue;
+		const parsed = extractStatusLink(anchor);
+		if (!parsed) continue;
+		if (anchor.querySelector("time")) timeIds.add(parsed.id);
+		else if (!parsed.isMedia) nonMediaIds.add(parsed.id);
+	}
+	if (timeIds.size === 1) return Array.from(timeIds)[0];
+	if (timeIds.size > 1) return void 0;
+	if (nonMediaIds.size === 1) return Array.from(nonMediaIds)[0];
+}
+function readButtonFavorited(button) {
+	const testId = button.getAttribute("data-testid");
+	if (testId === "like") return false;
+	if (testId === "unlike") return true;
+}
+function findArticleLikeButtons(article) {
+	const candidates = [];
+	for (const button of article.querySelectorAll("[data-testid=\"like\"], [data-testid=\"unlike\"]")) {
+		if (button.closest("article") !== article) continue;
+		if (isInsideQuotedContainer(button, article)) continue;
+		candidates.push(button);
+	}
+	return candidates;
+}
+function findUniqueArticleLikeButton(article) {
+	const candidates = findArticleLikeButtons(article);
+	return candidates.length === 1 ? candidates[0] : void 0;
+}
+function isLikeMutationUrl(input, operationName) {
+	try {
+		const url = new URL(input, location.origin);
+		const operation = /^\/i\/api\/graphql\/[^/]+\/([\w]+)\/?$/.exec(url.pathname)?.[1];
+		return xHosts$1.has(url.hostname) && operation === operationName;
+	} catch {
+		return false;
+	}
+}
+function resolveNativeLikeButton(target, tweetId, expectedFavorited) {
+	return resolveNativeFavoriteButton({
+		target,
+		expectedFavorited,
+		findScope: (node) => node.closest("article"),
+		isExcludedTarget: (node, article) => isInsideQuotedContainer(node, article),
+		verifyScope: (article) => resolveArticleTweetId(article) === tweetId,
+		findButtons: findArticleLikeButtons,
+		readState: readButtonFavorited
+	});
+}
+async function clickNativeLikeButton(button, favorited, signal, options = {}) {
+	const operation = favorited ? operations.favorite : operations.unfavorite;
+	const article = button.closest("article");
+	return clickNativeFavoriteButton({
+		button,
+		favorited,
+		signal,
+		page: options.page,
+		label: operation.name,
+		ensureSession: () => {
+			requireCsrfToken();
+		},
+		matchesUrl: (url) => isLikeMutationUrl(url, operation.name),
+		confirmPayload: (payload) => {
+			assertLikePayload(payload, operation);
+		},
+		readState: readButtonFavorited,
+		resolveCurrentButton: () => article?.isConnected ? findUniqueArticleLikeButton(article) : void 0,
+		observeTarget: article ?? button,
+		observeOptions: {
+			attributes: true,
+			attributeFilter: ["data-testid"],
+			subtree: Boolean(article),
+			childList: Boolean(article)
+		},
+		timeoutMs: options.timeoutMs ?? defaultLikeTimeoutMs,
+		flipTimeoutMs: options.flipTimeoutMs ?? defaultFlipTimeoutMs
+	});
+}
+async function setTweetLike(tweetId, favorited, signal) {
+	const token = requireCsrfToken();
 	const operation = favorited ? operations.favorite : operations.unfavorite;
 	const response = await fetch(`${location.origin}/i/api/graphql/${operation.queryId}/${operation.name}`, {
 		method: "POST",
@@ -4053,9 +4390,7 @@ async function setTweetLike(tweetId, favorited, signal) {
 	} catch {
 		throw new Error(`${operation.name} returned an unreadable response.`);
 	}
-	const body = typeof payload === "object" && payload !== null && !Array.isArray(payload) ? payload : void 0;
-	if (Array.isArray(body?.errors) && body.errors.length) throw new Error(`${operation.name} returned an error.`);
-	if (body?.data?.[operation.resultKey] !== "Done") throw new Error(`${operation.name} did not confirm the update.`);
+	assertLikePayload(payload, operation);
 }
 
 // src/native-dock.ts
@@ -4349,80 +4684,6 @@ function createBackToTop(host, i18n, page = window) {
 	refresh();
 }
 
-// ../../packages/core/src/infra/network-interceptor.ts
-const subscribersByPage = /* @__PURE__ */ new WeakMap();
-function jsonType(contentType) {
-	return /[/+]json$/i.test(contentType?.split(";")[0].trim() ?? "");
-}
-function matching(subscribers, url) {
-	return Array.from(subscribers).filter(({ matches }) => {
-		try {
-			return matches(url);
-		} catch {
-			return false;
-		}
-	});
-}
-async function dispatch(subscribers, data, url) {
-	await Promise.allSettled(subscribers.map(async ({ consume }) => consume(data, url)));
-}
-function install(page, subscribers) {
-	const fetch = page.fetch;
-	page.fetch = function(...args) {
-		const result = Reflect.apply(fetch, this, args);
-		result.then(async (response) => {
-			if (!jsonType(response.headers.get("content-type"))) return;
-			const input = args[0];
-			const url = response.url || (typeof input === "object" && "url" in input ? input.url : String(input));
-			const receivers = matching(subscribers, url);
-			if (receivers.length) await dispatch(receivers, await response.clone().json(), url);
-		}).catch(() => {});
-		return result;
-	};
-	const prototype = page.XMLHttpRequest.prototype;
-	const send = prototype.send;
-	const observed = /* @__PURE__ */ new WeakSet();
-	prototype.send = function(body) {
-		if (!observed.has(this)) {
-			this.addEventListener("load", () => {
-				try {
-					const url = this.responseURL;
-					if (!jsonType(this.getResponseHeader("content-type"))) return;
-					const receivers = matching(subscribers, url);
-					if (!receivers.length) return;
-					const kind = this.responseType;
-					const response = kind === "" || kind === "text" ? this.responseText : this.response;
-					Promise.resolve().then(async () => {
-						if (kind === "json") await dispatch(receivers, structuredClone(response), url);
-						else {
-							const text = response instanceof Blob ? await response.text() : response instanceof ArrayBuffer ? new TextDecoder().decode(response) : response;
-							if (typeof text === "string") await dispatch(receivers, JSON.parse(text), url);
-						}
-					}).catch(() => {});
-				} catch {}
-			});
-			observed.add(this);
-		}
-		return send.call(this, body);
-	};
-}
-function interceptNetwork(page, matches, consume) {
-	let subscribers = subscribersByPage.get(page);
-	if (!subscribers) {
-		subscribers = /* @__PURE__ */ new Set();
-		install(page, subscribers);
-		subscribersByPage.set(page, subscribers);
-	}
-	const subscription = {
-		matches,
-		consume
-	};
-	subscribers.add(subscription);
-	return () => {
-		subscribers.delete(subscription);
-	};
-}
-
 // src/tweets.ts
 const watchedOperations = /* @__PURE__ */ new Set([
 	"Bookmarks",
@@ -4488,23 +4749,25 @@ function createTweetIndex(capacity = 1e3) {
 			});
 		},
 		/** 记录 X 原生状态；一旦偏离操作前的基线，覆盖状态即解除。 */
-		syncNative(id, favorited) {
+		syncNative(id, favorited, favoriteCount) {
 			const existing = index.get(id);
 			if (!existing || favorited === void 0) return;
 			if (existing.likeOverride) {
 				if (favorited === existing.likeBase) return;
 				const next = {
 					...existing,
-					favorited
+					favorited,
+					...favoriteCount !== void 0 ? { favoriteCount } : {}
 				};
 				delete next.likeOverride;
 				delete next.likeBase;
 				index.set(id, next);
 				return;
 			}
-			if (favorited !== existing.favorited) index.set(id, {
+			if (favorited !== existing.favorited || favoriteCount !== void 0 && favoriteCount !== existing.favoriteCount) index.set(id, {
 				...existing,
-				favorited
+				favorited,
+				...favoriteCount !== void 0 ? { favoriteCount } : {}
 			});
 		},
 		add(payload) {
@@ -4606,7 +4869,8 @@ const preview = {
 		return gallery ? {
 			id: link.status,
 			items: gallery.photos.map((photo) => item(photo, link.status)),
-			initialIndex: gallery.start
+			initialIndex: gallery.start,
+			context: { target }
 		} : null;
 	},
 	async loadMeta(target, id) {
@@ -4617,9 +4881,21 @@ const preview = {
 			favorited
 		} } : null;
 	},
-	async toggleFavorite({ gallery, favorite, signal }) {
+	async toggleFavorite({ gallery, context, favorite, signal }) {
 		if (!tweets) return null;
 		const favorited = !favorite.favorited;
+		const nativeMatch = resolveNativeLikeButton(context?.target, gallery.id, favorite.favorited);
+		if (nativeMatch?.status === "ready") {
+			await clickNativeLikeButton(nativeMatch.button, favorited, signal, { page: unsafeWindow });
+			const current = context?.target ? readPostTweet(context.target, gallery.id) : void 0;
+			const count = current?.favorited === favorited && typeof current.favorite_count === "number" ? current.favorite_count : Math.max(0, favorite.count + (favorited ? 1 : -1));
+			tweets.syncNative(gallery.id, favorited, count);
+			return {
+				...favorite,
+				count,
+				favorited
+			};
+		}
 		await setTweetLike(gallery.id, favorited, signal);
 		const count = Math.max(0, favorite.count + (favorited ? 1 : -1));
 		tweets.setLike(gallery.id, favorited, count, favorite.favorited);
