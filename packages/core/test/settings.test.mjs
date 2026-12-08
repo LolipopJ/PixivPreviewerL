@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  formatFieldError,
+  readControlValue,
+  writeControlValue,
+} from "../src/settings/controls.ts";
+import {
   composeSettingsSchema,
   createSettingsStore,
   formatSettingInput,
@@ -190,4 +195,69 @@ test("supports text, integer, exclusiveMin, scale, allowNullUnlimited, and cross
   assert.equal(draft.get("timeoutMs"), 30_000);
   assert.equal((await draft.save()).ok, true);
   assert.equal(store.value.timeoutMs, 30_000);
+});
+
+test("settings control helpers format errors and read/write field values", () => {
+  const i18n = {
+    t: (key) =>
+      ({
+        unlimited: "Unlimited",
+        unitSec: "s",
+        errRequired: "Required",
+      })[key] ?? key,
+    format: (key, value) => `${key}:${value}`,
+  };
+
+  const scaledNumberField = {
+    key: "timeoutMs",
+    kind: "number",
+    defaultValue: 30_000,
+    min: 1000,
+    max: 60_000,
+    scale: 1000,
+    unit: "unitSec",
+  };
+  const unlimitedField = {
+    key: "maxAttempts",
+    kind: "number",
+    defaultValue: null,
+    min: 1,
+    integer: true,
+    allowNullUnlimited: true,
+  };
+  const booleanField = {
+    key: "enabled",
+    kind: "boolean",
+    defaultValue: true,
+  };
+  const textField = {
+    key: "tags",
+    kind: "text",
+    defaultValue: "",
+  };
+
+  assert.equal(
+    formatFieldError(scaledNumberField, "errMin", i18n),
+    "errMin:1 s"
+  );
+  assert.equal(
+    formatFieldError(scaledNumberField, "errMax", i18n),
+    "errMax:60 s"
+  );
+  assert.equal(formatFieldError(textField, "errRequired", i18n), "Required");
+
+  const checkbox = { checked: false, value: "on" };
+  writeControlValue(booleanField, checkbox, true);
+  assert.equal(checkbox.checked, true);
+  assert.equal(readControlValue(booleanField, checkbox, i18n), true);
+
+  const numInput = { checked: false, value: "" };
+  writeControlValue(scaledNumberField, numInput, 15_000);
+  assert.equal(numInput.value, "15");
+  assert.equal(readControlValue(scaledNumberField, numInput, i18n), "15");
+
+  const unlimitedInput = { checked: false, value: "  unlimited  " };
+  assert.equal(readControlValue(unlimitedField, unlimitedInput, i18n), null);
+  writeControlValue(unlimitedField, unlimitedInput, null);
+  assert.equal(unlimitedInput.value, "");
 });
