@@ -3,8 +3,11 @@ import { convertObjectKeysFromSnakeToCamel } from "@previewer/core/infra/object"
 
 import { getSettings } from "../adapters/settings";
 import {
-  cacheIllustrationDetails,
+  type CachedIllustrationDetails,
+  deleteCachedIllustrationDetails,
+  enqueueIllustrationDetailsCache,
   getCachedIllustrationDetails,
+  patchCachedIllustrationBookmark,
 } from "../databases";
 import type { IllustrationDetails } from "../types";
 import { iLog } from "../utils/logger";
@@ -19,8 +22,129 @@ const USER_ILLUSTRATIONS_CACHE_PREFIX =
   "PIXIV_PREVIEWER_CACHED_ARTWORKS_OF_USER_";
 const USER_ILLUSTRATIONS_CACHE_VERSION = 1;
 
+const NEW_ILLUSTRATION_CACHE_PREFIX = "PIXIV_PREVIEWER_CACHED_NEW_ILLUST_";
+const NEW_ILLUSTRATION_CACHE_VERSION = 1;
+
+interface NewIllustrationCacheEntry {
+  version: number;
+  cachedAt: number;
+  details: IllustrationDetails;
+}
+
 const pendingIllustrationDetails =
   createPendingPromiseCache<IllustrationDetails | null>();
+
+const getNewIllustrationCacheKey = (id: string) =>
+  `${NEW_ILLUSTRATION_CACHE_PREFIX}${id}`;
+
+const listNewIllustrationCacheKeys = () => {
+  if (typeof sessionStorage === "undefined") return [];
+  const keys: string[] = [];
+  for (let i = 0; i < sessionStorage.length; i += 1) {
+    const key = sessionStorage.key(i);
+    if (key?.startsWith(NEW_ILLUSTRATION_CACHE_PREFIX)) keys.push(key);
+  }
+  return keys;
+};
+
+const readNewIllustrationCache = (
+  id: string
+): NewIllustrationCacheEntry | null => {
+  if (typeof sessionStorage === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(getNewIllustrationCacheKey(id));
+    if (!raw) return null;
+    const entry = JSON.parse(raw) as Partial<NewIllustrationCacheEntry>;
+    if (
+      entry.version !== NEW_ILLUSTRATION_CACHE_VERSION ||
+      typeof entry.cachedAt !== "number" ||
+      !entry.details ||
+      typeof entry.details !== "object"
+    ) {
+      return null;
+    }
+    return entry as NewIllustrationCacheEntry;
+  } catch (error) {
+    iLog.i("Failed to read new illustration session cache:", error);
+    return null;
+  }
+};
+
+const writeNewIllustrationCache = (
+  details: IllustrationDetails,
+  now: number = Date.now()
+) => {
+  if (typeof sessionStorage === "undefined") return;
+  const key = getNewIllustrationCacheKey(details.id);
+  const entry: NewIllustrationCacheEntry = {
+    version: NEW_ILLUSTRATION_CACHE_VERSION,
+    cachedAt: now,
+    details,
+  };
+  const value = JSON.stringify(entry);
+  try {
+    sessionStorage.setItem(key, value);
+    return;
+  } catch (error) {
+    iLog.w("Failed to write new illustration session cache, retrying:", error);
+  }
+
+  try {
+    listNewIllustrationCacheKeys().forEach((item) =>
+      sessionStorage.removeItem(item)
+    );
+    sessionStorage.setItem(key, value);
+  } catch (error) {
+    iLog.w("Failed to write new illustration session cache:", error);
+  }
+};
+
+const deleteNewIllustrationCache = (id: string) => {
+  if (typeof sessionStorage === "undefined") return;
+  try {
+    sessionStorage.removeItem(getNewIllustrationCacheKey(id));
+  } catch {
+    // 忽略存储不可用错误
+  }
+};
+
+const patchNewIllustrationBookmark = (
+  id: string,
+  bookmarkId: string | undefined
+) => {
+  const existing = readNewIllustrationCache(id);
+  if (!existing) return;
+  const nextDetails: IllustrationDetails = { ...existing.details };
+  if (bookmarkId) nextDetails.bookmarkId = bookmarkId;
+  else delete nextDetails.bookmarkId;
+  // 标脏时间戳以便下次按需刷新收藏数，同时保留静态字段与 stale 兜底
+  writeNewIllustrationCache(nextDetails, 0);
+};
+
+/** 清理 Session Storage 中缓存的新作品详情，供“清除缓存”使用 */
+export const clearNewIllustrationsCache = () => {
+  if (typeof sessionStorage === "undefined") return;
+  listNewIllustrationCacheKeys().forEach((item) =>
+    sessionStorage.removeItem(item)
+  );
+};
+
+/** 使指定作品在 IndexedDB 与 Session Storage 中的详情缓存同时失效 */
+export const invalidateIllustrationDetailsCache = (
+  id: string
+): Promise<boolean> => {
+  deleteNewIllustrationCache(id);
+  return deleteCachedIllustrationDetails([id]);
+};
+
+/** 收藏状态变更后原地更新 IndexedDB 与 Session Storage 中的缓存记录 */
+export const patchIllustrationBookmarkCache = (
+  id: string,
+  bookmarkId: string | undefined
+): Promise<boolean> => {
+  patchNewIllustrationBookmark(id, bookmarkId);
+  return patchCachedIllustrationBookmark(id, bookmarkId);
+};
 
 /** 请求指定作品的详细信息 */
 const requestIllustrationDetails = async (
@@ -57,9 +181,10 @@ const requestIllustrationDetails = async (
 };
 
 /**
- * 从 IndexedDB 或接口获取指定作品的详细信息。
+ * 从 IndexedDB / Session Storage 或接口获取指定作品的详细信息。
  * 静态字段与可变字段分别控制有效期：可变字段过期时会重新请求，
  * 请求失败则退回缓存数据，避免排序因单个作品请求失败而中断。
+ * 发布未满 `newIllustrationNoCacheMs` 的新作品不写入 IndexedDB，而是缓存于 Session Storage 在同一会话内复用。
  *
  * @param maxStale 可变字段的额外容忍时长（毫秒）。预览等不要求收藏数实时的场景
  * 可以传入更大的值，减少重复请求。
@@ -71,13 +196,24 @@ export const getIllustrationDetailsWithCache = (
   const signal = retry?.signal;
   const getDetails = async () => {
     signal?.throwIfAborted();
-    const { illustrationMutableCacheTtlMs } = getSettings();
-    const cached = await getCachedIllustrationDetails(
-      id,
-      Date.now(),
-      illustrationMutableCacheTtlMs + maxStale
-    );
+    const { illustrationMutableCacheTtlMs, newIllustrationNoCacheMs } =
+      getSettings();
+    const now = Date.now();
+    const mutableMaxAge = illustrationMutableCacheTtlMs + maxStale;
+    let cached: CachedIllustrationDetails | null =
+      await getCachedIllustrationDetails(id, now, mutableMaxAge);
     signal?.throwIfAborted();
+
+    if (!cached) {
+      const sessionEntry = readNewIllustrationCache(id);
+      if (sessionEntry) {
+        cached = {
+          details: sessionEntry.details,
+          mutableFresh: now - sessionEntry.cachedAt <= mutableMaxAge,
+        };
+      }
+    }
+
     if (cached?.mutableFresh) {
       iLog.d(`Use cached details of illustration ${id}`, cached.details);
       return cached.details;
@@ -87,7 +223,16 @@ export const getIllustrationDetailsWithCache = (
       const illustDetails = await requestIllustrationDetails(id, retry);
       signal?.throwIfAborted();
       if (illustDetails) {
-        void cacheIllustrationDetails([illustDetails]);
+        const fetchedAt = Date.now();
+        if (
+          fetchedAt - illustDetails.uploadTimestamp * 1000 <=
+          newIllustrationNoCacheMs
+        ) {
+          writeNewIllustrationCache(illustDetails, fetchedAt);
+        } else {
+          deleteNewIllustrationCache(id);
+          enqueueIllustrationDetailsCache(illustDetails);
+        }
         return illustDetails;
       }
     } catch (error) {
@@ -185,6 +330,7 @@ const readUserIllustrationsCache = (userId: string) => {
 
 /** 列出 Session Storage 中本功能写入的 key（先在遍历中收集，避免边删边遍历） */
 const listUserIllustrationsCacheKeys = () => {
+  if (typeof sessionStorage === "undefined") return [];
   const keys: string[] = [];
   for (let i = 0; i < sessionStorage.length; i += 1) {
     const key = sessionStorage.key(i);

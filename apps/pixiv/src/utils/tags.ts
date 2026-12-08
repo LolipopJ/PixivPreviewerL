@@ -42,7 +42,9 @@ const emptyTagTranslationState = (): TagTranslationState => ({
 });
 
 type LocalTagEdit = (state: LocalTagState) => boolean;
+type TagTranslationEdit = (state: TagTranslationState) => boolean;
 const pendingEdits: LocalTagEdit[] = [];
+const pendingTranslationEdits: TagTranslationEdit[] = [];
 
 const readLocalTagState = (): LocalTagState =>
   GM_getValues({ [LOCAL_TAGS_KEY]: emptyLocalTagState() })[LOCAL_TAGS_KEY];
@@ -82,37 +84,31 @@ const ensureTagTranslationGmListener = () => {
 
 const tagTranslationState = createReadThroughCache<TagTranslationState>(() => {
   ensureTagTranslationGmListener();
-  return readTagTranslationState();
+  const state = readTagTranslationState();
+  for (const edit of pendingTranslationEdits) edit(state);
+  return state;
 });
 
-const updateTagTranslationState = async (
-  mutate: (state: TagTranslationState) => boolean
-) => {
-  ensureTagTranslationGmListener();
-  try {
-    await navigator.locks.request(LOCAL_TAG_TRANSLATIONS_KEY, () => {
-      const state = readTagTranslationState();
-      if (mutate(state)) {
-        GM_setValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: state });
-      }
-      tagTranslationState.invalidate();
-    });
-  } catch (error) {
-    iLog.e("Failed to update tag translation cache:", error);
-  }
-};
-
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let translationPersistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistSettingsSubscribed = false;
+let pagehideFlushRegistered = false;
+
+const ensurePagehideFlushListener = () => {
+  if (pagehideFlushRegistered || typeof window === "undefined") return;
+  pagehideFlushRegistered = true;
+  window.addEventListener("pagehide", () => {
+    void flushLocalTagState();
+    void flushTagTranslationState();
+  });
+};
 
 const ensurePersistSettingsListener = () => {
   if (persistSettingsSubscribed) return;
   persistSettingsSubscribed = true;
   subscribeSettings((next, prev) => {
-    if (
-      next.localTagPersistDelayMs !== prev.localTagPersistDelayMs &&
-      persistTimer !== null
-    ) {
+    if (next.localTagPersistDelayMs === prev.localTagPersistDelayMs) return;
+    if (persistTimer !== null) {
       if (next.localTagPersistDelayMs === 0) {
         void flushLocalTagState();
       } else {
@@ -121,15 +117,36 @@ const ensurePersistSettingsListener = () => {
         schedulePersist();
       }
     }
+    if (translationPersistTimer !== null) {
+      if (next.localTagPersistDelayMs === 0) {
+        void flushTagTranslationState();
+      } else {
+        clearTimeout(translationPersistTimer);
+        translationPersistTimer = null;
+        scheduleTranslationPersist();
+      }
+    }
   });
 };
 
 /** 延迟批量落盘，合并同一轮操作中的多次写入 */
 const schedulePersist = () => {
   ensurePersistSettingsListener();
+  ensurePagehideFlushListener();
   if (persistTimer !== null) return;
   persistTimer = setTimeout(
     flushLocalTagState,
+    getSettings().localTagPersistDelayMs
+  );
+};
+
+/** 延迟批量落盘标签翻译，避免批量翻译时反复全量序列化写回 GM 存储 */
+const scheduleTranslationPersist = () => {
+  ensurePersistSettingsListener();
+  ensurePagehideFlushListener();
+  if (translationPersistTimer !== null) return;
+  translationPersistTimer = setTimeout(
+    flushTagTranslationState,
     getSettings().localTagPersistDelayMs
   );
 };
@@ -155,6 +172,31 @@ export const flushLocalTagState = async () => {
     });
   } catch (error) {
     iLog.e("Failed to save local tags:", error);
+  }
+};
+
+/** 在浏览器锁内把待提交的标签翻译写入应用到最新的存储状态。 */
+export const flushTagTranslationState = async () => {
+  ensureTagTranslationGmListener();
+  if (translationPersistTimer !== null) {
+    clearTimeout(translationPersistTimer);
+    translationPersistTimer = null;
+  }
+  if (!pendingTranslationEdits.length) return;
+  try {
+    await navigator.locks.request(LOCAL_TAG_TRANSLATIONS_KEY, () => {
+      if (!pendingTranslationEdits.length) return;
+      const state = readTagTranslationState();
+      let changed = false;
+      for (const edit of pendingTranslationEdits) {
+        if (edit(state)) changed = true;
+      }
+      if (changed) GM_setValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: state });
+      pendingTranslationEdits.length = 0;
+      tagTranslationState.invalidate();
+    });
+  } catch (error) {
+    iLog.e("Failed to update tag translation cache:", error);
   }
 };
 
@@ -211,6 +253,25 @@ export const cacheLocalTagDetails = (tag: string, details: TagDetails) => {
     item.metadata = metadata;
     return true;
   });
+};
+
+/** 清理所有本地标签中已过期的详情缓存 */
+export const pruneLocalTagMetadataCache = async () => {
+  const ttl = getSettings().localTagMetadataCacheTtlMs;
+  const now = Date.now();
+  editLocalTags(({ tags }) => {
+    let changed = false;
+    for (const item of tags) {
+      if (!item.metadata) continue;
+      const age = now - item.metadata.cachedAt;
+      if (age < 0 || age >= ttl) {
+        delete item.metadata;
+        changed = true;
+      }
+    }
+    return changed;
+  });
+  await flushLocalTagState();
 };
 
 export const getSortedLocalTags = () => {
@@ -285,6 +346,12 @@ export const getCachedTagTranslation = (tag: string): string | undefined => {
   return entry.translation;
 };
 
+/** 统计当前标签翻译缓存条目数（含尚未落盘的内存写入） */
+export const getTagTranslationCount = () => {
+  ensureTagTranslationGmListener();
+  return Object.keys(tagTranslationState.get().translations).length;
+};
+
 const evictOverflowTagTranslations = (
   state: TagTranslationState,
   maxEntries: number
@@ -299,38 +366,49 @@ const evictOverflowTagTranslations = (
   return true;
 };
 
-/** 缓存标签中文翻译；条目数超限时按容量一半向下取整淘汰最旧条目 */
-export const cacheTagTranslation = (tag: string, translation: string) =>
-  updateTagTranslationState((state) => {
-    state.translations[tag] = { translation, cachedAt: Date.now() };
-    evictOverflowTagTranslations(
-      state,
-      getSettings().tagTranslationCacheMaxEntries
-    );
+/** 缓存标签中文翻译；先更新内存态并防抖批量落盘，条目数超限时按容量一半向下取整淘汰最旧条目 */
+export const cacheTagTranslation = (tag: string, translation: string) => {
+  ensureTagTranslationGmListener();
+  const cachedAt = Date.now();
+  const maxEntries = getSettings().tagTranslationCacheMaxEntries;
+  const edit: TagTranslationEdit = (state) => {
+    state.translations[tag] = { translation, cachedAt };
+    evictOverflowTagTranslations(state, maxEntries);
     return true;
-  });
+  };
+  edit(tagTranslationState.get());
+  pendingTranslationEdits.push(edit);
+  scheduleTranslationPersist();
+};
 
 /** 按当前有效期与容量清理已保存的标签翻译缓存 */
-export const pruneTagTranslationCache = () => {
+export const pruneTagTranslationCache = async () => {
+  await flushTagTranslationState();
   const { tagTranslationCacheTtlMs, tagTranslationCacheMaxEntries } =
     getSettings();
   const now = Date.now();
-  return updateTagTranslationState((state) => {
-    let changed = false;
+  try {
+    await navigator.locks.request(LOCAL_TAG_TRANSLATIONS_KEY, () => {
+      const state = readTagTranslationState();
+      let changed = false;
 
-    for (const [tag, entry] of Object.entries(state.translations)) {
-      if (now - entry.cachedAt > tagTranslationCacheTtlMs) {
-        delete state.translations[tag];
+      for (const [tag, entry] of Object.entries(state.translations)) {
+        if (now - entry.cachedAt > tagTranslationCacheTtlMs) {
+          delete state.translations[tag];
+          changed = true;
+        }
+      }
+
+      if (evictOverflowTagTranslations(state, tagTranslationCacheMaxEntries)) {
         changed = true;
       }
-    }
 
-    if (evictOverflowTagTranslations(state, tagTranslationCacheMaxEntries)) {
-      changed = true;
-    }
-
-    return changed;
-  });
+      if (changed) GM_setValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: state });
+      tagTranslationState.invalidate();
+    });
+  } catch (error) {
+    iLog.e("Failed to prune tag translation cache:", error);
+  }
 };
 
 export const getTagFromPath = (pathname: string): string | null => {
@@ -343,11 +421,24 @@ export const getTagFromPath = (pathname: string): string | null => {
   }
 };
 
-/** 供“清除缓存”使用：丢弃标签状态与翻译的内存缓存 */
+/** 供“清除缓存”使用：清除本地标签附带的详情缓存与全部标签翻译缓存（保留用户保存的本地标签列表） */
 export const clearLocalTagCaches = async () => {
   ensureTagTranslationGmListener();
-  localTagState.invalidate();
-  tagTranslationState.invalidate();
+  if (translationPersistTimer !== null) {
+    clearTimeout(translationPersistTimer);
+    translationPersistTimer = null;
+  }
+  pendingTranslationEdits.length = 0;
+  editLocalTags(({ tags }) => {
+    let changed = false;
+    for (const item of tags) {
+      if (item.metadata) {
+        delete item.metadata;
+        changed = true;
+      }
+    }
+    return changed;
+  });
   await Promise.all([
     flushLocalTagState(),
     navigator.locks
@@ -359,4 +450,6 @@ export const clearLocalTagCaches = async () => {
         iLog.e("Failed to clear tag translation cache:", error);
       }),
   ]);
+  localTagState.invalidate();
+  tagTranslationState.invalidate();
 };

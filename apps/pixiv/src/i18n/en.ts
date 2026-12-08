@@ -262,7 +262,7 @@ export default {
   settings_field_newIllustrationNoCacheMs_label:
     "Delay before caching new artworks",
   settings_field_newIllustrationNoCacheMs_desc:
-    "Skip caching details for artworks published within this time window.",
+    "Skip persisting details to IndexedDB for artworks published within this window and reuse them in Session Storage instead.",
   settings_field_illustPagesCacheTtlMs_label: "Image page cache lifetime",
   settings_field_illustPagesCacheTtlMs_desc:
     "How long to cache image page URLs in IndexedDB.",

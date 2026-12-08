@@ -61,7 +61,7 @@ As a moderate Pixiv digital hoarder, Ocrosoft/PixivPreviewer has been a huge pro
   | In-memory preview metadata cache (image pages / Ugoira)   | Memory               | Page lifetime | 100 entries each                                            |
   | Decoded preview images                                    | Memory               | Page lifetime | 10 images (2× the preload window of 5 images)               |
 
-  Artworks published within the last 1 hour (by default) are not cached so early metadata does not get frozen. Opening an artwork page, including through in-site navigation, invalidates its cached details. When writes exceed the artwork detail or image page cache limit, the oldest entries are removed during browser idle time.
+  Details of artwork published within the last 12 hours (by default) are cached in Session Storage for reuse within the current tab session. Opening an artwork page, including through in-site navigation, invalidates its cached details. When writes exceed the artwork detail, image page, or Ugoira frame cache limit, the least recently accessed entries are removed during browser idle time.
 
   Right-click the Tampermonkey icon and select "Clear cache" to purge all local caches, or "Cache usage" to inspect current entry counts.
 

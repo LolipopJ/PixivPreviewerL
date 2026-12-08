@@ -319,17 +319,19 @@ export async function createUgoiraAnimation({
   onProgress: (percent: number) => void;
   signal: AbortSignal;
 }) {
-  const metadata = await getUgoiraMetadata(galleryId, signal);
-  signal.throwIfAborted();
+  // 优先复用 IndexedDB 已缓存的动图帧，命中时无需再请求 ugoira_meta
   const cached = await getCachedUgoiraFrames(galleryId).catch(() => null);
   signal.throwIfAborted();
-  const cachedFrames =
-    cached?.frames.length === metadata.frames.length &&
-    cached.frames.every(
-      (frame, index) => frame.file === metadata.frames[index].file
-    )
-      ? cached.frames
-      : undefined;
+  const cachedFrames = cached?.frames.length ? cached.frames : undefined;
+  const metadata: GetUgoiraMetaResponseData = cachedFrames
+    ? {
+        src: "",
+        originalSrc: "",
+        mime_type: cachedFrames[0]?.blob.type || "image/jpeg",
+        frames: cachedFrames.map(({ file, delay }) => ({ file, delay })),
+      }
+    : await getUgoiraMetadata(galleryId, signal);
+  signal.throwIfAborted();
   const source = await loadFrameSource({
     tools,
     metadata,

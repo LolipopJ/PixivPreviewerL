@@ -2,8 +2,8 @@ import { getSettings } from "../adapters/settings";
 import { iLog } from "../utils/logger";
 
 const INDEX_DB_NAME = "PIXIV_PREVIEWER_L";
-/** 3：为预览预渲染缓存作品分页的原始宽高 */
-const INDEX_DB_VERSION = 3;
+/** 4：为 IndexedDB 缓存表增加 lastAccessedAt 索引以支持近似 LRU 淘汰 */
+const INDEX_DB_VERSION = 4;
 
 export const ILLUSTRATION_DETAILS_CACHE_TABLE_KEY = "illustrationDetailsCache";
 export const ILLUST_PAGES_CACHE_TABLE_KEY = "illustPagesCache";
@@ -11,6 +11,7 @@ export const UGOIRA_FRAMES_CACHE_TABLE_KEY = "ugoiraFramesCache";
 
 export const STATIC_DATE_INDEX = "staticDate";
 export const CACHE_DATE_INDEX = "cacheDate";
+export const LAST_ACCESSED_AT_INDEX = "lastAccessedAt";
 
 export const CACHE_TABLE_KEYS = [
   ILLUSTRATION_DETAILS_CACHE_TABLE_KEY,
@@ -22,6 +23,9 @@ export type CacheTableKey = (typeof CACHE_TABLE_KEYS)[number];
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 let hasLoggedOpenError = false;
+
+const pendingAccessUpdates = new Map<CacheTableKey, Map<string, number>>();
+const scheduledAccessFlushes = new Set<CacheTableKey>();
 
 const openDatabase = (): Promise<IDBDatabase> =>
   new Promise((resolve, reject) => {
@@ -57,16 +61,19 @@ const openDatabase = (): Promise<IDBDatabase> =>
         { keyPath: "id" }
       );
       detailsStore.createIndex(STATIC_DATE_INDEX, "staticDate");
+      detailsStore.createIndex(LAST_ACCESSED_AT_INDEX, "lastAccessedAt");
 
       const pagesStore = db.createObjectStore(ILLUST_PAGES_CACHE_TABLE_KEY, {
         keyPath: "id",
       });
       pagesStore.createIndex(CACHE_DATE_INDEX, "cacheDate");
+      pagesStore.createIndex(LAST_ACCESSED_AT_INDEX, "lastAccessedAt");
 
       const framesStore = db.createObjectStore(UGOIRA_FRAMES_CACHE_TABLE_KEY, {
         keyPath: "id",
       });
       framesStore.createIndex(CACHE_DATE_INDEX, "cacheDate");
+      framesStore.createIndex(LAST_ACCESSED_AT_INDEX, "lastAccessedAt");
     };
 
     request.onsuccess = () => {
@@ -179,16 +186,100 @@ export const runTransaction = async (
   });
 };
 
+const flushAccessUpdatesForStore = async (storeName: CacheTableKey) => {
+  const updates = pendingAccessUpdates.get(storeName);
+  if (!updates?.size) return;
+  pendingAccessUpdates.delete(storeName);
+
+  await runTransaction(storeName, (store) => {
+    updates.forEach((accessedAt, id) => {
+      const request = store.get(id);
+      request.onsuccess = () => {
+        const record = request.result as
+          ({ lastAccessedAt?: number } & Record<string, unknown>) | undefined;
+        if (!record) return;
+        if (
+          typeof record.lastAccessedAt === "number" &&
+          record.lastAccessedAt >= accessedAt
+        ) {
+          return;
+        }
+        store.put({ ...record, lastAccessedAt: accessedAt });
+      };
+    });
+  });
+};
+
+/** 记录缓存命中时间并在空闲期批量回写，避免每次读取都触发写事务 */
+export const touchCacheAccess = (
+  storeName: CacheTableKey,
+  id: string,
+  now: number = Date.now()
+) => {
+  let updates = pendingAccessUpdates.get(storeName);
+  if (!updates) {
+    updates = new Map();
+    pendingAccessUpdates.set(storeName, updates);
+  }
+  const prev = updates.get(id);
+  if (prev === undefined || prev < now) updates.set(id, now);
+
+  if (scheduledAccessFlushes.has(storeName)) return;
+  scheduledAccessFlushes.add(storeName);
+  requestIdleCallback(
+    () => {
+      scheduledAccessFlushes.delete(storeName);
+      void flushAccessUpdatesForStore(storeName);
+    },
+    { timeout: getSettings().cacheCleanupIdleTimeoutMs }
+  );
+};
+
+/** 清理尚未落盘的访问时间记录，供删除或清空缓存时调用 */
+export const clearPendingAccessUpdates = (
+  storeName?: CacheTableKey,
+  ids?: readonly string[]
+) => {
+  if (!storeName) {
+    pendingAccessUpdates.clear();
+    return;
+  }
+  const updates = pendingAccessUpdates.get(storeName);
+  if (!updates) return;
+  if (!ids) {
+    pendingAccessUpdates.delete(storeName);
+    return;
+  }
+  for (const id of ids) updates.delete(id);
+  if (!updates.size) pendingAccessUpdates.delete(storeName);
+};
+
+/** 立即刷盘指定表的待回写访问时间 */
+export const flushPendingAccessUpdates = async (
+  storeName?: CacheTableKey
+): Promise<void> => {
+  if (storeName) {
+    await flushAccessUpdatesForStore(storeName);
+    return;
+  }
+  await Promise.all(
+    Array.from(pendingAccessUpdates.keys()).map((key) =>
+      flushAccessUpdatesForStore(key)
+    )
+  );
+};
+
 /**
- * 清理单个缓存表：在同一次游标遍历中删除过期与超出上限（按时间升序）的记录。
+ * 清理单个缓存表：先按 TTL 索引删除过期记录，再按 `lastAccessedAt` 升序（近似 LRU）淘汰超限记录。
  */
 export const pruneCacheTable = async (
-  storeName: string,
-  indexName: string,
+  storeName: CacheTableKey,
+  ttlIndexName: string,
   maxAge: number,
   maxEntries: number,
   onlyOverflow = false
 ): Promise<void> => {
+  await flushPendingAccessUpdates(storeName);
   const db = await getDatabase();
   if (!db) return;
 
@@ -198,24 +289,41 @@ export const pruneCacheTable = async (
     try {
       const transaction = db.transaction(storeName, "readwrite");
       const store = transaction.objectStore(storeName);
-      const index = store.index(indexName);
 
-      const countRequest = store.count();
-      countRequest.onsuccess = () => {
-        // 索引按时间升序，最旧的记录排在最前面
-        let overLimit = Math.max(0, countRequest.result - maxEntries);
-        if (onlyOverflow && overLimit === 0) return;
-        const cursorRequest = index.openKeyCursor();
-        cursorRequest.onsuccess = () => {
-          const cursor = cursorRequest.result;
-          if (!cursor) return;
-          const expired = Number(cursor.key) <= cutoff;
-          if (!expired && overLimit <= 0) return;
-          overLimit -= 1;
+      const pruneOverflow = () => {
+        const countRequest = store.count();
+        countRequest.onsuccess = () => {
+          let overLimit = Math.max(0, countRequest.result - maxEntries);
+          if (overLimit <= 0) return;
+          const lruCursorRequest = store
+            .index(LAST_ACCESSED_AT_INDEX)
+            .openKeyCursor();
+          lruCursorRequest.onsuccess = () => {
+            const cursor = lruCursorRequest.result;
+            if (!cursor || overLimit <= 0) return;
+            overLimit -= 1;
+            store.delete(cursor.primaryKey);
+            cursor.continue();
+          };
+        };
+      };
+
+      if (onlyOverflow) {
+        pruneOverflow();
+      } else {
+        const ttlCursorRequest = store
+          .index(ttlIndexName)
+          .openKeyCursor(IDBKeyRange.upperBound(cutoff));
+        ttlCursorRequest.onsuccess = () => {
+          const cursor = ttlCursorRequest.result;
+          if (!cursor) {
+            pruneOverflow();
+            return;
+          }
           store.delete(cursor.primaryKey);
           cursor.continue();
         };
-      };
+      }
 
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => {
@@ -237,6 +345,7 @@ export const pruneCacheTable = async (
 export const clearCacheTables = async (
   storeNames: readonly CacheTableKey[]
 ): Promise<boolean> => {
+  storeNames.forEach((storeName) => clearPendingAccessUpdates(storeName));
   const results = await Promise.all(
     storeNames.map((storeName) =>
       runTransaction(storeName, (store) => {

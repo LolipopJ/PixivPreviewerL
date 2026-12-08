@@ -2,9 +2,12 @@ import { getSettings } from "../adapters/settings";
 import { iLog } from "../utils/logger";
 import {
   CACHE_DATE_INDEX,
+  clearPendingAccessUpdates,
+  flushPendingAccessUpdates,
   getDatabase,
   runRequest,
   runTransaction,
+  touchCacheAccess,
   UGOIRA_FRAMES_CACHE_TABLE_KEY,
 } from "./connection";
 
@@ -22,10 +25,25 @@ export interface UgoiraFramesCache {
   /** 所有帧的字节数之和 */
   size: number;
   cacheDate: number;
+  lastAccessedAt: number;
 }
 
 /** 剩余可用空间比例低于该值时不再写入缓存，避免挤占 Pixiv 自身的存储 */
 const MIN_FREE_STORAGE_RATIO = 0.2;
+
+let pendingUgoiraPrune = false;
+
+const scheduleUgoiraPrune = () => {
+  if (pendingUgoiraPrune) return;
+  pendingUgoiraPrune = true;
+  requestIdleCallback(
+    () => {
+      pendingUgoiraPrune = false;
+      void pruneUgoiraFrameCache();
+    },
+    { timeout: getSettings().cacheCleanupIdleTimeoutMs }
+  );
+};
 
 const sumFrameSize = (frames: UgoiraCachedFrame[]) =>
   frames.reduce((total, frame) => total + frame.blob.size, 0);
@@ -42,11 +60,14 @@ const hasEnoughStorage = async (size: number) => {
   }
 };
 
-/** 读取缓存的动图帧，过期或超出有效期时返回 `null` */
+/** 读取缓存的动图帧，过期或损坏时返回 `null` */
 export const getCachedUgoiraFrames = async (
   id: string,
   now: number = Date.now()
-): Promise<Omit<UgoiraFramesCache, "id" | "size" | "cacheDate"> | null> => {
+): Promise<Omit<
+  UgoiraFramesCache,
+  "id" | "size" | "cacheDate" | "lastAccessedAt"
+> | null> => {
   const { ugoiraCacheTtlMs } = getSettings();
   const entry = await runRequest<UgoiraFramesCache | undefined>(
     UGOIRA_FRAMES_CACHE_TABLE_KEY,
@@ -56,6 +77,7 @@ export const getCachedUgoiraFrames = async (
   if (!entry?.frames?.length) return null;
 
   if (now - entry.cacheDate > ugoiraCacheTtlMs) {
+    clearPendingAccessUpdates(UGOIRA_FRAMES_CACHE_TABLE_KEY, [id]);
     void runTransaction(UGOIRA_FRAMES_CACHE_TABLE_KEY, (store) => {
       store.delete(id);
     });
@@ -66,16 +88,23 @@ export const getCachedUgoiraFrames = async (
   // 这里校验后返回 `null`，让调用方回退到正常的 zip 解包路径
   const valid = entry.frames.every(
     (frame) =>
-      frame && typeof frame.file === "string" && frame.blob instanceof Blob
+      frame &&
+      typeof frame.file === "string" &&
+      typeof frame.delay === "number" &&
+      Number.isFinite(frame.delay) &&
+      frame.delay >= 0 &&
+      frame.blob instanceof Blob
   );
   if (!valid) {
     iLog.w(`Cached ugoira frames of ${id} are corrupted, dropping them.`);
+    clearPendingAccessUpdates(UGOIRA_FRAMES_CACHE_TABLE_KEY, [id]);
     void runTransaction(UGOIRA_FRAMES_CACHE_TABLE_KEY, (store) => {
       store.delete(id);
     });
     return null;
   }
 
+  touchCacheAccess(UGOIRA_FRAMES_CACHE_TABLE_KEY, id, now);
   return { frames: entry.frames };
 };
 
@@ -88,6 +117,7 @@ export const cacheUgoiraFrames = async (
   if (!data.length || size > getSettings().ugoiraCacheMaxBytes) return false;
   if (!(await hasEnoughStorage(size))) return false;
 
+  const now = Date.now();
   const cached = await runTransaction(
     UGOIRA_FRAMES_CACHE_TABLE_KEY,
     (store) => {
@@ -95,7 +125,8 @@ export const cacheUgoiraFrames = async (
         id,
         frames: data,
         size,
-        cacheDate: Date.now(),
+        cacheDate: now,
+        lastAccessedAt: now,
       };
       const request = store.put(entry);
       request.onerror = () => {
@@ -104,15 +135,16 @@ export const cacheUgoiraFrames = async (
     }
   );
 
-  if (cached) void pruneUgoiraFrameCache();
+  if (cached) scheduleUgoiraPrune();
   return cached;
 };
 
 /**
- * 清理动图帧缓存：删除过期条目，并按“最旧优先”删除直到满足条目与字节上限。
+ * 清理动图帧缓存：先删除过期条目，再按 `lastAccessedAt` 升序（近似 LRU）删除直到满足条目与字节上限。
  * Blob 在 IndexedDB 中是惰性引用，读取时不会真正加载字节。
  */
 export const pruneUgoiraFrameCache = async (): Promise<void> => {
+  await flushPendingAccessUpdates(UGOIRA_FRAMES_CACHE_TABLE_KEY);
   const db = await getDatabase();
   if (!db) return;
 
@@ -129,17 +161,18 @@ export const pruneUgoiraFrameCache = async (): Promise<void> => {
       const request = store.index(CACHE_DATE_INDEX).openCursor();
       let totalSize = 0;
       let totalCount = 0;
-      const entries: { id: string; size: number; cacheDate: number }[] = [];
+      const liveEntries: {
+        id: string;
+        size: number;
+        lastAccessedAt: number;
+      }[] = [];
 
       request.onsuccess = () => {
         const cursor = request.result;
         if (!cursor) {
-          // 先统计全部条目，再按时间升序删除最旧的记录
-          entries.sort((a, b) => a.cacheDate - b.cacheDate);
-          for (const entry of entries) {
-            const expired = now - entry.cacheDate > ugoiraCacheTtlMs;
+          liveEntries.sort((a, b) => a.lastAccessedAt - b.lastAccessedAt);
+          for (const entry of liveEntries) {
             if (
-              !expired &&
               totalCount <= ugoiraCacheMaxEntries &&
               totalSize <= ugoiraCacheMaxBytes
             ) {
@@ -152,13 +185,18 @@ export const pruneUgoiraFrameCache = async (): Promise<void> => {
           return;
         }
         const value = cursor.value as UgoiraFramesCache;
-        entries.push({
-          id: value.id,
-          size: value.size ?? 0,
-          cacheDate: value.cacheDate,
-        });
-        totalCount += 1;
-        totalSize += value.size ?? 0;
+        if (now - value.cacheDate > ugoiraCacheTtlMs) {
+          store.delete(value.id);
+        } else {
+          const size = value.size ?? 0;
+          liveEntries.push({
+            id: value.id,
+            size,
+            lastAccessedAt: value.lastAccessedAt ?? value.cacheDate,
+          });
+          totalCount += 1;
+          totalSize += size;
+        }
         cursor.continue();
       };
       request.onerror = () => {
@@ -197,15 +235,22 @@ export const getUgoiraFrameCacheStats = async (): Promise<{
       );
       const request = transaction
         .objectStore(UGOIRA_FRAMES_CACHE_TABLE_KEY)
-        .getAll();
+        .openCursor();
+      let count = 0;
+      let bytes = 0;
       request.onsuccess = () => {
-        const entries = request.result as UgoiraFramesCache[];
-        resolve({
-          count: entries.length,
-          bytes: entries.reduce((total, entry) => total + (entry.size ?? 0), 0),
-        });
+        const cursor = request.result;
+        if (!cursor) {
+          resolve({ count, bytes });
+          return;
+        }
+        const entry = cursor.value as UgoiraFramesCache;
+        count += 1;
+        bytes += entry.size ?? 0;
+        cursor.continue();
       };
       request.onerror = () => resolve({ count: 0, bytes: 0 });
+      transaction.onabort = () => resolve({ count: 0, bytes: 0 });
     } catch {
       resolve({ count: 0, bytes: 0 });
     }

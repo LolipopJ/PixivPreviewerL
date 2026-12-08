@@ -231,7 +231,7 @@ const zh = {
     "IndexedDB 作品详情表最大条数",
   settings_field_newIllustrationNoCacheMs_label: "新作品免缓存窗口",
   settings_field_newIllustrationNoCacheMs_desc:
-    "发布未满该时长的作品不写入详情缓存",
+    "发布未满该时长的作品不写入 IndexedDB，仅在当前会话的 Session Storage 中复用",
   settings_field_illustPagesCacheTtlMs_label: "作品分页缓存有效期",
   settings_field_illustPagesCacheTtlMs_desc: "IndexedDB 作品分页链接缓存有效期",
   settings_field_illustPagesCacheMaxEntries_label: "作品分页缓存容量",

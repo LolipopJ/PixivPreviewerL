@@ -1,6 +1,6 @@
-import { deleteCachedIllustrationDetails } from "../databases";
 import Texts from "../i18n";
 import type { RequestResponse } from "../types";
+import { patchIllustrationBookmarkCache } from "./illustration";
 import {
   clickNativeBookmarkButton as clickNativeBookmark,
   type NativeBookmarkClickOptions,
@@ -136,7 +136,7 @@ export const syncNativeBookmark = (
   const next = nextBookmarkId || undefined;
   bookmarkVersion += 1;
   knownBookmarks.set(illustId, { bookmarkId: next, version: bookmarkVersion });
-  void deleteCachedIllustrationDetails([illustId]);
+  void patchIllustrationBookmarkCache(illustId, next);
   for (const listener of listeners.get(illustId) ?? []) listener(next);
   return next;
 };

@@ -309,7 +309,7 @@ const fields = [
     group: "settings_group_cache",
     label: "settings_field_newIllustrationNoCacheMs_label",
     description: "settings_field_newIllustrationNoCacheMs_desc",
-    defaultValue: 1000 * 60 * 60,
+    defaultValue: 1000 * 60 * 60 * 12,
     exclusiveMin: 0,
     scale: 1000 * 60 * 60,
     unit: "settings_unit_hour",

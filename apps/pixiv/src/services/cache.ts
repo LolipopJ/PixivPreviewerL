@@ -2,7 +2,9 @@ import { getSettings } from "../adapters/settings";
 import {
   CACHE_TABLE_KEYS,
   clearCacheTables,
+  clearPendingAccessUpdates,
   countCacheTable,
+  discardPendingIllustrationDetailsCache,
   getDatabase,
   getUgoiraFrameCacheStats,
   ILLUST_PAGES_CACHE_TABLE_KEY,
@@ -14,10 +16,14 @@ import {
 import { iLog } from "../utils/logger";
 import {
   clearLocalTagCaches,
-  LOCAL_TAG_TRANSLATIONS_KEY,
+  getTagTranslationCount,
+  pruneLocalTagMetadataCache,
   pruneTagTranslationCache,
 } from "../utils/tags";
-import { clearUserIllustrationsCache } from "./illustration";
+import {
+  clearNewIllustrationsCache,
+  clearUserIllustrationsCache,
+} from "./illustration";
 
 export interface CacheUsage {
   /** 作品详情缓存条目数 */
@@ -56,6 +62,7 @@ const runCachePrune = (): Promise<void> => {
         await new Promise<void>((resolve) => whenIdle(resolve));
         try {
           await Promise.all([
+            pruneLocalTagMetadataCache(),
             pruneTagTranslationCache(),
             pruneIllustrationCaches(),
             pruneUgoiraFrameCache(),
@@ -98,13 +105,6 @@ export const pruneCachesOnStartup = async () => {
  */
 export const scheduleCachePrune = () => runCachePrune();
 
-const countTagTranslations = () => {
-  const state = GM_getValues({
-    [LOCAL_TAG_TRANSLATIONS_KEY]: { translations: {} },
-  })[LOCAL_TAG_TRANSLATIONS_KEY];
-  return Object.keys(state?.translations ?? {}).length;
-};
-
 export const getCacheUsage = async (): Promise<CacheUsage> => {
   const [counts, ugoira] = await Promise.all([
     countCacheTable(CACHE_TABLE_KEYS),
@@ -116,13 +116,16 @@ export const getCacheUsage = async (): Promise<CacheUsage> => {
     illustPages: counts[ILLUST_PAGES_CACHE_TABLE_KEY] ?? 0,
     ugoiraFrames: counts[UGOIRA_FRAMES_CACHE_TABLE_KEY] ?? 0,
     ugoiraBytes: ugoira.bytes,
-    tagTranslations: countTagTranslations(),
+    tagTranslations: getTagTranslationCount(),
   };
 };
 
-/** 清空全部本地缓存（IndexedDB、会话存储、标签翻译） */
+/** 清空全部本地缓存（IndexedDB、会话存储、标签元数据与翻译） */
 export const clearAllLocalCaches = async (): Promise<boolean> => {
+  discardPendingIllustrationDetailsCache();
+  clearPendingAccessUpdates();
   clearUserIllustrationsCache();
+  clearNewIllustrationsCache();
   await clearLocalTagCaches();
 
   const cleared = await clearCacheTables(CACHE_TABLE_KEYS);

@@ -130,6 +130,27 @@ g.document = {
   body: { append: () => {} },
 };
 g.requestIdleCallback = (cb: () => void) => setTimeout(cb, 0);
+const sessionMap = new Map<string, string>();
+g.sessionStorage = {
+  get length() {
+    return sessionMap.size;
+  },
+  key(index: number) {
+    return Array.from(sessionMap.keys())[index] ?? null;
+  },
+  getItem(key: string) {
+    return sessionMap.get(key) ?? null;
+  },
+  setItem(key: string, value: string) {
+    sessionMap.set(key, String(value));
+  },
+  removeItem(key: string) {
+    sessionMap.delete(key);
+  },
+  clear() {
+    sessionMap.clear();
+  },
+};
 
 let fetchCallCount = 0;
 let resolvePendingFetch: ((value: unknown) => void) | null = null;
@@ -221,15 +242,25 @@ const {
 } = await import("../src/services/bookmark");
 const { requestWithRetry } = await import("../src/services/request");
 const {
+  clearNewIllustrationsCache,
+  getIllustrationDetailsWithCache,
+  invalidateIllustrationDetailsCache,
+  patchIllustrationBookmarkCache,
+} = await import("../src/services/illustration");
+const {
   addLocalTag,
+  cacheLocalTagDetails,
   cacheTagTranslation,
   clearLocalTagCaches,
   flushLocalTagState,
+  flushTagTranslationState,
+  getCachedLocalTagDetails,
   getCachedTagTranslation,
   getLocalTag,
   invalidateLocalTagState,
   LOCAL_TAG_TRANSLATIONS_KEY,
   LOCAL_TAGS_KEY,
+  pruneLocalTagMetadataCache,
 } = await import("../src/utils/tags");
 
 const saveSettings = async (edits: Record<string, unknown>) => {
@@ -272,6 +303,10 @@ assert.deepEqual(
   ["gif", "apng"]
 );
 assert.equal(pixivSettingsSchema.defaults.downloadStallTimeoutMs, 30_000);
+assert.equal(
+  pixivSettingsSchema.defaults.newIllustrationNoCacheMs,
+  12 * 60 * 60 * 1000
+);
 assert.equal(IllustSortOrder.BY_BOOKMARK_COUNT, "bookmark");
 assert.equal(IllustSortOrder.BY_DATE, "date");
 assert.deepEqual(
@@ -601,8 +636,9 @@ assert.equal(
   true
 );
 for (const tag of ["a", "b", "c", "d", "e"]) {
-  await cacheTagTranslation(tag, `tr-${tag}`);
+  cacheTagTranslation(tag, `tr-${tag}`);
 }
+await flushTagTranslationState();
 const tagTranslations = gmStore.get(LOCAL_TAG_TRANSLATIONS_KEY) as {
   translations: Record<string, { translation: string; cachedAt: number }>;
 };
@@ -612,8 +648,9 @@ assert.equal(
   (await saveSettings({ tagTranslationCacheMaxEntries: 10 })).ok,
   true
 );
-await cacheTagTranslation("localTag", "本地标签");
+cacheTagTranslation("localTag", "本地标签");
 assert.equal(getCachedTagTranslation("localTag"), "本地标签");
+await flushTagTranslationState();
 const currentTr = gmStore.get(
   LOCAL_TAG_TRANSLATIONS_KEY
 ) as typeof tagTranslations;
@@ -627,10 +664,9 @@ gmStore.set(LOCAL_TAG_TRANSLATIONS_KEY, remoteTr);
 notifyGm(LOCAL_TAG_TRANSLATIONS_KEY, currentTr, remoteTr, true);
 assert.equal(getCachedTagTranslation("remoteTag"), "远程标签");
 
-await Promise.all([
-  cacheTagTranslation("merge1", "合并一"),
-  cacheTagTranslation("merge2", "合并二"),
-]);
+cacheTagTranslation("merge1", "合并一");
+cacheTagTranslation("merge2", "合并二");
+await flushTagTranslationState();
 const mergedTr = gmStore.get(
   LOCAL_TAG_TRANSLATIONS_KEY
 ) as typeof tagTranslations;
@@ -638,14 +674,82 @@ assert.equal(mergedTr.translations.remoteTag?.translation, "远程标签");
 assert.equal(mergedTr.translations.merge1?.translation, "合并一");
 assert.equal(mergedTr.translations.merge2?.translation, "合并二");
 
+// Local tag metadata is preserved until cleared/pruned, while clearLocalTagCaches keeps saved tags
+addLocalTag("metaTag", "元标签");
+cacheLocalTagDetails("metaTag", {
+  tag: "metaTag",
+  abstract: "desc",
+  thumbnail: null,
+});
+await flushLocalTagState();
+assert.equal(getCachedLocalTagDetails("metaTag")?.abstract, "desc");
+await pruneLocalTagMetadataCache();
+assert.equal(getCachedLocalTagDetails("metaTag")?.abstract, "desc");
+
 await clearLocalTagCaches();
 assert.equal(getCachedTagTranslation("remoteTag"), undefined);
-await cacheTagTranslation("afterClear", "清理后");
+assert.equal(getLocalTag("metaTag")?.label, "元标签");
+assert.equal(getLocalTag("metaTag")?.metadata, undefined);
+cacheTagTranslation("afterClear", "清理后");
+await flushTagTranslationState();
 const afterClearTr = gmStore.get(
   LOCAL_TAG_TRANSLATIONS_KEY
 ) as typeof tagTranslations;
 assert.equal(afterClearTr.translations.remoteTag, undefined);
 assert.equal(afterClearTr.translations.afterClear?.translation, "清理后");
+
+// New artwork (< 12h) is cached in sessionStorage and reused within the same session
+let newArtworkFetchCount = 0;
+const prevGmXhr = (g.window as { GM: { xmlHttpRequest: unknown } }).GM
+  .xmlHttpRequest;
+(g.window as { GM: { xmlHttpRequest: unknown } }).GM.xmlHttpRequest =
+  async () => {
+    newArtworkFetchCount += 1;
+    return {
+      status: 200,
+      response: {
+        error: false,
+        body: {
+          illust_details: {
+            id: "999001",
+            title: "Fresh Artwork",
+            tags: ["original"],
+            upload_timestamp: Math.floor(Date.now() / 1000) - 3600,
+            bookmark_user_total: 42,
+            page_count: "1",
+            ai_type: 1,
+            type: "0",
+          },
+        },
+      },
+    };
+  };
+try {
+  clearNewIllustrationsCache();
+  const first = await getIllustrationDetailsWithCache("999001");
+  assert.equal(first?.title, "Fresh Artwork");
+  assert.equal(newArtworkFetchCount, 1);
+  // Second call hits sessionStorage without another network request
+  const second = await getIllustrationDetailsWithCache("999001");
+  assert.equal(second?.title, "Fresh Artwork");
+  assert.equal(newArtworkFetchCount, 1);
+  // Patching bookmark updates sessionStorage bookmarkId and marks mutable stale
+  await patchIllustrationBookmarkCache("999001", "bm-123");
+  // Simulate network failure: stale sessionStorage entry still returns patched bookmarkId
+  (g.window as { GM: { xmlHttpRequest: unknown } }).GM.xmlHttpRequest =
+    async () => ({ status: 500, response: { error: true } });
+  const staleFallback = await getIllustrationDetailsWithCache("999001");
+  assert.equal(staleFallback?.bookmarkId, "bm-123");
+  assert.equal(staleFallback?.title, "Fresh Artwork");
+  // Invalidation clears sessionStorage entry
+  await invalidateIllustrationDetailsCache("999001");
+  const afterInvalidate = await getIllustrationDetailsWithCache("999001");
+  assert.equal(afterInvalidate, null);
+} finally {
+  clearNewIllustrationsCache();
+  (g.window as { GM: { xmlHttpRequest: unknown } }).GM.xmlHttpRequest =
+    prevGmXhr;
+}
 
 assert.equal((await saveSettings({ requestMaxAttempts: 1 })).ok, true);
 let xhrAttemptCount = 0;

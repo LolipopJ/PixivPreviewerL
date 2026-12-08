@@ -6,6 +6,13 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ## [Unreleased]
 
+### Changed
+
+- Raise the default new-artwork IndexedDB no-cache window (`newIllustrationNoCacheMs`) from 1 hour to 12 hours and cache newly published artwork details in `sessionStorage` for reuse within the same tab session.
+- Upgrade IndexedDB cache tables to schema version 4 with `lastAccessedAt` indexes for approximate LRU eviction (batched via idle access updates), micro-batch artwork detail writes, debounce tag translation persistence, and schedule Ugoira frame cache pruning during browser idle time.
+- Skip `/ajax/illust/:id/ugoira_meta` network requests when cached Ugoira frames already exist in IndexedDB, deduplicate concurrent image page and Ugoira metadata requests, and patch cached `bookmarkId` in place on bookmark toggles while marking mutable fields stale.
+- Prune expired local tag `metadata` caches during startup/settings cleanup and strip cached tag `metadata` during "Clear cache" without removing saved local tags.
+
 ## [2026.1207.0] - 2026-12-07
 
 ### Changed

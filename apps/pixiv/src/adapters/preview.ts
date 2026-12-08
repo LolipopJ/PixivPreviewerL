@@ -1,5 +1,6 @@
 import type { DownloadManager } from "@previewer/core/downloads";
 import type { UiHost } from "@previewer/core/host";
+import { createPendingPromiseCache } from "@previewer/core/infra/async";
 import { injectStyle } from "@previewer/core/infra/dom";
 import { createLru } from "@previewer/core/infra/lru";
 import {
@@ -204,42 +205,69 @@ pixiv-icon[name="24/Play"] {
 
   const initialCacheMax = getSettings().previewCacheMaxEntries;
   const pagesCache = createLru<IllustPages>(initialCacheMax);
+  const pendingIllustPages = createPendingPromiseCache<IllustPages | null>();
   setUgoiraMetaCacheMaxEntries(initialCacheMax);
+
+  function raceWithSignal<T>(promise: Promise<T>, signal?: AbortSignal) {
+    if (!signal) return promise;
+    if (signal.aborted) return Promise.reject(signal.reason);
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(signal.reason);
+      signal.addEventListener("abort", onAbort, { once: true });
+      promise.then(
+        (value) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(value);
+        },
+        (error) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(error);
+        }
+      );
+    });
+  }
 
   async function loadIllustPages(illustId: string, signal?: AbortSignal) {
     const memoryCached = pagesCache.get(illustId);
     if (memoryCached) return memoryCached;
+    if (signal?.aborted) return Promise.reject(signal.reason);
 
-    const persisted = await getCachedIllustPages(illustId).catch(() => null);
-    if (persisted) {
-      pagesCache.set(illustId, persisted);
-      return persisted;
-    }
+    return raceWithSignal(
+      pendingIllustPages.run(illustId, async () => {
+        const persisted = await getCachedIllustPages(illustId).catch(
+          () => null
+        );
+        if (persisted) {
+          pagesCache.set(illustId, persisted);
+          return persisted;
+        }
 
-    const response = await fetch(getIllustPagesRequestUrl(illustId), {
-      signal,
-      credentials: "same-origin",
-    });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
-    }
-    const data = (await response.json()) as GetIllustPagesResponse;
-    if (data.error) {
-      iLog.e(
-        `An error occurred while requesting preview urls of illust ${illustId}: ${data.message}`
-      );
-      return null;
-    }
+        const response = await fetch(getIllustPagesRequestUrl(illustId), {
+          credentials: "same-origin",
+        });
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        const data = (await response.json()) as GetIllustPagesResponse;
+        if (data.error) {
+          iLog.e(
+            `An error occurred while requesting preview urls of illust ${illustId}: ${data.message}`
+          );
+          return null;
+        }
 
-    const pages = {
-      regularUrls: data.body.map((item) => item.urls.regular),
-      originalUrls: data.body.map((item) => item.urls.original),
-      widths: data.body.map((item) => item.width),
-      heights: data.body.map((item) => item.height),
-    };
-    pagesCache.set(illustId, pages);
-    void cacheIllustPages(illustId, pages);
-    return pages;
+        const pages = {
+          regularUrls: data.body.map((item) => item.urls.regular),
+          originalUrls: data.body.map((item) => item.urls.original),
+          widths: data.body.map((item) => item.width),
+          heights: data.body.map((item) => item.height),
+        };
+        pagesCache.set(illustId, pages);
+        void cacheIllustPages(illustId, pages);
+        return pages;
+      }),
+      signal
+    );
   }
 
   document.addEventListener(

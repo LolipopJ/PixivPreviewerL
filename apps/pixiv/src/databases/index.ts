@@ -2,10 +2,13 @@ export {
   CACHE_TABLE_KEYS,
   type CacheTableKey,
   clearCacheTables,
+  clearPendingAccessUpdates,
   countCacheTable,
+  flushPendingAccessUpdates,
   getDatabase,
   ILLUST_PAGES_CACHE_TABLE_KEY,
   ILLUSTRATION_DETAILS_CACHE_TABLE_KEY,
+  LAST_ACCESSED_AT_INDEX,
   UGOIRA_FRAMES_CACHE_TABLE_KEY,
 } from "./connection";
 export {
@@ -13,11 +16,15 @@ export {
   cacheIllustPages,
   cacheIllustrationDetails,
   deleteCachedIllustrationDetails,
+  discardPendingIllustrationDetailsCache,
+  enqueueIllustrationDetailsCache,
+  flushIllustrationDetailsCache,
   getCachedIllustPages,
   getCachedIllustrationDetails,
   type IllustPages,
   type IllustPagesCache,
   type IllustrationDetailsCache,
+  patchCachedIllustrationBookmark,
   pruneIllustrationCaches,
 } from "./illustration-cache";
 export {

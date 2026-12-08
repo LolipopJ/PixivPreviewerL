@@ -19,7 +19,6 @@ import {
   SORT_EVENT_NAME,
   SORT_NEXT_PAGE_EVENT_NAME,
 } from "./constants";
-import { deleteCachedIllustrationDetails } from "./databases";
 import {
   interceptTagSearchRequests,
   loadLocalTags,
@@ -38,6 +37,7 @@ import {
   scheduleCachePrune,
   warmUpCacheDatabase,
 } from "./services/cache";
+import { invalidateIllustrationDetailsCache } from "./services/illustration";
 import type { GlobalSettings } from "./types";
 import { waitFor } from "./utils/dom";
 import { iLog } from "./utils/logger";
@@ -157,7 +157,7 @@ const invalidateArtworkDetails = () => {
   )?.[1];
   if (artworkId) {
     clearKnownBookmark(artworkId);
-    void deleteCachedIllustrationDetails([artworkId]);
+    void invalidateIllustrationDetailsCache(artworkId);
   }
 };
 
@@ -188,7 +188,8 @@ const initializeEarly = () => {
         next.illustrationStaticCacheTtlMs < prev.illustrationStaticCacheTtlMs ||
         next.illustPagesCacheTtlMs < prev.illustPagesCacheTtlMs ||
         next.ugoiraCacheTtlMs < prev.ugoiraCacheTtlMs ||
-        next.tagTranslationCacheTtlMs < prev.tagTranslationCacheTtlMs
+        next.tagTranslationCacheTtlMs < prev.tagTranslationCacheTtlMs ||
+        next.localTagMetadataCacheTtlMs < prev.localTagMetadataCacheTtlMs
       ) {
         void scheduleCachePrune();
       }
