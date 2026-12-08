@@ -272,7 +272,7 @@ const saveSettings = async (edits: Record<string, unknown>) => {
 };
 
 // --- 1. 52-field Pixiv schema & independent internal version ---
-assert.equal(pixivSettingsSchema.fields.length, 52);
+assert.equal(pixivSettingsSchema.fields.length, 53);
 assert.equal(Object.hasOwn(pixivSettingsSchema.defaults, "version"), false);
 assert.equal(
   Object.hasOwn(pixivSettingsSchema.defaults, "downloadHeartbeatMs"),
@@ -291,6 +291,15 @@ assert.equal(
   false
 );
 assert.equal(pixivSettingsSchema.defaults.showFavoriteCount, true);
+assert.deepEqual(pixivSettingsSchema.defaults.favoriteColorTiers, {
+  tiers: [
+    { max: 1000, color: "#475569" },
+    { max: 5000, color: "#15803d" },
+    { max: 10000, color: "#1d4ed8" },
+    { max: 50000, color: "#dc2626" },
+  ],
+  overflowColor: "#9f1239",
+});
 assert.equal(pixivSettingsSchema.defaults.ugoiraDownloadFormat, "gif");
 const formatField = pixivSettingsSchema.fields.find(
   (field) => field.key === "ugoiraDownloadFormat"
@@ -359,6 +368,37 @@ if (!stallRes.ok) {
     "settings_err_progressExceedsStallTimeout"
   );
 }
+
+const tierOrderDraft = getSettingsStore().draft();
+tierOrderDraft.set("favoriteColorTiers", {
+  tiers: [
+    { max: "500", color: "#475569" },
+    { max: "500", color: "#15803d" },
+  ],
+  overflowColor: "#9f1239",
+});
+const tierOrderRes = await tierOrderDraft.save();
+assert.equal(tierOrderRes.ok, false);
+if (!tierOrderRes.ok) {
+  assert.equal(tierOrderRes.errors.favoriteColorTiers, "errThresholdOrder");
+}
+
+const customTierDraft = getSettingsStore().draft();
+customTierDraft.set("favoriteColorTiers", {
+  tiers: [
+    { max: "100", color: "#112233" },
+    { max: "500", color: "#445566" },
+  ],
+  overflowColor: "#778899",
+});
+assert.equal((await customTierDraft.save()).ok, true);
+assert.deepEqual(getSettings().favoriteColorTiers, {
+  tiers: [
+    { max: 100, color: "#112233" },
+    { max: 500, color: "#445566" },
+  ],
+  overflowColor: "#778899",
+});
 
 const unlimitedDraft = getSettingsStore().draft();
 unlimitedDraft.set("requestRetryIntervalMs", "0.5");

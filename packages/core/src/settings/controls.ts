@@ -4,7 +4,8 @@ import type { I18n } from "@previewer/core/i18n";
 import type { SettingField, SettingsStore } from "#settings-store";
 import { formatSettingInput } from "#settings-store";
 
-export type SettingControlElement = HTMLInputElement | HTMLSelectElement;
+export type SettingControlElement =
+  HTMLInputElement | HTMLSelectElement | HTMLDivElement;
 
 export type SettingsDraft<Fields extends readonly SettingField[]> = ReturnType<
   SettingsStore<Fields>["draft"]
@@ -17,6 +18,15 @@ export interface SettingControlEntry {
   errorCode?: string;
   syncInput: () => void;
   refreshError: () => void;
+}
+
+export function formatFieldLabel(
+  field: Pick<SettingField, "key" | "label" | "labelArgs">,
+  i18n: Pick<I18n, "t" | "format">
+): string {
+  const key = field.label ?? field.key;
+  if (!field.labelArgs?.length) return i18n.t(key);
+  return i18n.format(key, ...field.labelArgs.map((arg) => i18n.t(arg)));
 }
 
 export function formatFieldError(
@@ -129,13 +139,229 @@ function createNumberControl(
   return input;
 }
 
-function createFieldInput(
+const NEW_TIER_COLORS = [
+  "#475569",
+  "#15803d",
+  "#1d4ed8",
+  "#dc2626",
+  "#9333ea",
+  "#0284c7",
+  "#d97706",
+] as const;
+
+interface DraftColorTier {
+  max: string | number;
+  color: string;
+}
+
+interface DraftColorTiersValue {
+  tiers: DraftColorTier[];
+  overflowColor: string;
+}
+
+function normalizeDraftColorTiers(
+  value: unknown,
+  fallback: Extract<SettingField, { kind: "color-tiers" }>["defaultValue"]
+): DraftColorTiersValue {
+  if (typeof value === "object" && value !== null) {
+    const candidate = value as {
+      tiers?: unknown;
+      overflowColor?: unknown;
+    };
+    if (Array.isArray(candidate.tiers)) {
+      return {
+        tiers: candidate.tiers.map((item) => {
+          const raw = (item ?? {}) as { max?: unknown; color?: unknown };
+          return {
+            max:
+              typeof raw.max === "number" || typeof raw.max === "string"
+                ? raw.max
+                : "",
+            color:
+              typeof raw.color === "string" && /^#[0-9a-f]{6}$/i.test(raw.color)
+                ? raw.color.toLowerCase()
+                : NEW_TIER_COLORS[0],
+          };
+        }),
+        overflowColor:
+          typeof candidate.overflowColor === "string" &&
+          /^#[0-9a-f]{6}$/i.test(candidate.overflowColor)
+            ? candidate.overflowColor.toLowerCase()
+            : fallback.overflowColor,
+      };
+    }
+  }
+  return {
+    tiers: fallback.tiers.map((tier) => ({ ...tier })),
+    overflowColor: fallback.overflowColor,
+  };
+}
+
+function createColorTiersEditor(
   doc: Document,
-  field: SettingField,
+  field: Extract<SettingField, { kind: "color-tiers" }>,
+  registerTranslation: (updater: () => void) => void,
+  i18n: I18n,
+  onCommit: (next: DraftColorTiersValue) => void
+) {
+  const container = doc.createElement("div");
+  container.className = "pp-color-tiers";
+  container.tabIndex = -1;
+
+  const list = doc.createElement("div");
+  list.className = "pp-color-tiers-list";
+
+  const overflowRow = doc.createElement("div");
+  overflowRow.className = "pp-color-tier-row pp-color-tier-overflow";
+  const overflowColorInput = doc.createElement("input");
+  overflowColorInput.type = "color";
+  overflowColorInput.className = "pp-color-input";
+  const overflowLabel = doc.createElement("span");
+  overflowLabel.className = "pp-color-tier-overflow-label";
+  overflowRow.append(overflowColorInput, overflowLabel);
+
+  const addButton = doc.createElement("button");
+  addButton.type = "button";
+  addButton.className = "pp-color-tier-add";
+
+  container.append(list, overflowRow, addButton);
+
+  let state: DraftColorTiersValue = {
+    tiers: field.defaultValue.tiers.map((tier) => ({ ...tier })),
+    overflowColor: field.defaultValue.overflowColor,
+  };
+
+  function emit() {
+    onCommit({
+      tiers: state.tiers.map((tier) => ({ ...tier })),
+      overflowColor: state.overflowColor,
+    });
+  }
+
+  function updateRowTranslations() {
+    const pickerLabel = i18n.t("favoriteColorPicker");
+    const thresholdLabel = i18n.t("favoriteColorThreshold");
+    const removeLabel = i18n.t("favoriteColorRemoveTier");
+    const unitText = field.unit ? i18n.t(field.unit) : undefined;
+    for (const row of list.children) {
+      const colorEl = row.querySelector<HTMLInputElement>(".pp-color-input");
+      if (colorEl) colorEl.setAttribute("aria-label", pickerLabel);
+      const maxEl = row.querySelector<HTMLInputElement>(".pp-color-tier-max");
+      if (maxEl) maxEl.setAttribute("aria-label", thresholdLabel);
+      const unitEl = row.querySelector<HTMLElement>(".pp-settings-unit");
+      if (unitEl && unitText !== undefined) unitEl.textContent = unitText;
+      const removeEl = row.querySelector<HTMLButtonElement>(
+        ".pp-color-tier-remove"
+      );
+      if (removeEl) {
+        removeEl.title = removeLabel;
+        removeEl.setAttribute("aria-label", removeLabel);
+      }
+    }
+    const overflowText = i18n.t("favoriteColorOverflow");
+    overflowColorInput.setAttribute("aria-label", overflowText);
+    overflowLabel.textContent = overflowText;
+    addButton.textContent = "+ " + i18n.t("favoriteColorAddTier");
+  }
+
+  function appendTierRow(tier: DraftColorTier, focusMax = false) {
+    const tierRow = doc.createElement("div");
+    tierRow.className = "pp-color-tier-row";
+
+    const colorInput = doc.createElement("input");
+    colorInput.type = "color";
+    colorInput.className = "pp-color-input";
+    colorInput.value = tier.color;
+    colorInput.setAttribute("aria-label", i18n.t("favoriteColorPicker"));
+    colorInput.addEventListener("input", () => {
+      tier.color = colorInput.value.toLowerCase();
+      emit();
+    });
+
+    const op = doc.createElement("span");
+    op.className = "pp-color-tier-op";
+    op.textContent = "≤";
+    op.setAttribute("aria-hidden", "true");
+
+    const maxInput = doc.createElement("input");
+    maxInput.type = "text";
+    maxInput.inputMode = "numeric";
+    maxInput.className = "pp-color-tier-max";
+    maxInput.value = String(tier.max);
+    maxInput.setAttribute("aria-label", i18n.t("favoriteColorThreshold"));
+    maxInput.addEventListener("input", () => {
+      tier.max = maxInput.value;
+      emit();
+    });
+
+    const removeButton = doc.createElement("button");
+    removeButton.type = "button";
+    removeButton.className = "pp-color-tier-remove";
+    removeButton.textContent = "×";
+    const removeLabel = i18n.t("favoriteColorRemoveTier");
+    removeButton.title = removeLabel;
+    removeButton.setAttribute("aria-label", removeLabel);
+    removeButton.addEventListener("click", () => {
+      const index = state.tiers.indexOf(tier);
+      if (index !== -1) state.tiers.splice(index, 1);
+      tierRow.remove();
+      emit();
+    });
+
+    tierRow.append(colorInput, op, maxInput);
+    if (field.unit) {
+      const unitEl = doc.createElement("span");
+      unitEl.className = "pp-settings-unit";
+      unitEl.textContent = i18n.t(field.unit);
+      tierRow.append(unitEl);
+    }
+    tierRow.append(removeButton);
+    list.append(tierRow);
+    if (focusMax) maxInput.focus();
+  }
+
+  overflowColorInput.addEventListener("input", () => {
+    state.overflowColor = overflowColorInput.value.toLowerCase();
+    emit();
+  });
+
+  addButton.addEventListener("click", () => {
+    const last = state.tiers[state.tiers.length - 1];
+    const lastNum = last !== undefined ? Number(String(last.max).trim()) : NaN;
+    const nextMax =
+      Number.isInteger(lastNum) && lastNum >= 0
+        ? lastNum > 0
+          ? lastNum * 2
+          : 100
+        : 1000;
+    const nextColor =
+      NEW_TIER_COLORS[state.tiers.length % NEW_TIER_COLORS.length];
+    const tier: DraftColorTier = { max: nextMax, color: nextColor };
+    state.tiers.push(tier);
+    appendTierRow(tier, true);
+    emit();
+  });
+
+  registerTranslation(updateRowTranslations);
+
+  return {
+    element: container,
+    write(value: unknown) {
+      state = normalizeDraftColorTiers(value, field.defaultValue);
+      list.replaceChildren();
+      for (const tier of state.tiers) appendTierRow(tier);
+      overflowColorInput.value = state.overflowColor;
+    },
+  };
+}
+
+function createScalarFieldInput(
+  doc: Document,
+  field: Exclude<SettingField, { kind: "color-tiers" }>,
   translate: (node: HTMLElement, key: string) => void,
   registerTranslation: (updater: () => void) => void,
   i18n: I18n
-): SettingControlElement {
+): HTMLInputElement | HTMLSelectElement {
   switch (field.kind) {
     case "select":
       return createSelectControl(doc, field, translate);
@@ -183,27 +409,50 @@ export function renderSettingFieldRow<Fields extends readonly SettingField[]>({
 
   const label = doc.createElement("label");
   label.className = "pp-settings-label";
-  const labelKey = field.label ?? field.key;
-  translate(label, labelKey);
+  registerTranslation(() => {
+    label.textContent = formatFieldLabel(field, i18n);
+  });
 
-  const input = createFieldInput(
-    doc,
-    field,
-    translate,
-    registerTranslation,
-    i18n
-  );
+  let colorTiersEditor: ReturnType<typeof createColorTiersEditor> | undefined;
+  let input: SettingControlElement;
+  if (field.kind === "color-tiers") {
+    colorTiersEditor = createColorTiersEditor(
+      doc,
+      field,
+      registerTranslation,
+      i18n,
+      (next) => {
+        getSession()?.set(field.key, next);
+        clearError();
+        onClearStatus();
+        syncRowState();
+      }
+    );
+    input = colorTiersEditor.element;
+  } else {
+    input = createScalarFieldInput(
+      doc,
+      field,
+      translate,
+      registerTranslation,
+      i18n
+    );
+  }
   input.id = "pp-setting-" + field.key;
-  label.htmlFor = input.id;
+  if (field.kind !== "color-tiers") {
+    label.htmlFor = input.id;
+  }
 
   const control = doc.createElement("div");
   control.className = "pp-settings-control";
-  control.append(input);
-  if (field.kind === "number" && field.unit) {
-    const unitEl = doc.createElement("span");
-    unitEl.className = "pp-settings-unit";
-    translate(unitEl, field.unit);
-    control.append(unitEl);
+  if (field.kind !== "color-tiers") {
+    control.append(input);
+    if (field.kind === "number" && field.unit) {
+      const unitEl = doc.createElement("span");
+      unitEl.className = "pp-settings-unit";
+      translate(unitEl, field.unit);
+      control.append(unitEl);
+    }
   }
 
   let descEl: HTMLElement | undefined;
@@ -259,7 +508,15 @@ export function renderSettingFieldRow<Fields extends readonly SettingField[]>({
   function syncInput() {
     const session = getSession();
     if (!session) return;
-    writeControlValue(field, input, session.get(field.key));
+    if (colorTiersEditor) {
+      colorTiersEditor.write(session.get(field.key));
+    } else {
+      writeControlValue(
+        field,
+        input as HTMLInputElement | HTMLSelectElement,
+        session.get(field.key)
+      );
+    }
     syncRowState();
   }
 
@@ -277,7 +534,7 @@ export function renderSettingFieldRow<Fields extends readonly SettingField[]>({
       node.title = i18n.t(key);
       node.setAttribute(
         "aria-label",
-        i18n.format(ariaLabelKey, i18n.t(labelKey))
+        i18n.format(ariaLabelKey, formatFieldLabel(field, i18n))
       );
     });
     node.addEventListener("click", action);
@@ -308,20 +565,24 @@ export function renderSettingFieldRow<Fields extends readonly SettingField[]>({
   undo.classList.add("pp-settings-revert-one");
   control.prepend(restore, undo);
 
-  const onChange = () => {
-    getSession()?.set(field.key, readControlValue(field, input, i18n));
-    clearError();
-    onClearStatus();
-    syncRowState();
-  };
-  input.addEventListener("input", onChange);
-  if (field.kind === "select" || field.kind === "boolean") {
-    input.addEventListener("change", onChange);
+  if (field.kind !== "color-tiers") {
+    const scalarInput = input as HTMLInputElement | HTMLSelectElement;
+    const onChange = () => {
+      getSession()?.set(field.key, readControlValue(field, scalarInput, i18n));
+      clearError();
+      onClearStatus();
+      syncRowState();
+    };
+    scalarInput.addEventListener("input", onChange);
+    if (field.kind === "select" || field.kind === "boolean") {
+      scalarInput.addEventListener("change", onChange);
+    }
   }
 
   mainRow.append(label, control);
   row.append(mainRow);
   if (descEl) row.append(descEl);
+  if (colorTiersEditor) row.append(colorTiersEditor.element);
   row.append(error);
 
   return {
@@ -329,7 +590,9 @@ export function renderSettingFieldRow<Fields extends readonly SettingField[]>({
     entry,
     syncInput,
     syncFromRemote() {
-      const active = root.activeElement === input;
+      const active =
+        root.activeElement === input ||
+        (root.activeElement !== null && input.contains(root.activeElement));
       if (!active || !getSession()?.dirty(field.key)) {
         syncInput();
       } else {

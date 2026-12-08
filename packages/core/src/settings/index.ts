@@ -1,5 +1,7 @@
 export { mountSettingsPanel } from "./panel";
 export type {
+  ColorTier,
+  ColorTiersValue,
   SettingField,
   SettingsChangeSource,
   SettingsStore,

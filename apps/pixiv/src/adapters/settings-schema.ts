@@ -14,6 +14,7 @@ const [
   overlayDelayField,
   downloadNoticeField,
   showFavoriteCountField,
+  favoriteColorTiersField,
 ] = createPreviewSettings({
   enablePreview: {
     label: "settings_field_enablePreview_label",
@@ -59,6 +60,7 @@ const [
     description: "settings_field_showFavoriteCount_desc",
     defaultValue: true,
   },
+  favoriteColorTiers: { unit: "settings_unit_bookmarks" },
 });
 
 export const generalSettingsFields = [
@@ -118,6 +120,7 @@ export const previewSettingsFields = [
   overlayDelayField,
   downloadNoticeField,
   showFavoriteCountField,
+  favoriteColorTiersField,
 ] as const satisfies readonly SettingField[];
 
 export const sortSettingsFields = [

@@ -86,14 +86,6 @@ function disableUgoiraPlayOverlay(target: HTMLAnchorElement) {
     });
 }
 
-function getBookmarkColor(count: number) {
-  if (count > 50000) return "rgb(159, 18, 57)";
-  if (count > 10000) return "rgb(220, 38, 38)";
-  if (count > 5000) return "rgb(29, 78, 216)";
-  if (count > 1000) return "rgb(21, 128, 61)";
-  return "rgb(71, 85, 105)";
-}
-
 /** 把收藏状态写回详情；重复应用同一状态不会再次改变收藏数。 */
 function applyBookmark(
   details: IllustrationDetails,
@@ -111,7 +103,6 @@ function applyBookmark(
   return {
     count: details.bookmarkUserTotal,
     favorited: bookmarked,
-    background: getBookmarkColor(details.bookmarkUserTotal),
   };
 }
 
@@ -182,7 +173,6 @@ function buildMeta(details: IllustrationDetails): PreviewMeta {
     favorite: {
       count: bookmarkUserTotal,
       favorited: Boolean(bookmarkId),
-      background: getBookmarkColor(bookmarkUserTotal),
     },
     badges,
   };

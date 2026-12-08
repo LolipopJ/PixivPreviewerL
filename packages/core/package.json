@@ -8,6 +8,7 @@
     "#downloads-transport": "./src/downloads/transport.ts",
     "#i18n-messages/*": "./src/i18n/messages/*.ts",
     "#network-interceptor": "./src/infra/network-interceptor.ts",
+    "#preview-favorite-color": "./src/preview/favorite-color.ts",
     "#preview-layout": "./src/preview/layout.ts",
     "#preview-styles": "./src/preview/styles.ts",
     "#settings-controls": "./src/settings/controls.ts",

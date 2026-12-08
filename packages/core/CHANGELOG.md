@@ -4,6 +4,10 @@ This file records notable changes to `@previewer/core`, the shared foundation us
 
 ## [Unreleased]
 
+### Added
+
+- Move the favorite count badge background color logic (`getFavoriteBadgeColor`, `DEFAULT_FAVORITE_COLOR_CONFIG`) into `@previewer/core/preview`, add a `color-tiers` setting control (`favoriteColorTiers`) with default 4 tiers plus an editable overflow color (supporting adding/removing tiers, custom hex colors, and ascending threshold validation), and automatically color preview favorite badges when no custom background is provided.
+
 ### Changed
 
 - Split `@previewer/core/settings` panel styles (`settings/styles.ts`) and field control renderers (`settings/controls.ts`) out of `settings/panel.ts`, keeping `mountSettingsPanel` and public exports unchanged.

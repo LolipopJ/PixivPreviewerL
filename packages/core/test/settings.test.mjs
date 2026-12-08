@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   formatFieldError,
+  formatFieldLabel,
   readControlValue,
   writeControlValue,
 } from "../src/settings/controls.ts";
@@ -260,4 +261,98 @@ test("settings control helpers format errors and read/write field values", () =>
   assert.equal(readControlValue(unlimitedField, unlimitedInput, i18n), null);
   writeControlValue(unlimitedField, unlimitedInput, null);
   assert.equal(unlimitedInput.value, "");
+});
+
+test("formatFieldLabel resolves platform-specific labelArgs without duplicating i18n keys", () => {
+  const i18n = {
+    t: (key) =>
+      ({ favorite: "点赞", favoriteColorTier1: "%1徽章 1 档阈值（≤）" })[key] ??
+      key,
+    format: (key, ...vals) => {
+      const msg = { favoriteColorTier1: "%1徽章 1 档阈值（≤）" }[key] ?? key;
+      return msg.replace(/%(\d+)/g, (_, i) =>
+        String(vals[Number(i) - 1] ?? "")
+      );
+    },
+  };
+  assert.equal(
+    formatFieldLabel(
+      { key: "favoriteColorTier1", labelArgs: ["favorite"] },
+      i18n
+    ),
+    "点赞徽章 1 档阈值（≤）"
+  );
+  assert.equal(formatFieldLabel({ key: "hoverDelay" }, i18n), "hoverDelay");
+});
+
+test("color-tiers field validates custom tiers, order, hex colors, and tracks dirty/default", async () => {
+  setupGmEnv();
+  const defaults = {
+    tiers: [
+      { max: 100, color: "#475569" },
+      { max: 500, color: "#15803d" },
+    ],
+    overflowColor: "#9f1239",
+  };
+  const schema = composeSettingsSchema([
+    { key: "colors", kind: "color-tiers", defaultValue: defaults },
+  ]);
+  const store = createSettingsStore("tiers", schema);
+  const draft = store.draft();
+  assert.equal(draft.isDefault("colors"), true);
+  assert.equal(draft.dirty("colors"), false);
+
+  // Out-of-order thresholds rejected
+  draft.set("colors", {
+    tiers: [
+      { max: "500", color: "#475569" },
+      { max: "500", color: "#15803d" },
+    ],
+    overflowColor: "#9f1239",
+  });
+  let res = await draft.save();
+  assert.equal(res.ok, false);
+  if (!res.ok) assert.equal(res.errors.colors, "errThresholdOrder");
+
+  // Invalid hex color rejected
+  draft.set("colors", {
+    tiers: [{ max: 100, color: "red" }],
+    overflowColor: "#9f1239",
+  });
+  res = await draft.save();
+  assert.equal(res.ok, false);
+  if (!res.ok) assert.equal(res.errors.colors, "errColor");
+
+  // Adding a tier and customizing overflowColor succeeds
+  draft.set("colors", {
+    tiers: [
+      { max: "100", color: "#112233" },
+      { max: "500", color: "#445566" },
+      { max: "1000", color: "#778899" },
+    ],
+    overflowColor: "#AABBCC",
+  });
+  assert.equal(draft.dirty("colors"), true);
+  res = await draft.save();
+  assert.equal(res.ok, true);
+  assert.deepEqual(store.value.colors, {
+    tiers: [
+      { max: 100, color: "#112233" },
+      { max: 500, color: "#445566" },
+      { max: 1000, color: "#778899" },
+    ],
+    overflowColor: "#aabbcc",
+  });
+
+  // Removing all tiers is valid
+  draft.set("colors", { tiers: [], overflowColor: "#000000" });
+  res = await draft.save();
+  assert.equal(res.ok, true);
+  assert.deepEqual(store.value.colors, { tiers: [], overflowColor: "#000000" });
+
+  // Restoring defaults resets back to defaults
+  draft.restore("colors");
+  assert.equal(draft.isDefault("colors"), true);
+  assert.equal((await draft.save()).ok, true);
+  assert.deepEqual(store.value.colors, defaults);
 });

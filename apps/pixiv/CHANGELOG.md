@@ -6,8 +6,13 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ## [Unreleased]
 
+### Added
+
+- Add configurable bookmark badge color tiers (`favoriteColorTiers`, defaulting to 4 tiers at `1000`, `5000`, `10000`, `50000` plus an overflow color) to the Preview settings panel with support for adding/removing tiers and customizing every color.
+
 ### Changed
 
+- Delegate bookmark count badge coloring to `@previewer/core/preview` instead of hardcoding thresholds in the Pixiv preview adapter.
 - Split Pixiv settings field groups and cross-field validation into `adapters/settings-schema.ts` and extract pure IndexedDB cache policy/eviction and transaction helpers (`databases/cache-policy.ts`, `deleteCacheKeys`, `runReadOnlyQuery`) without changing storage keys or IndexedDB schema version.
 - Split Pixiv local tags into network interception (`local-tags-interceptor.ts`), visit/cross-tab persistence (`local-tags-store.ts`), UI controllers (`local-tags-ui.ts`), and orchestration (`local-tags.ts`), with unit tests for pure parsing, visit deduplication, and popover positioning.
 - Decouple Pixiv artwork sorting into pure pipeline helpers (`sort-pipeline.ts`), DOM selector/rendering helpers (`sort-dom.ts`), and orchestration (`sort.ts`), replacing the brittle styled-components hashed class selector with a semantic fallback chain and unit tests.

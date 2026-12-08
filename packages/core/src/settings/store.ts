@@ -1,8 +1,19 @@
-type Value = string | number | boolean | null;
+export interface ColorTier {
+  max: number;
+  color: string;
+}
+
+export interface ColorTiersValue {
+  tiers: readonly ColorTier[];
+  overflowColor: string;
+}
+
+type Value = string | number | boolean | null | ColorTiersValue;
 type Values = Record<string, Value>;
 type FieldInfo = {
   key: string;
   label?: string;
+  labelArgs?: readonly string[];
   description?: string;
   group?: string;
   section?: "common" | "advanced";
@@ -29,6 +40,11 @@ export type SettingField = FieldInfo &
         defaultValue: string;
         options: readonly { value: string; label: string }[];
       }
+    | {
+        kind: "color-tiers";
+        defaultValue: ColorTiersValue;
+        unit?: string;
+      }
   );
 
 type FieldValue<Field extends SettingField> = Field extends {
@@ -45,7 +61,9 @@ type FieldValue<Field extends SettingField> = Field extends {
             options: readonly { value: infer OptionValue extends string }[];
           }
         ? OptionValue
-        : string;
+        : Field extends { kind: "color-tiers" }
+          ? ColorTiersValue
+          : string;
 
 type Settings<Fields extends readonly SettingField[]> = {
   [Field in Fields[number] as Field["key"]]: FieldValue<Field>;
@@ -62,11 +80,97 @@ export type SettingsListener<Fields extends readonly SettingField[]> = (
 type ParsedFieldResult =
   { ok: true; value: Value } | { ok: false; error: string };
 
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+
+function isColorTiersValue(value: unknown): value is ColorTiersValue {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "tiers" in value &&
+    "overflowColor" in value &&
+    Array.isArray((value as ColorTiersValue).tiers) &&
+    typeof (value as ColorTiersValue).overflowColor === "string"
+  );
+}
+
+function valuesEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (!isColorTiersValue(a) || !isColorTiersValue(b)) return false;
+  if (a.overflowColor !== b.overflowColor) return false;
+  if (a.tiers.length !== b.tiers.length) return false;
+  return a.tiers.every(
+    (tier, index) =>
+      tier.max === b.tiers[index].max && tier.color === b.tiers[index].color
+  );
+}
+
+function parseHexColor(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return HEX_COLOR_RE.test(trimmed) ? trimmed.toLowerCase() : null;
+}
+
+function parseTierMax(
+  value: unknown
+): { ok: true; value: number } | { ok: false; error: string } {
+  let numberValue: number;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return { ok: false, error: "errRequired" };
+    numberValue = Number(trimmed);
+    if (!Number.isFinite(numberValue)) return { ok: false, error: "errNumber" };
+  } else if (typeof value === "number") {
+    if (!Number.isFinite(value)) return { ok: false, error: "errNumber" };
+    numberValue = value;
+  } else {
+    return { ok: false, error: "errNumber" };
+  }
+  if (!Number.isInteger(numberValue)) return { ok: false, error: "errInteger" };
+  if (numberValue < 0) return { ok: false, error: "errNonNegative" };
+  return { ok: true, value: numberValue };
+}
+
+function parseColorTiers(value: unknown): ParsedFieldResult {
+  if (typeof value !== "object" || value === null) {
+    return { ok: false, error: "errRequired" };
+  }
+  const candidate = value as { tiers?: unknown; overflowColor?: unknown };
+  const overflowColor = parseHexColor(candidate.overflowColor);
+  if (!overflowColor) return { ok: false, error: "errColor" };
+  if (!Array.isArray(candidate.tiers)) {
+    return { ok: false, error: "errRequired" };
+  }
+  const tiers: ColorTier[] = [];
+  let prevMax: number | undefined;
+  for (const item of candidate.tiers) {
+    if (typeof item !== "object" || item === null) {
+      return { ok: false, error: "errRequired" };
+    }
+    const raw = item as { max?: unknown; color?: unknown };
+    const color = parseHexColor(raw.color);
+    if (!color) return { ok: false, error: "errColor" };
+    const parsedMax = parseTierMax(raw.max);
+    if (!parsedMax.ok) return parsedMax;
+    if (prevMax !== undefined && parsedMax.value <= prevMax) {
+      return { ok: false, error: "errThresholdOrder" };
+    }
+    prevMax = parsedMax.value;
+    tiers.push(Object.freeze({ max: parsedMax.value, color }));
+  }
+  return {
+    ok: true,
+    value: Object.freeze({ tiers: Object.freeze(tiers), overflowColor }),
+  };
+}
+
 function parseField(
   field: SettingField,
   value: unknown,
   isUnlimited?: (raw: string) => boolean
 ): ParsedFieldResult {
+  if (field.kind === "color-tiers") {
+    return parseColorTiers(value);
+  }
   if (field.kind === "boolean") {
     return typeof value === "boolean"
       ? { ok: true, value }
@@ -239,7 +343,7 @@ export function createSettingsStore<Fields extends readonly SettingField[]>(
     const next = read();
     if (
       schema.fields.every(({ key }) =>
-        Object.is(at(current, key), at(next, key))
+        valuesEqual(at(current, key), at(next, key))
       )
     )
       return;
@@ -262,7 +366,10 @@ export function createSettingsStore<Fields extends readonly SettingField[]>(
         const field = fieldsByKey.get(key);
         if (!field) return;
         const parsedValue = parseField(field, value, schema.isUnlimited);
-        if (parsedValue.ok && Object.is(parsedValue.value, at(current, key))) {
+        if (
+          parsedValue.ok &&
+          valuesEqual(parsedValue.value, at(current, key))
+        ) {
           edits.delete(key);
         } else {
           edits.set(key, value);
@@ -278,7 +385,7 @@ export function createSettingsStore<Fields extends readonly SettingField[]>(
           schema.isUnlimited
         );
         return (
-          !parsedValue.ok || !Object.is(parsedValue.value, at(current, key))
+          !parsedValue.ok || !valuesEqual(parsedValue.value, at(current, key))
         );
       },
       isDefault(key: string) {
@@ -288,7 +395,7 @@ export function createSettingsStore<Fields extends readonly SettingField[]>(
         const parsedValue = parseField(field, currentDraft, schema.isUnlimited);
         return (
           parsedValue.ok &&
-          Object.is(parsedValue.value, at(schema.defaults, key))
+          valuesEqual(parsedValue.value, at(schema.defaults, key))
         );
       },
       restore(key: string) {
@@ -319,7 +426,7 @@ export function createSettingsStore<Fields extends readonly SettingField[]>(
             GM_setValues({ ...stored, [changed]: lastChangeId });
           }
           for (const [key, value] of patch) {
-            if (Object.is(edits.get(key), value)) edits.delete(key);
+            if (valuesEqual(edits.get(key), value)) edits.delete(key);
           }
           refresh("local");
           return { ok: true as const };

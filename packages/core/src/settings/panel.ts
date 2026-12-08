@@ -4,7 +4,11 @@ import { addShadowStyle } from "@previewer/core/infra/dom";
 import { createLogger } from "@previewer/core/infra/logger";
 
 import type { SettingControlEntry } from "#settings-controls";
-import { formatFieldError, renderSettingFieldRow } from "#settings-controls";
+import {
+  formatFieldError,
+  formatFieldLabel,
+  renderSettingFieldRow,
+} from "#settings-controls";
 import type { SettingField, SettingsStore } from "#settings-store";
 import { settingsPanelCss } from "#settings-styles";
 
@@ -233,7 +237,7 @@ export function mountSettingsPanel<Fields extends readonly SettingField[]>(
           showStatus("error", () =>
             i18n.format(
               "validationFailed",
-              i18n.t(entry.field.label ?? key),
+              formatFieldLabel(entry.field, i18n),
               formatFieldError(entry.field, code, i18n)
             )
           );

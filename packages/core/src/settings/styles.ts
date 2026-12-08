@@ -134,6 +134,75 @@ export const settingsPanelCss = `
     min-width: 0;
     cursor: pointer;
   }
+  #pp-settings-panel .pp-color-tiers {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 4px;
+    outline: none;
+  }
+  #pp-settings-panel .pp-color-tiers-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  #pp-settings-panel .pp-color-tier-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  #pp-settings-panel .pp-color-input {
+    width: 28px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid var(--pp-settings-border);
+    border-radius: 6px;
+    background: transparent;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  #pp-settings-panel .pp-color-tier-op {
+    color: var(--pp-settings-muted);
+    font-weight: 600;
+    width: 14px;
+    text-align: center;
+    flex-shrink: 0;
+  }
+  #pp-settings-panel .pp-color-tier-max {
+    width: 96px;
+    text-align: right;
+  }
+  #pp-settings-panel .pp-color-tier-remove {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    margin-left: auto;
+    color: var(--pp-settings-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    line-height: 1;
+  }
+  #pp-settings-panel .pp-color-tier-remove:hover {
+    color: var(--pp-settings-danger);
+    border-color: var(--pp-settings-danger);
+  }
+  #pp-settings-panel .pp-color-tier-overflow {
+    padding-top: 4px;
+    border-top: 1px dashed var(--pp-settings-border);
+  }
+  #pp-settings-panel .pp-color-tier-overflow-label {
+    color: var(--pp-settings-muted);
+    font-size: 12px;
+  }
+  #pp-settings-panel .pp-color-tier-add {
+    align-self: flex-start;
+    font-size: 12px;
+    padding: 3px 10px;
+    color: var(--pp-settings-action);
+    border-color: var(--pp-settings-accent-border);
+  }
   #pp-settings-panel .pp-settings-control {
     display: inline-flex;
     align-items: center;

@@ -6,7 +6,9 @@ import {
   calculatePosition,
   createPreviewEngine,
   createPreviewSettings,
+  DEFAULT_FAVORITE_COLOR_CONFIG,
   getDecodedCacheCapacity,
+  getFavoriteBadgeColor,
 } from "../src/preview/index.ts";
 
 function createPreviewEnv() {
@@ -1733,6 +1735,138 @@ test("disconnecting the hovered target during async resolveGallery dismisses the
 
     assert.equal(panel.hidden, true);
     assert.equal(loading.hidden, true);
+  } finally {
+    restore();
+  }
+});
+
+test("getFavoriteBadgeColor maps counts across default, custom, and empty tier configs", () => {
+  assert.deepEqual(DEFAULT_FAVORITE_COLOR_CONFIG, {
+    tiers: [
+      { max: 1000, color: "#475569" },
+      { max: 5000, color: "#15803d" },
+      { max: 10000, color: "#1d4ed8" },
+      { max: 50000, color: "#dc2626" },
+    ],
+    overflowColor: "#9f1239",
+  });
+  assert.equal(getFavoriteBadgeColor(0), "#475569");
+  assert.equal(getFavoriteBadgeColor(1000), "#475569");
+  assert.equal(getFavoriteBadgeColor(1001), "#15803d");
+  assert.equal(getFavoriteBadgeColor(5000), "#15803d");
+  assert.equal(getFavoriteBadgeColor(5001), "#1d4ed8");
+  assert.equal(getFavoriteBadgeColor(10000), "#1d4ed8");
+  assert.equal(getFavoriteBadgeColor(10001), "#dc2626");
+  assert.equal(getFavoriteBadgeColor(50000), "#dc2626");
+  assert.equal(getFavoriteBadgeColor(50001), "#9f1239");
+
+  const custom = {
+    tiers: [
+      { max: 100, color: "#112233" },
+      { max: 500, color: "#445566" },
+    ],
+    overflowColor: "#778899",
+  };
+  assert.equal(getFavoriteBadgeColor(0, custom), "#112233");
+  assert.equal(getFavoriteBadgeColor(100, custom), "#112233");
+  assert.equal(getFavoriteBadgeColor(101, custom), "#445566");
+  assert.equal(getFavoriteBadgeColor(500, custom), "#445566");
+  assert.equal(getFavoriteBadgeColor(501, custom), "#778899");
+
+  // Empty tiers always use the custom overflowColor
+  assert.equal(
+    getFavoriteBadgeColor(0, { tiers: [], overflowColor: "#abcdef" }),
+    "#abcdef"
+  );
+});
+
+test("favorite badge computes background from favoriteColorTiers and updates live", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  let settings = {
+    enablePreview: true,
+    hoverDelay: 0,
+    holdDelay: 100,
+    overlayDelay: 0,
+    downloadNoticeMs: 100,
+    showFavoriteCount: true,
+    favoriteColorTiers: {
+      tiers: [
+        { max: 100, color: "#112233" },
+        { max: 500, color: "#445566" },
+      ],
+      overflowColor: "#aa00bb",
+    },
+  };
+  let notifySettings;
+  try {
+    const target = new FakeElement("a");
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (node) => (node === target ? target : null),
+        getTargetId: () => "fav-color",
+        resolveGallery: () => ({
+          id: "fav-color",
+          items: [
+            {
+              originalUrl: "https://example.com/fav-color.png",
+              loadImage: async () =>
+                Object.assign(new FakeElement("img"), {
+                  naturalWidth: 400,
+                  naturalHeight: 300,
+                }),
+            },
+          ],
+        }),
+        loadMeta: async () => ({
+          favorite: { count: 100, favorited: false },
+        }),
+        toggleFavorite: async ({ favorite }) => ({
+          ...favorite,
+          count: favorite.count + 1,
+          favorited: !favorite.favorited,
+        }),
+      },
+      i18n,
+      {
+        settings: () => settings,
+        subscribeSettings: (listener) => {
+          notifySettings = listener;
+        },
+      }
+    );
+
+    const move = new Event("pointermove");
+    Object.assign(move, {
+      pointerType: "mouse",
+      clientX: 100,
+      clientY: 100,
+      ctrlKey: false,
+      metaKey: false,
+    });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const panel = host.root.children[0];
+    const meta = panel.children[3].children[0];
+    assert.equal(meta.children[0].style.background, "#112233");
+
+    // Crossing 100 -> 101 switches to tier 2 color
+    meta.children[0].dispatchEvent(new Event("click"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(meta.children[0].style.background, "#445566");
+
+    // Deleting tiers or lowering max below 101 switches live to custom overflowColor
+    settings = {
+      ...settings,
+      favoriteColorTiers: {
+        tiers: [{ max: 50, color: "#112233" }],
+        overflowColor: "#00cc88",
+      },
+    };
+    notifySettings();
+    assert.equal(meta.children[0].style.background, "#00cc88");
   } finally {
     restore();
   }

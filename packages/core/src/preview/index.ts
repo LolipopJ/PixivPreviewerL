@@ -18,13 +18,26 @@ import { createLru } from "@previewer/core/infra/lru";
 import type { SettingField } from "@previewer/core/settings";
 
 import {
+  DEFAULT_FAVORITE_COLOR_CONFIG,
+  type FavoriteColorConfig,
+  type FavoriteColorTier,
+  getFavoriteBadgeColor,
+} from "#preview-favorite-color";
+import {
   calculateLoadingPosition,
   calculatePosition,
   readTargetImageSize,
 } from "#preview-layout";
 import { previewStyle } from "#preview-styles";
 
-export { calculateLoadingPosition, calculatePosition };
+export {
+  calculateLoadingPosition,
+  calculatePosition,
+  DEFAULT_FAVORITE_COLOR_CONFIG,
+  type FavoriteColorConfig,
+  type FavoriteColorTier,
+  getFavoriteBadgeColor,
+};
 
 type NumericOverride = {
   label?: string;
@@ -44,6 +57,13 @@ type BooleanOverride = {
   defaultValue?: boolean;
 };
 
+type ColorTiersOverride = {
+  label?: string;
+  description?: string;
+  defaultValue?: FavoriteColorConfig;
+  unit?: string;
+};
+
 export interface PreviewSettingsOverrides {
   enablePreview?: BooleanOverride;
   hoverDelay?: NumericOverride;
@@ -51,6 +71,7 @@ export interface PreviewSettingsOverrides {
   overlayDelay?: NumericOverride;
   downloadNoticeMs?: NumericOverride;
   showFavoriteCount?: BooleanOverride;
+  favoriteColorTiers?: ColorTiersOverride;
 }
 
 export function createPreviewSettings(
@@ -111,6 +132,15 @@ export function createPreviewSettings(
       group: "preview",
       ...overrides.showFavoriteCount,
     },
+    {
+      key: "favoriteColorTiers",
+      kind: "color-tiers",
+      labelArgs: ["favorite"],
+      description: "favoriteColorTiersDesc",
+      defaultValue: DEFAULT_FAVORITE_COLOR_CONFIG,
+      group: "preview",
+      ...overrides.favoriteColorTiers,
+    },
   ] as const satisfies readonly SettingField[];
 }
 
@@ -127,6 +157,7 @@ interface PreviewSettings {
   overlayDelay: number;
   downloadNoticeMs: number;
   showFavoriteCount: boolean;
+  favoriteColorTiers?: FavoriteColorConfig;
 }
 
 export interface PreviewGalleryItem {
@@ -615,10 +646,17 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     }
     for (const badge of data?.badges ?? [])
       add(i18n.t(badge.text), badge.background);
-    if (data?.favorite && options.settings().showFavoriteCount) {
+    const currentSettings = options.settings();
+    if (data?.favorite && currentSettings.showFavoriteCount) {
       const favorite = data.favorite;
       const text = (favorite.favorited ? "❤️ " : "❤ ") + favorite.count;
       const label = i18n.t("favorite") + " " + favorite.count;
+      const background =
+        favorite.background ??
+        getFavoriteBadgeColor(
+          favorite.count,
+          currentSettings.favoriteColorTiers
+        );
       if (adapter.toggleFavorite && session) {
         const current = session;
         const pending = current.favoritePending;
@@ -626,7 +664,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         control.type = "button";
         control.className = "preview-badge preview-favorite";
         control.textContent = text;
-        if (favorite.background) control.style.background = favorite.background;
+        control.style.background = background;
         control.title = label;
         control.setAttribute("aria-label", label);
         control.setAttribute("aria-pressed", String(favorite.favorited));
@@ -637,7 +675,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         });
         meta.append(control);
       } else {
-        add(text, favorite.background, label);
+        add(text, background, label);
       }
     }
   }
