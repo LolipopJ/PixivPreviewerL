@@ -1,10 +1,18 @@
 import { getSettings } from "../adapters/settings";
 import { iLog } from "../utils/logger";
 import {
+  createIdleCoalescer,
+  hasEnoughStorageQuota,
+  isCacheExpired,
+  isValidUgoiraFrame,
+  selectUgoiraEvictionIds,
+  type UgoiraEvictionCandidate,
+} from "./cache-policy";
+import {
   CACHE_DATE_INDEX,
-  clearPendingAccessUpdates,
+  deleteCacheKeys,
   flushPendingAccessUpdates,
-  getDatabase,
+  runReadOnlyQuery,
   runRequest,
   runTransaction,
   touchCacheAccess,
@@ -28,21 +36,14 @@ export interface UgoiraFramesCache {
   lastAccessedAt: number;
 }
 
-/** 剩余可用空间比例低于该值时不再写入缓存，避免挤占 Pixiv 自身的存储 */
-const MIN_FREE_STORAGE_RATIO = 0.2;
-
-let pendingUgoiraPrune = false;
+const ugoiraPruneCoalescer = createIdleCoalescer<string>(
+  () => getSettings().cacheCleanupIdleTimeoutMs
+);
 
 const scheduleUgoiraPrune = () => {
-  if (pendingUgoiraPrune) return;
-  pendingUgoiraPrune = true;
-  requestIdleCallback(
-    () => {
-      pendingUgoiraPrune = false;
-      void pruneUgoiraFrameCache();
-    },
-    { timeout: getSettings().cacheCleanupIdleTimeoutMs }
-  );
+  ugoiraPruneCoalescer.schedule(UGOIRA_FRAMES_CACHE_TABLE_KEY, () => {
+    void pruneUgoiraFrameCache();
+  });
 };
 
 const sumFrameSize = (frames: UgoiraCachedFrame[]) =>
@@ -52,9 +53,7 @@ const sumFrameSize = (frames: UgoiraCachedFrame[]) =>
 const hasEnoughStorage = async (size: number) => {
   try {
     const estimate = await navigator.storage?.estimate?.();
-    if (!estimate?.quota || estimate.usage === undefined) return true;
-    const free = estimate.quota - estimate.usage;
-    return free - size > estimate.quota * MIN_FREE_STORAGE_RATIO;
+    return hasEnoughStorageQuota(estimate?.quota, estimate?.usage, size);
   } catch {
     return true;
   }
@@ -76,31 +75,16 @@ export const getCachedUgoiraFrames = async (
   );
   if (!entry?.frames?.length) return null;
 
-  if (now - entry.cacheDate > ugoiraCacheTtlMs) {
-    clearPendingAccessUpdates(UGOIRA_FRAMES_CACHE_TABLE_KEY, [id]);
-    void runTransaction(UGOIRA_FRAMES_CACHE_TABLE_KEY, (store) => {
-      store.delete(id);
-    });
+  if (isCacheExpired(entry.cacheDate, ugoiraCacheTtlMs, now)) {
+    void deleteCacheKeys(UGOIRA_FRAMES_CACHE_TABLE_KEY, [id]);
     return null;
   }
 
   // 损坏的条目会让 `URL.createObjectURL` 抛错并使预览永远停在加载状态，
   // 这里校验后返回 `null`，让调用方回退到正常的 zip 解包路径
-  const valid = entry.frames.every(
-    (frame) =>
-      frame &&
-      typeof frame.file === "string" &&
-      typeof frame.delay === "number" &&
-      Number.isFinite(frame.delay) &&
-      frame.delay >= 0 &&
-      frame.blob instanceof Blob
-  );
-  if (!valid) {
+  if (!entry.frames.every(isValidUgoiraFrame)) {
     iLog.w(`Cached ugoira frames of ${id} are corrupted, dropping them.`);
-    clearPendingAccessUpdates(UGOIRA_FRAMES_CACHE_TABLE_KEY, [id]);
-    void runTransaction(UGOIRA_FRAMES_CACHE_TABLE_KEY, (store) => {
-      store.delete(id);
-    });
+    void deleteCacheKeys(UGOIRA_FRAMES_CACHE_TABLE_KEY, [id]);
     return null;
   }
 
@@ -145,103 +129,61 @@ export const cacheUgoiraFrames = async (
  */
 export const pruneUgoiraFrameCache = async (): Promise<void> => {
   await flushPendingAccessUpdates(UGOIRA_FRAMES_CACHE_TABLE_KEY);
-  const db = await getDatabase();
-  if (!db) return;
-
   const { ugoiraCacheTtlMs, ugoiraCacheMaxEntries, ugoiraCacheMaxBytes } =
     getSettings();
   const now = Date.now();
-  await new Promise<void>((resolve) => {
-    try {
-      const transaction = db.transaction(
-        UGOIRA_FRAMES_CACHE_TABLE_KEY,
-        "readwrite"
-      );
-      const store = transaction.objectStore(UGOIRA_FRAMES_CACHE_TABLE_KEY);
+
+  await runTransaction(
+    UGOIRA_FRAMES_CACHE_TABLE_KEY,
+    (store) => {
       const request = store.index(CACHE_DATE_INDEX).openCursor();
-      let totalSize = 0;
-      let totalCount = 0;
-      const liveEntries: {
-        id: string;
-        size: number;
-        lastAccessedAt: number;
-      }[] = [];
+      const entries: UgoiraEvictionCandidate[] = [];
 
       request.onsuccess = () => {
         const cursor = request.result;
         if (!cursor) {
-          liveEntries.sort((a, b) => a.lastAccessedAt - b.lastAccessedAt);
-          for (const entry of liveEntries) {
-            if (
-              totalCount <= ugoiraCacheMaxEntries &&
-              totalSize <= ugoiraCacheMaxBytes
-            ) {
-              break;
-            }
-            store.delete(entry.id);
-            totalCount -= 1;
-            totalSize -= entry.size;
-          }
+          const evictionIds = selectUgoiraEvictionIds(entries, {
+            maxAgeMs: ugoiraCacheTtlMs,
+            maxEntries: ugoiraCacheMaxEntries,
+            maxBytes: ugoiraCacheMaxBytes,
+            now,
+          });
+          for (const id of evictionIds) store.delete(id);
           return;
         }
         const value = cursor.value as UgoiraFramesCache;
-        if (now - value.cacheDate > ugoiraCacheTtlMs) {
-          store.delete(value.id);
-        } else {
-          const size = value.size ?? 0;
-          liveEntries.push({
-            id: value.id,
-            size,
-            lastAccessedAt: value.lastAccessedAt ?? value.cacheDate,
-          });
-          totalCount += 1;
-          totalSize += size;
-        }
+        entries.push({
+          id: value.id,
+          size: value.size ?? 0,
+          cacheDate: value.cacheDate,
+          lastAccessedAt: value.lastAccessedAt,
+        });
         cursor.continue();
       };
       request.onerror = () => {
         iLog.w("Failed to read ugoira frames cache:", request.error);
       };
-
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => {
-        iLog.w("Failed to prune ugoira frames cache:", transaction.error);
-        resolve();
-      };
-      transaction.onabort = () => {
-        iLog.w("Pruning ugoira frames cache was aborted:", transaction.error);
-        resolve();
-      };
-    } catch (error) {
-      iLog.w("Failed to prune ugoira frames cache:", error);
-      resolve();
-    }
-  });
+    },
+    { logLevel: "warn", actionLabel: "Pruning ugoira frames cache" }
+  );
 };
 
 /** 统计动图帧缓存的条目数与占用字节数 */
 export const getUgoiraFrameCacheStats = async (): Promise<{
   count: number;
   bytes: number;
-}> => {
-  const db = await getDatabase();
-  if (!db) return { count: 0, bytes: 0 };
-
-  return new Promise((resolve) => {
-    try {
-      const transaction = db.transaction(
-        UGOIRA_FRAMES_CACHE_TABLE_KEY,
-        "readonly"
-      );
-      const request = transaction
-        .objectStore(UGOIRA_FRAMES_CACHE_TABLE_KEY)
-        .openCursor();
+}> =>
+  runReadOnlyQuery(
+    UGOIRA_FRAMES_CACHE_TABLE_KEY,
+    { count: 0, bytes: 0 },
+    (store, finish) => {
+      const request = store.openCursor();
       let count = 0;
       let bytes = 0;
       request.onsuccess = () => {
         const cursor = request.result;
         if (!cursor) {
-          resolve({ count, bytes });
+          finish({ count, bytes });
           return;
         }
         const entry = cursor.value as UgoiraFramesCache;
@@ -249,10 +191,6 @@ export const getUgoiraFrameCacheStats = async (): Promise<{
         bytes += entry.size ?? 0;
         cursor.continue();
       };
-      request.onerror = () => resolve({ count: 0, bytes: 0 });
-      transaction.onabort = () => resolve({ count: 0, bytes: 0 });
-    } catch {
-      resolve({ count: 0, bytes: 0 });
+      request.onerror = () => finish({ count: 0, bytes: 0 });
     }
-  });
-};
+  );

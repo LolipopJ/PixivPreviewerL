@@ -2,8 +2,13 @@ import { getSettings } from "../adapters/settings";
 import type { IllustrationDetails } from "../types";
 import { iLog } from "../utils/logger";
 import {
+  createIdleCoalescer,
+  isCacheExpired,
+  isWithinNoCacheWindow,
+} from "./cache-policy";
+import {
   CACHE_DATE_INDEX,
-  clearPendingAccessUpdates,
+  deleteCacheKeys,
   ILLUST_PAGES_CACHE_TABLE_KEY,
   ILLUSTRATION_DETAILS_CACHE_TABLE_KEY,
   pruneCacheTable,
@@ -83,17 +88,14 @@ const pruneIllustrationCache = (
   );
 };
 
-const pendingOverflowChecks = new Set<IllustrationCacheTable>();
+const overflowCheckCoalescer = createIdleCoalescer<IllustrationCacheTable>(
+  () => getSettings().cacheCleanupIdleTimeoutMs
+);
+
 const scheduleOverflowCheck = (store: IllustrationCacheTable) => {
-  if (pendingOverflowChecks.has(store)) return;
-  pendingOverflowChecks.add(store);
-  requestIdleCallback(
-    () => {
-      pendingOverflowChecks.delete(store);
-      void pruneIllustrationCache(store, true);
-    },
-    { timeout: getSettings().cacheCleanupIdleTimeoutMs }
-  );
+  overflowCheckCoalescer.schedule(store, () => {
+    void pruneIllustrationCache(store, true);
+  });
 };
 
 const ensurePagehideFlushListener = () => {
@@ -149,7 +151,11 @@ const writeIllustrationDetailsBatch = async (
   const { newIllustrationNoCacheMs } = getSettings();
   const cacheable = items.filter(
     ({ details }) =>
-      now - details.uploadTimestamp * 1000 > newIllustrationNoCacheMs
+      !isWithinNoCacheWindow(
+        details.uploadTimestamp,
+        newIllustrationNoCacheMs,
+        now
+      )
   );
   if (!cacheable.length) return true;
 
@@ -226,10 +232,7 @@ export const getCachedIllustrationDetails = async (
   );
   if (!entry) return null;
 
-  const cacheDate = entry.cacheDate;
-  const staticDate = entry.staticDate;
-
-  if (now - staticDate > illustrationStaticCacheTtlMs) {
+  if (isCacheExpired(entry.staticDate, illustrationStaticCacheTtlMs, now)) {
     void deleteCachedIllustrationDetails([id]);
     return null;
   }
@@ -237,7 +240,7 @@ export const getCachedIllustrationDetails = async (
   touchCacheAccess(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, id, now);
   return {
     details: stripCacheMetadata(entry),
-    mutableFresh: now - cacheDate <= mutableMaxAge,
+    mutableFresh: !isCacheExpired(entry.cacheDate, mutableMaxAge, now),
   };
 };
 
@@ -295,18 +298,16 @@ export const deleteCachedIllustrationDetails = (
 ): Promise<boolean> => {
   if (!ids.length) return Promise.resolve(true);
   for (const id of ids) pendingDetailsBatch.delete(id);
-  clearPendingAccessUpdates(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, ids);
-  return runTransaction(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, (store) => {
-    ids.forEach((id) => {
-      const request = store.delete(id);
-      request.onerror = () => {
-        iLog.w(
-          `An error occurred while deleting cached details of illustration ${id}`,
-          request.error
-        );
-      };
-    });
-  });
+  return deleteCacheKeys(
+    ILLUSTRATION_DETAILS_CACHE_TABLE_KEY,
+    ids,
+    (id, error) => {
+      iLog.w(
+        `An error occurred while deleting cached details of illustration ${id}`,
+        error
+      );
+    }
+  );
 };
 
 /** 缓存作品分页信息（图片访问链接与原始尺寸） */
@@ -347,11 +348,8 @@ export const getCachedIllustPages = async (
   );
   if (!entry) return null;
 
-  if (now - entry.cacheDate > illustPagesCacheTtlMs) {
-    clearPendingAccessUpdates(ILLUST_PAGES_CACHE_TABLE_KEY, [id]);
-    void runTransaction(ILLUST_PAGES_CACHE_TABLE_KEY, (store) => {
-      store.delete(id);
-    });
+  if (isCacheExpired(entry.cacheDate, illustPagesCacheTtlMs, now)) {
+    void deleteCacheKeys(ILLUST_PAGES_CACHE_TABLE_KEY, [id]);
     return null;
   }
 

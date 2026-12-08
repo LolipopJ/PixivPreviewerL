@@ -1,5 +1,6 @@
 import { getSettings } from "../adapters/settings";
 import { iLog } from "../utils/logger";
+import { createIdleCoalescer } from "./cache-policy";
 
 const INDEX_DB_NAME = "PIXIV_PREVIEWER_L";
 /** 4：为 IndexedDB 缓存表增加 lastAccessedAt 索引以支持近似 LRU 淘汰 */
@@ -21,11 +22,27 @@ export const CACHE_TABLE_KEYS = [
 
 export type CacheTableKey = (typeof CACHE_TABLE_KEYS)[number];
 
+export interface TransactionLogOptions {
+  logLevel?: "error" | "warn";
+  actionLabel?: string;
+}
+
 let dbPromise: Promise<IDBDatabase> | null = null;
 let hasLoggedOpenError = false;
 
 const pendingAccessUpdates = new Map<CacheTableKey, Map<string, number>>();
-const scheduledAccessFlushes = new Set<CacheTableKey>();
+const accessFlushCoalescer = createIdleCoalescer<CacheTableKey>(
+  () => getSettings().cacheCleanupIdleTimeoutMs
+);
+
+const logTransactionFailure = (
+  message: string,
+  error: unknown,
+  logLevel: "error" | "warn" = "error"
+) => {
+  if (logLevel === "warn") iLog.w(message, error);
+  else iLog.e(message, error);
+};
 
 const openDatabase = (): Promise<IDBDatabase> =>
   new Promise((resolve, reject) => {
@@ -152,35 +169,69 @@ export const runRequest = async <T>(
   });
 };
 
+/** 执行只读事务查询（如游标聚合），失败时返回 `fallback` */
+export const runReadOnlyQuery = async <T>(
+  storeName: CacheTableKey,
+  fallback: T,
+  query: (store: IDBObjectStore, finish: (value: T) => void) => void
+): Promise<T> => {
+  const db = await getDatabase();
+  if (!db) return fallback;
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value: T) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    try {
+      const transaction = db.transaction(storeName, "readonly");
+      transaction.onerror = () => finish(fallback);
+      transaction.onabort = () => finish(fallback);
+      query(transaction.objectStore(storeName), finish);
+    } catch {
+      finish(fallback);
+    }
+  });
+};
+
 /** 在一个事务中执行多次写入，以事务完成作为成功标志 */
 export const runTransaction = async (
   storeName: string,
-  mutate: (store: IDBObjectStore) => void
+  mutate: (store: IDBObjectStore) => void,
+  options?: TransactionLogOptions
 ): Promise<boolean> => {
   const db = await getDatabase();
   if (!db) return false;
+
+  const logLevel = options?.logLevel ?? "error";
+  const actionLabel =
+    options?.actionLabel ?? `IndexedDB transaction on \`${storeName}\``;
 
   return new Promise((resolve) => {
     try {
       const transaction = db.transaction(storeName, "readwrite");
       transaction.oncomplete = () => resolve(true);
       transaction.onerror = () => {
-        iLog.e(
-          `IndexedDB transaction on \`${storeName}\` failed`,
-          transaction.error
+        logTransactionFailure(
+          `${actionLabel} failed`,
+          transaction.error,
+          logLevel
         );
         resolve(false);
       };
       transaction.onabort = () => {
-        iLog.e(
-          `IndexedDB transaction on \`${storeName}\` aborted`,
-          transaction.error
+        logTransactionFailure(
+          `${actionLabel} aborted`,
+          transaction.error,
+          logLevel
         );
         resolve(false);
       };
       mutate(transaction.objectStore(storeName));
     } catch (error) {
-      iLog.e(`IndexedDB transaction on \`${storeName}\` failed`, error);
+      logTransactionFailure(`${actionLabel} failed`, error, logLevel);
       resolve(false);
     }
   });
@@ -224,15 +275,9 @@ export const touchCacheAccess = (
   const prev = updates.get(id);
   if (prev === undefined || prev < now) updates.set(id, now);
 
-  if (scheduledAccessFlushes.has(storeName)) return;
-  scheduledAccessFlushes.add(storeName);
-  requestIdleCallback(
-    () => {
-      scheduledAccessFlushes.delete(storeName);
-      void flushAccessUpdatesForStore(storeName);
-    },
-    { timeout: getSettings().cacheCleanupIdleTimeoutMs }
-  );
+  accessFlushCoalescer.schedule(storeName, () => {
+    void flushAccessUpdatesForStore(storeName);
+  });
 };
 
 /** 清理尚未落盘的访问时间记录，供删除或清空缓存时调用 */
@@ -269,6 +314,24 @@ export const flushPendingAccessUpdates = async (
   );
 };
 
+/** 删除指定缓存表中的若干主键，并同步清理待回写访问记录 */
+export const deleteCacheKeys = (
+  storeName: CacheTableKey,
+  ids: readonly string[],
+  onDeleteError?: (id: string, error: DOMException | null) => void
+): Promise<boolean> => {
+  if (!ids.length) return Promise.resolve(true);
+  clearPendingAccessUpdates(storeName, ids);
+  return runTransaction(storeName, (store) => {
+    ids.forEach((id) => {
+      const request = store.delete(id);
+      if (onDeleteError) {
+        request.onerror = () => onDeleteError(id, request.error);
+      }
+    });
+  });
+};
+
 /**
  * 清理单个缓存表：先按 TTL 索引删除过期记录，再按 `lastAccessedAt` 升序（近似 LRU）淘汰超限记录。
  */
@@ -280,16 +343,11 @@ export const pruneCacheTable = async (
   onlyOverflow = false
 ): Promise<void> => {
   await flushPendingAccessUpdates(storeName);
-  const db = await getDatabase();
-  if (!db) return;
-
   const cutoff = Date.now() - maxAge;
 
-  await new Promise<void>((resolve) => {
-    try {
-      const transaction = db.transaction(storeName, "readwrite");
-      const store = transaction.objectStore(storeName);
-
+  await runTransaction(
+    storeName,
+    (store) => {
       const pruneOverflow = () => {
         const countRequest = store.count();
         countRequest.onsuccess = () => {
@@ -324,21 +382,9 @@ export const pruneCacheTable = async (
           cursor.continue();
         };
       }
-
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => {
-        iLog.w(`Failed to prune \`${storeName}\`:`, transaction.error);
-        resolve();
-      };
-      transaction.onabort = () => {
-        iLog.w(`Pruning \`${storeName}\` was aborted:`, transaction.error);
-        resolve();
-      };
-    } catch (error) {
-      iLog.w(`Failed to prune \`${storeName}\`:`, error);
-      resolve();
-    }
-  });
+    },
+    { logLevel: "warn", actionLabel: `Pruning \`${storeName}\`` }
+  );
 };
 
 /** 清空指定缓存表 */
