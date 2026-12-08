@@ -4,6 +4,10 @@ This file records notable changes to `@previewer/core`, the shared foundation us
 
 ## [Unreleased]
 
+### Changed
+
+- Split `@previewer/core/downloads` storage and cross-tab Web Locks coordination into `downloads/store.ts`, keeping `createDownloadManager` and public exports unchanged.
+
 ## [2026.1207.0] - 2026-12-07
 
 ### Added

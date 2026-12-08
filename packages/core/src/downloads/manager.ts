@@ -1,35 +1,28 @@
 import type { RequestPolicy } from "@previewer/core/infra/request";
 import { requestBlob } from "@previewer/core/infra/request";
 
+import type {
+  DownloadInput,
+  DownloadRecord,
+  DownloadSource,
+  DownloadStatus,
+} from "#downloads-store";
+import {
+  canRetry,
+  createDownloadStore,
+  isFinished,
+  isRetryable,
+  resolveRecordStatus,
+} from "#downloads-store";
 import {
   isImageBlob,
   saveDownloadBlob,
   TampermonkeyDownloadError,
 } from "#downloads-transport";
 
-export interface DownloadSource {
-  url: string;
-  filename: string;
-}
+export type { DownloadInput, DownloadRecord, DownloadSource, DownloadStatus };
+export { canRetry, isRetryable };
 
-export interface DownloadInput {
-  url: string;
-  filename: string;
-  /** 主地址失败时依次尝试的备用地址；成功后记录实际使用的地址与文件名。 */
-  alternates?: DownloadSource[];
-  /** 下载列表缩略图；无法从下载地址推导静态封面时由平台提供。 */
-  thumbnail?: string;
-  directory?: string;
-  recordLink?: string;
-  /**
-   * 在下载开始和保存前调用，用于补上实现方当时还无法确定的目录。
-   * 返回 `undefined` 时沿用 `directory` 或默认下载目录。
-   */
-  resolveDirectory?: () => string | undefined;
-}
-
-export type DownloadStatus =
-  "downloading" | "completed" | "sent" | "failed" | "interrupted" | "cancelled";
 type TerminalStatus = Exclude<DownloadStatus, "downloading">;
 
 export interface GeneratedDownloadInput {
@@ -44,24 +37,6 @@ export interface GeneratedDownloadInput {
     onProgress: (percent: number) => void,
     signal: AbortSignal
   ) => Promise<Blob>;
-}
-
-export interface DownloadRecord extends Omit<
-  DownloadInput,
-  "resolveDirectory"
-> {
-  id: string;
-  attempt: string;
-  status: DownloadStatus;
-  createdAt: number;
-  completedAt?: number;
-  loaded: number;
-  total: number | null;
-  /** 生成下载的 0-100 进度；普通下载使用 `loaded` / `total`。 */
-  progress?: number;
-  /** 生成下载无法从历史记录重试。 */
-  generated?: boolean;
-  error?: "timeout" | "request";
 }
 
 type DynamicNumber = number | (() => number);
@@ -85,7 +60,6 @@ function readNumber(value: DynamicNumber | undefined, fallback: number) {
 }
 
 const downloadConcurrency = 5;
-const lockPollMs = 1_000;
 
 interface TransferUpdate {
   reset?: boolean;
@@ -98,22 +72,6 @@ type TransferLoader = (
   report: (update: TransferUpdate) => void,
   signal: AbortSignal
 ) => Promise<Blob>;
-
-function isFinished(status: DownloadStatus) {
-  return status === "completed" || status === "sent";
-}
-
-export function isRetryable(record: DownloadRecord) {
-  return (
-    !record.generated &&
-    record.status !== "downloading" &&
-    !isFinished(record.status)
-  );
-}
-
-export function canRetry(record: DownloadRecord) {
-  return !record.generated && (isRetryable(record) || record.status === "sent");
-}
 
 async function saveOriginal(
   blob: Blob,
@@ -131,11 +89,6 @@ async function saveOriginal(
 }
 
 export function createDownloadManager(options: Options) {
-  // Web Locks 按来源隔离，记录与变更通知必须跟着来源分键；否则另一来源的页面
-  // 看不到这把锁，会把仍在进行的下载判为中断并再发一次请求覆盖原记录。
-  const scope = options.namespace + "." + location.origin;
-  const prefix = scope + ".download.";
-  const changed = scope + ".downloads.changed";
   const getStallTimeoutMs = () =>
     Math.max(1, readNumber(options.stallTimeoutMs, 30_000));
   const getProgressPersistMs = () =>
@@ -148,73 +101,23 @@ export function createDownloadManager(options: Options) {
     string,
     (status: TerminalStatus, error?: DownloadRecord["error"]) => void
   >();
-  const listeners = new Set<(records: DownloadRecord[]) => void>();
-  let expiry: ReturnType<typeof setTimeout> | undefined;
-  let updateId = 0;
   let running = 0;
   const waiting: { grant: (release: () => void) => void }[] = [];
   const pending = new Set<string>();
+
+  const store = createDownloadStore({
+    namespace: options.namespace,
+    isLocalPending: (id) => pending.has(id),
+  });
+
+  const trimHistory = () =>
+    store.trimHistory(getCompletedLimit(), getRetryableLimit());
 
   function releaseSlot() {
     const next = waiting.shift();
     if (next) next.grant(releaseSlot);
     else running -= 1;
   }
-
-  const recordKey = (id: string) => prefix + id;
-  const read = (id: string) => {
-    const key = recordKey(id);
-    return GM_getValues<Record<string, DownloadRecord | undefined>>([key])[key];
-  };
-  const withStatus = (
-    record: DownloadRecord,
-    locked = false
-  ): DownloadRecord =>
-    record.status === "downloading" && !locked
-      ? { ...record, status: "interrupted" }
-      : record;
-
-  async function records() {
-    const keys = GM_listValues().filter((key) => key.startsWith(prefix));
-    if (!keys.length) return [];
-    const snapshot = Object.values(
-      GM_getValues<Record<string, DownloadRecord | undefined>>(keys)
-    ).filter((record) => record !== undefined);
-    const held = snapshot.some((record) => record.status === "downloading")
-      ? new Set((await navigator.locks.query()).held?.map(({ name }) => name))
-      : undefined;
-    return snapshot
-      .map((record) => withStatus(record, held?.has(recordKey(record.id))))
-      .sort((a, b) => b.createdAt - a.createdAt);
-  }
-
-  async function update() {
-    const id = ++updateId;
-    clearTimeout(expiry);
-    if (!listeners.size) return;
-    const snapshot = await records();
-    if (id !== updateId || !listeners.size) return;
-    // 其他标签页的传输只能通过它的锁判断存活，因此正在下载的记录要定期复查。
-    if (
-      snapshot.some(
-        (record) => record.status === "downloading" && !pending.has(record.id)
-      )
-    )
-      expiry = setTimeout(update, lockPollMs);
-    for (const listener of listeners) listener(snapshot);
-  }
-
-  function write(record: DownloadRecord) {
-    GM_setValues({
-      [recordKey(record.id)]: { ...record },
-      [changed]: crypto.randomUUID(),
-    });
-    void update();
-  }
-
-  GM_addValueChangeListener(changed, (_key, _old, _new, remote) => {
-    if (remote) void update();
-  });
 
   async function transfer(
     record: DownloadRecord,
@@ -249,10 +152,10 @@ export function createDownloadManager(options: Options) {
           active.delete(record.id);
           const index = waiting.indexOf(waiter);
           if (index >= 0) waiting.splice(index, 1);
-          const owned = read(record.id)?.attempt === record.attempt;
+          const owned = store.read(record.id)?.attempt === record.attempt;
           if (owned) {
             const result: DownloadRecord = { ...record, status, error };
-            write(result);
+            store.write(result);
             progress?.(result);
           }
           queuedResult = owned ? status : "interrupted";
@@ -261,7 +164,7 @@ export function createDownloadManager(options: Options) {
 
         active.set(record.id, stopQueued);
         // 排队中的任务也先登记，此时仍持有该任务的锁，其他标签页不会接管。
-        write(record);
+        store.write(record);
         progress?.({ ...record });
         void trimHistory();
         await wait;
@@ -289,7 +192,7 @@ export function createDownloadManager(options: Options) {
 
       const owns = () =>
         active.get(record.id) === stop &&
-        read(record.id)?.attempt === record.attempt;
+        store.read(record.id)?.attempt === record.attempt;
 
       function finish(status: TerminalStatus, error?: DownloadRecord["error"]) {
         if (active.get(record.id) !== stop) return;
@@ -305,7 +208,7 @@ export function createDownloadManager(options: Options) {
               completedAt: isFinished(status) ? Date.now() : record.completedAt,
             };
             if (isFinished(status)) delete result.progress;
-            write(result);
+            store.write(result);
             progress?.(result);
           }
         } finally {
@@ -337,7 +240,7 @@ export function createDownloadManager(options: Options) {
           record.total = null;
           resetTimer();
           persisted = Date.now();
-          write(record);
+          store.write(record);
           progress?.({ ...record });
           return;
         }
@@ -356,14 +259,14 @@ export function createDownloadManager(options: Options) {
         resetTimer();
         if (now - persisted >= getProgressPersistMs()) {
           persisted = now;
-          write(record);
+          store.write(record);
         }
         progress?.({ ...record });
       }
 
       active.set(record.id, stop);
       try {
-        write(record);
+        store.write(record);
         progress?.({ ...record });
         void trimHistory();
         resetTimer();
@@ -380,7 +283,7 @@ export function createDownloadManager(options: Options) {
             const directory = record.directory ?? resolveDirectory?.();
             if (directory) {
               record.directory = directory;
-              write(record);
+              store.write(record);
             }
             const outcome = await saveOriginal(
               blob,
@@ -403,51 +306,6 @@ export function createDownloadManager(options: Options) {
         finish("failed", "request");
       }
     });
-  }
-
-  async function forget(snapshot: DownloadRecord[]) {
-    const removed = await Promise.all(
-      snapshot.map((record) =>
-        navigator.locks.request(
-          recordKey(record.id),
-          { ifAvailable: true },
-          (lock) => {
-            if (!lock) return false;
-            const stored = read(record.id);
-            if (
-              !stored ||
-              stored.attempt !== record.attempt ||
-              withStatus(stored).status !== record.status
-            )
-              return false;
-            GM_deleteValues([recordKey(record.id)]);
-            return true;
-          }
-        )
-      )
-    );
-    if (removed.includes(true)) {
-      GM_setValues({ [changed]: crypto.randomUUID() });
-      void update();
-    }
-  }
-
-  async function trimHistory() {
-    const snapshot = await records();
-    const excess = [
-      ...snapshot
-        .filter((record) => !pending.has(record.id))
-        .filter((record) => isFinished(record.status))
-        .slice(getCompletedLimit()),
-      ...snapshot
-        .filter((record) => !pending.has(record.id))
-        .filter(
-          (record) =>
-            record.status !== "downloading" && !isFinished(record.status)
-        )
-        .slice(getRetryableLimit()),
-    ];
-    if (excess.length) await forget(excess);
   }
 
   /** 依次尝试原始地址，成功后改用实际成功的地址与文件名。 */
@@ -495,43 +353,37 @@ export function createDownloadManager(options: Options) {
     input?: DownloadInput,
     progress?: (record: DownloadRecord) => void
   ) {
-    const result = await navigator.locks.request(
-      recordKey(id),
-      { ifAvailable: true },
-      (lock) => {
-        if (!lock) return;
-        const stored = read(id);
-        const previous = stored && withStatus(stored);
-        if (
-          previous?.status === "downloading" ||
-          (!input && (!previous || !canRetry(previous)))
-        )
-          return;
-        const photo = input ?? previous!;
-        const resolveDirectory = input?.resolveDirectory;
-        const now = Date.now();
-        pending.add(id);
-        const record: DownloadRecord = {
-          url: photo.url,
-          filename: photo.filename,
-          alternates: photo.alternates,
-          thumbnail: photo.thumbnail,
-          recordLink: photo.recordLink,
-          directory: photo.directory ?? resolveDirectory?.(),
-          id,
-          status: "downloading",
-          attempt: crypto.randomUUID(),
-          createdAt: now,
-          completedAt: undefined,
-          loaded: 0,
-          total: null,
-          error: undefined,
-        };
-        return transfer(record, resolveDirectory, progress, (report, signal) =>
-          loadOriginal(record, report, signal)
-        );
-      }
-    );
+    const result = await store.withRecordLock(id, (stored) => {
+      const previous = stored && resolveRecordStatus(stored);
+      if (
+        previous?.status === "downloading" ||
+        (!input && (!previous || !canRetry(previous)))
+      )
+        return;
+      const photo = input ?? previous!;
+      const resolveDirectory = input?.resolveDirectory;
+      const now = Date.now();
+      pending.add(id);
+      const record: DownloadRecord = {
+        url: photo.url,
+        filename: photo.filename,
+        alternates: photo.alternates,
+        thumbnail: photo.thumbnail,
+        recordLink: photo.recordLink,
+        directory: photo.directory ?? resolveDirectory?.(),
+        id,
+        status: "downloading",
+        attempt: crypto.randomUUID(),
+        createdAt: now,
+        completedAt: undefined,
+        loaded: 0,
+        total: null,
+        error: undefined,
+      };
+      return transfer(record, resolveDirectory, progress, (report, signal) =>
+        loadOriginal(record, report, signal)
+      );
+    });
     if (result) {
       await trimHistory();
     }
@@ -543,44 +395,39 @@ export function createDownloadManager(options: Options) {
     onProgress?: (percent: number) => void
   ) {
     const id = JSON.stringify(["generated", input.filename]);
-    const result = await navigator.locks.request(
-      recordKey(id),
-      { ifAvailable: true },
-      (lock) => {
-        if (!lock) return;
-        const stored = read(id);
-        if (stored && withStatus(stored).status === "downloading") return;
-        const now = Date.now();
-        pending.add(id);
-        const record: DownloadRecord = {
-          url: input.recordLink ?? "",
-          filename: input.filename,
-          thumbnail: input.thumbnail,
-          recordLink: input.recordLink,
-          directory: input.directory ?? input.resolveDirectory?.(),
-          id,
-          status: "downloading",
-          attempt: crypto.randomUUID(),
-          createdAt: now,
-          completedAt: undefined,
-          loaded: 0,
-          total: null,
-          progress: 0,
-          generated: true,
-          error: undefined,
-        };
-        return transfer(
-          record,
-          input.resolveDirectory,
-          undefined,
-          (report, signal) =>
-            input.createBlob((percent) => {
-              report({ progress: percent });
-              onProgress?.(percent);
-            }, signal)
-        );
-      }
-    );
+    const result = await store.withRecordLock(id, (stored) => {
+      if (stored && resolveRecordStatus(stored).status === "downloading")
+        return;
+      const now = Date.now();
+      pending.add(id);
+      const record: DownloadRecord = {
+        url: input.recordLink ?? "",
+        filename: input.filename,
+        thumbnail: input.thumbnail,
+        recordLink: input.recordLink,
+        directory: input.directory ?? input.resolveDirectory?.(),
+        id,
+        status: "downloading",
+        attempt: crypto.randomUUID(),
+        createdAt: now,
+        completedAt: undefined,
+        loaded: 0,
+        total: null,
+        progress: 0,
+        generated: true,
+        error: undefined,
+      };
+      return transfer(
+        record,
+        input.resolveDirectory,
+        undefined,
+        (report, signal) =>
+          input.createBlob((percent) => {
+            report({ progress: percent });
+            onProgress?.(percent);
+          }, signal)
+      );
+    });
     if (result) {
       await trimHistory();
     }
@@ -592,10 +439,10 @@ export function createDownloadManager(options: Options) {
       for (const stop of [...active.values()]) stop("interrupted");
     }
   });
-  window.addEventListener("pageshow", update);
+  window.addEventListener("pageshow", store.refresh);
 
   return {
-    records,
+    records: store.records,
     start(input: DownloadInput, progress?: (record: DownloadRecord) => void) {
       const id = JSON.stringify([
         input.url,
@@ -614,8 +461,8 @@ export function createDownloadManager(options: Options) {
     isLocal: (id: string) => active.has(id),
     cancel: (id: string) => active.get(id)?.("cancelled"),
     async remove(group: "completed" | "retryable", id?: string) {
-      return forget(
-        (await records()).filter(
+      return store.forget(
+        (await store.records()).filter(
           (record) =>
             (!id || record.id === id) &&
             (group === "completed"
@@ -625,17 +472,12 @@ export function createDownloadManager(options: Options) {
       );
     },
     async removeRecord(id: string) {
-      return forget((await records()).filter((record) => record.id === id));
+      return store.forget(
+        (await store.records()).filter((record) => record.id === id)
+      );
     },
     resolveRecordLink: options.resolveRecordLink,
-    subscribe(listener: (records: DownloadRecord[]) => void) {
-      listeners.add(listener);
-      void update();
-      return () => {
-        listeners.delete(listener);
-        if (!listeners.size) clearTimeout(expiry);
-      };
-    },
+    subscribe: store.subscribe,
   };
 }
 

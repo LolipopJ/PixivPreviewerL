@@ -25,7 +25,11 @@ export class TampermonkeyDownloadError extends Error {
   }
 }
 
-function saveWithTampermonkey(blob: Blob, name: string, signal?: AbortSignal) {
+export function saveWithTampermonkey(
+  blob: Blob,
+  name: string,
+  signal?: AbortSignal
+) {
   return new Promise<void>((resolve, reject) => {
     let settled = false;
     let request: Tampermonkey.AbortHandle<boolean> | undefined;
@@ -75,7 +79,7 @@ interface BlobDownloadInput {
   onDirectoryFallback?: (directory: string) => void;
 }
 
-function isUserCancelledSave(error: unknown) {
+export function isUserCancelledSave(error: unknown) {
   return (
     error instanceof TampermonkeyDownloadError &&
     typeof error.details === "string" &&
@@ -83,7 +87,7 @@ function isUserCancelledSave(error: unknown) {
   );
 }
 
-function isUnavailableTampermonkeySave(error: unknown) {
+export function isUnavailableTampermonkeySave(error: unknown) {
   return (
     !(error instanceof TampermonkeyDownloadError) ||
     (error.reason !== undefined && fallbackSaveErrors.has(error.reason))

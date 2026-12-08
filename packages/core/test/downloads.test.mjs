@@ -6,6 +6,18 @@ import {
   createDownloadManager,
   isRetryable,
 } from "../src/downloads/manager.ts";
+import {
+  createDownloadStore,
+  resolveRecordStatus,
+} from "../src/downloads/store.ts";
+import {
+  isImageBlob,
+  isUnavailableTampermonkeySave,
+  isUserCancelledSave,
+  saveDownloadBlob,
+  saveWithTampermonkey,
+  TampermonkeyDownloadError,
+} from "../src/downloads/transport.ts";
 
 function arrange() {
   const storage = new Map();
@@ -651,4 +663,191 @@ test("queued local downloads can be cancelled before acquiring a slot", async ()
     await Promise.all(results.slice(0, 5)),
     Array(5).fill("completed")
   );
+});
+
+test("transport classifies image blobs, user cancellations, and unavailable TM saves", () => {
+  assert.equal(isImageBlob(new Blob(["a"], { type: "image/png" })), true);
+  assert.equal(isImageBlob(new Blob(["a"], { type: "" })), true);
+  assert.equal(
+    isImageBlob(new Blob(["a"], { type: "application/octet-stream" })),
+    true
+  );
+  assert.equal(isImageBlob(new Blob(["a"], { type: "text/html" })), false);
+
+  const cancelled = new TampermonkeyDownloadError(
+    "not_succeeded",
+    "User canceled download"
+  );
+  assert.equal(isUserCancelledSave(cancelled), true);
+  assert.equal(isUnavailableTampermonkeySave(cancelled), false);
+
+  for (const reason of [
+    "not_enabled",
+    "not_whitelisted",
+    "not_permitted",
+    "not_supported",
+  ]) {
+    assert.equal(
+      isUnavailableTampermonkeySave(new TampermonkeyDownloadError(reason)),
+      true
+    );
+  }
+  assert.equal(
+    isUnavailableTampermonkeySave(new TampermonkeyDownloadError("timeout")),
+    false
+  );
+  assert.equal(isUnavailableTampermonkeySave(new Error("unexpected")), true);
+});
+
+test("transport falls back from rejected directory save, respects user cancel, and aborts cleanly", async () => {
+  arrange();
+  const blob = new Blob(["img"], { type: "image/png" });
+
+  // Directory failure (non-cancel) falls back to root filename
+  const attempted = [];
+  const fallbacks = [];
+  globalThis.GM_download = ({ name, onload, onerror }) => {
+    attempted.push(name);
+    if (name.includes("/")) {
+      onerror({ error: "not_succeeded", details: "invalid path" });
+    } else {
+      onload();
+    }
+    return { abort() {} };
+  };
+  const outcome = await saveDownloadBlob({
+    blob,
+    filename: "pic.png",
+    directory: "r18",
+    onDirectoryFallback: (dir) => fallbacks.push(dir),
+  });
+  assert.equal(outcome, "completed");
+  assert.deepEqual(attempted, ["r18/pic.png", "pic.png"]);
+  assert.deepEqual(fallbacks, ["r18"]);
+
+  // User-cancelled directory save does not fall back
+  const cancelFallbacks = [];
+  globalThis.GM_download = ({ onerror }) => {
+    onerror({ error: "not_succeeded", details: "Download canceled" });
+    return { abort() {} };
+  };
+  await assert.rejects(
+    saveDownloadBlob({
+      blob,
+      filename: "pic.png",
+      directory: "r18",
+      onDirectoryFallback: (dir) => cancelFallbacks.push(dir),
+    }),
+    TampermonkeyDownloadError
+  );
+  assert.deepEqual(cancelFallbacks, []);
+
+  // AbortSignal aborts underlying GM_download request
+  let aborted = false;
+  globalThis.GM_download = () => ({
+    abort() {
+      aborted = true;
+    },
+  });
+  const controller = new AbortController();
+  const savePromise = saveWithTampermonkey(blob, "pic.png", controller.signal);
+  controller.abort();
+  await assert.rejects(
+    savePromise,
+    (error) =>
+      error instanceof TampermonkeyDownloadError && error.reason === "aborted"
+  );
+  assert.equal(aborted, true);
+});
+
+test("download store isolates per-record keys, enforces locks, guards forget, and reacts to remote changes", async () => {
+  arrange();
+  const changeListeners = new Map();
+  globalThis.GM_addValueChangeListener = (key, cb) => {
+    changeListeners.set(key, cb);
+  };
+
+  const store = createDownloadStore({
+    namespace: "unit-store",
+    origin: "https://example.com",
+  });
+
+  const makeRecord = (overrides = {}) => ({
+    id: "rec-1",
+    attempt: "attempt-1",
+    url: "https://example.com/a.png",
+    filename: "a.png",
+    status: "completed",
+    createdAt: 100,
+    loaded: 10,
+    total: 10,
+    ...overrides,
+  });
+
+  // Idempotent per-record writes
+  store.write(makeRecord({ loaded: 5 }));
+  store.write(makeRecord({ loaded: 10 }));
+  assert.equal(store.read("rec-1")?.loaded, 10);
+  assert.equal(
+    globalThis
+      .GM_listValues()
+      .filter((k) => k.startsWith("unit-store.https://example.com.download."))
+      .length,
+    1
+  );
+
+  // resolveRecordStatus marks unlocked downloading records as interrupted
+  const activeRec = makeRecord({ status: "downloading" });
+  assert.equal(resolveRecordStatus(activeRec, false).status, "interrupted");
+  assert.equal(resolveRecordStatus(activeRec, true).status, "downloading");
+
+  // withRecordLock enforces mutual exclusion while held
+  let releaseLock;
+  const lockHeld = store.withRecordLock("rec-1", async (stored) => {
+    assert.equal(stored?.attempt, "attempt-1");
+    await new Promise((resolve) => {
+      releaseLock = resolve;
+    });
+    return "first";
+  });
+  await flush();
+  const second = await store.withRecordLock("rec-1", () => "second");
+  assert.equal(second, undefined);
+
+  // forget skips locked records
+  await store.forget([makeRecord()]);
+  assert.ok(store.read("rec-1"));
+
+  releaseLock();
+  assert.equal(await lockHeld, "first");
+
+  // forget skips stale attempt and deletes matching attempt
+  await store.forget([makeRecord({ attempt: "stale-attempt" })]);
+  assert.ok(store.read("rec-1"));
+  await store.forget([makeRecord()]);
+  assert.equal(store.read("rec-1"), undefined);
+
+  // Remote change listener triggers subscriber refresh; local event does not
+  const updates = [];
+  const unsubscribe = store.subscribe((snapshot) =>
+    updates.push(snapshot.length)
+  );
+  await flush();
+  assert.deepEqual(updates, [0]);
+
+  const changedKey = "unit-store.https://example.com.downloads.changed";
+  const onChange = changeListeners.get(changedKey);
+  assert.equal(typeof onChange, "function");
+
+  globalThis.GM_setValues({
+    [store.recordKey("rec-2")]: makeRecord({ id: "rec-2" }),
+  });
+  onChange(changedKey, "a", "b", false);
+  await flush();
+  assert.deepEqual(updates, [0]);
+
+  onChange(changedKey, "b", "c", true);
+  await flush();
+  assert.deepEqual(updates, [0, 1]);
+  unsubscribe();
 });

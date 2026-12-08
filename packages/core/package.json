@@ -4,6 +4,7 @@
   "type": "module",
   "imports": {
     "#downloads-manager": "./src/downloads/manager.ts",
+    "#downloads-store": "./src/downloads/store.ts",
     "#downloads-transport": "./src/downloads/transport.ts",
     "#i18n-messages/*": "./src/i18n/messages/*.ts",
     "#network-interceptor": "./src/infra/network-interceptor.ts",
