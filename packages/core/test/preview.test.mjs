@@ -1871,3 +1871,81 @@ test("favorite badge computes background from favoriteColorTiers and updates liv
     restore();
   }
 });
+
+test("favorite badge renders custom favoriteIcon for inactive and active states", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (node) => (node === target ? target : null),
+        getTargetId: () => "fav-icon",
+        resolveGallery: () => ({
+          id: "fav-icon",
+          items: [
+            {
+              originalUrl: "https://example.com/fav-icon.png",
+              loadImage: async () =>
+                Object.assign(new FakeElement("img"), {
+                  naturalWidth: 400,
+                  naturalHeight: 300,
+                }),
+            },
+          ],
+        }),
+        loadMeta: async () => ({
+          favorite: { count: 42, favorited: false },
+        }),
+        toggleFavorite: async ({ favorite }) => ({
+          ...favorite,
+          count: favorite.count + 1,
+          favorited: !favorite.favorited,
+        }),
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          holdDelay: 100,
+          overlayDelay: 0,
+          downloadNoticeMs: 100,
+          showFavoriteCount: true,
+        }),
+        subscribeSettings() {},
+        favoriteIcon: {
+          inactive: `<svg data-state="inactive"></svg>`,
+          active: `<svg data-state="active"></svg>`,
+        },
+      }
+    );
+
+    const move = new Event("pointermove");
+    Object.assign(move, {
+      pointerType: "mouse",
+      clientX: 100,
+      clientY: 100,
+      ctrlKey: false,
+      metaKey: false,
+    });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const panel = host.root.children[0];
+    const meta = panel.children[3].children[0];
+    assert.equal(
+      meta.children[0].innerHTML,
+      `<svg data-state="inactive"></svg>`
+    );
+    assert.equal(meta.children[0].children[0].textContent, "42");
+
+    meta.children[0].dispatchEvent(new Event("click"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(meta.children[0].innerHTML, `<svg data-state="active"></svg>`);
+    assert.equal(meta.children[0].children[0].textContent, "43");
+  } finally {
+    restore();
+  }
+});

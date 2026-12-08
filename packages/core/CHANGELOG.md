@@ -6,6 +6,7 @@ This file records notable changes to `@previewer/core`, the shared foundation us
 
 ### Added
 
+- Support custom `favoriteIcon` SVG icons (`active` / `inactive`) in `createPreviewEngine` so platform adapters can replace the default heart glyph.
 - Move the favorite count badge background color logic (`getFavoriteBadgeColor`, `DEFAULT_FAVORITE_COLOR_CONFIG`) into `@previewer/core/preview`, add a `color-tiers` setting control (`favoriteColorTiers`) with default 4 tiers plus an editable overflow color (supporting adding/removing tiers, custom hex colors, and ascending threshold validation), and automatically color preview favorite badges when no custom background is provided.
 
 ### Changed

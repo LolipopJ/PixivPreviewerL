@@ -253,9 +253,18 @@ export interface PreviewAdapter<
   onHoverTarget?(target: Target): void;
 }
 
+export interface PreviewFavoriteIcon {
+  /** 已收藏/已点赞状态下显示的图标 SVG HTML。 */
+  active: string;
+  /** 未收藏/未点赞状态下显示的图标 SVG HTML。 */
+  inactive: string;
+}
+
 interface Options<Context = unknown> {
   settings(): Readonly<PreviewSettings>;
   subscribeSettings(listener: () => void): void;
+  /** 覆盖收藏/点赞徽章默认的爱心文字图标。 */
+  favoriteIcon?: PreviewFavoriteIcon;
   download?(
     input: DownloadInput,
     onProgress: (record: DownloadRecord) => void,
@@ -649,7 +658,14 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     const currentSettings = options.settings();
     if (data?.favorite && currentSettings.showFavoriteCount) {
       const favorite = data.favorite;
-      const text = (favorite.favorited ? "❤️ " : "❤ ") + favorite.count;
+      const icon = options.favoriteIcon
+        ? favorite.favorited
+          ? options.favoriteIcon.active
+          : options.favoriteIcon.inactive
+        : undefined;
+      const text = icon
+        ? String(favorite.count)
+        : (favorite.favorited ? "❤️ " : "❤ ") + favorite.count;
       const label = i18n.t("favorite") + " " + favorite.count;
       const background =
         favorite.background ??
@@ -663,7 +679,14 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         const control = doc.createElement("button");
         control.type = "button";
         control.className = "preview-badge preview-favorite";
-        control.textContent = text;
+        if (icon) {
+          control.innerHTML = icon;
+          const countEl = doc.createElement("span");
+          countEl.textContent = text;
+          control.append(countEl);
+        } else {
+          control.textContent = text;
+        }
         control.style.background = background;
         control.title = label;
         control.setAttribute("aria-label", label);
@@ -674,6 +697,16 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
           void toggleFavorite(current, favorite);
         });
         meta.append(control);
+      } else if (icon) {
+        const badge = doc.createElement("span");
+        badge.className = "preview-badge";
+        badge.innerHTML = icon;
+        const countEl = doc.createElement("span");
+        countEl.textContent = text;
+        badge.append(countEl);
+        badge.style.background = background;
+        badge.setAttribute("aria-label", label);
+        meta.append(badge);
       } else {
         add(text, background, label);
       }

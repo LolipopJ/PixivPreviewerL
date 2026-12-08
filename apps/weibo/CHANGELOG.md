@@ -4,6 +4,7 @@
 
 ### Added
 
+- Use a thumbs-up icon (hollow when unliked, filled when liked) for the hover preview like-count badge instead of the default heart glyph.
 - Color the hover preview like-count badge using `@previewer/core/preview` and expose configurable `favoriteColorTiers` (add/remove tiers, custom thresholds, custom tier and overflow colors) in the settings panel.
 
 ## [2026.1207.0] - 2026-12-07
