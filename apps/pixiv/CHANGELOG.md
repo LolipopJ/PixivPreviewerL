@@ -8,6 +8,7 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ### Changed
 
+- Decouple Pixiv artwork sorting into pure pipeline helpers (`sort-pipeline.ts`), DOM selector/rendering helpers (`sort-dom.ts`), and orchestration (`sort.ts`), replacing the brittle styled-components hashed class selector with a semantic fallback chain and unit tests.
 - Raise the default new-artwork IndexedDB no-cache window (`newIllustrationNoCacheMs`) from 1 hour to 12 hours and cache newly published artwork details in `sessionStorage` for reuse within the same tab session.
 - Upgrade IndexedDB cache tables to schema version 4 with `lastAccessedAt` indexes for approximate LRU eviction (batched via idle access updates), micro-batch artwork detail writes, debounce tag translation persistence, and schedule Ugoira frame cache pruning during browser idle time.
 - Skip `/ajax/illust/:id/ugoira_meta` network requests when cached Ugoira frames already exist in IndexedDB, deduplicate concurrent image page and Ugoira metadata requests, and patch cached `bookmarkId` in place on bookmark toggles while marking mutable fields stale.

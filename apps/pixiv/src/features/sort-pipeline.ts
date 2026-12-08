@@ -1,5 +1,5 @@
-import { IllustSortType } from "../enums";
-import Texts from "../i18n";
+import { IllustSortOrder, IllustSortType } from "../enums";
+import Texts, { formatText } from "../i18n";
 import type { PixivStandardResponse } from "../services";
 import type { GlobalSettings, IllustrationListItem } from "../types";
 import { checkIsAiAssisted, checkIsAiGenerated } from "../utils/illustration";
@@ -16,7 +16,50 @@ export type SortRuntimeSettings = Pick<
   | "aiAssistedFilter"
 >;
 
+export type DetailedIllustration = IllustrationListItem & {
+  bookmarkUserTotal: number;
+  bookmarkCountUnknown: boolean;
+};
+
+export interface UserIllustrationCollection {
+  artworks: readonly string[];
+  illusts: readonly string[];
+  manga: readonly string[];
+}
+
 export const USER_TYPE_ARTWORKS_PER_PAGE = 48;
+
+const SEARCH_RESULT_SORT_TYPES = new Set<IllustSortType>([
+  IllustSortType.TAG_ARTWORK,
+  IllustSortType.TAG_ILLUST,
+  IllustSortType.TAG_MANGA,
+  IllustSortType.SEARCH_ILLUST,
+  IllustSortType.SEARCH_MANGA,
+]);
+
+const USER_PROFILE_SORT_TYPES = new Set<IllustSortType>([
+  IllustSortType.USER_ARTWORK,
+  IllustSortType.USER_ILLUST,
+  IllustSortType.USER_MANGA,
+]);
+
+const GAP_LIST_SORT_TYPES = new Set<IllustSortType>([
+  IllustSortType.BOOKMARK_NEW,
+  IllustSortType.BOOKMARK_NEW_R18,
+  IllustSortType.USER_ARTWORK,
+  IllustSortType.USER_ILLUST,
+  IllustSortType.USER_MANGA,
+  IllustSortType.USER_BOOKMARK,
+]);
+
+export const isSearchResultSortType = (type: IllustSortType) =>
+  SEARCH_RESULT_SORT_TYPES.has(type);
+
+export const isUserProfileSortType = (type: IllustSortType) =>
+  USER_PROFILE_SORT_TYPES.has(type);
+
+export const isGapListSortType = (type: IllustSortType) =>
+  GAP_LIST_SORT_TYPES.has(type);
 
 export const getSortPathname = (url: URL) =>
   url.pathname.replace(/^\/en(?=\/)/, "");
@@ -25,6 +68,125 @@ export const getSortPageKey = (url: URL) => {
   const params = new URLSearchParams(url.search);
   params.sort();
   return `${getSortPathname(url)}?${params}`;
+};
+
+export const mergeSortUrlSearchParams = (
+  baseSearchParams: URLSearchParams,
+  pageSearchParams: URLSearchParams
+) => {
+  const merged = new URLSearchParams(baseSearchParams);
+  pageSearchParams.forEach((value, key) => {
+    merged.set(key, value);
+  });
+  return merged;
+};
+
+export const selectUserIllustrationIds = (
+  type: IllustSortType,
+  collection: UserIllustrationCollection
+): readonly string[] => {
+  if (type === IllustSortType.USER_ARTWORK) return collection.artworks;
+  if (type === IllustSortType.USER_ILLUST) return collection.illusts;
+  return collection.manga;
+};
+
+export const buildSortPageSearchParams = (
+  type: IllustSortType,
+  baseSearchParams: URLSearchParams,
+  page: number,
+  userWorkIds?: readonly string[]
+): { searchParams: URLSearchParams; lastPage?: number } => {
+  const searchParams = new URLSearchParams(baseSearchParams);
+  searchParams.set("p", String(page));
+
+  if (isUserProfileSortType(type)) {
+    searchParams.set("is_first_page", page > 1 ? "0" : "1");
+    searchParams.delete("ids[]");
+    const ids = userWorkIds ?? [];
+    const lastPage = Math.ceil(ids.length / USER_TYPE_ARTWORKS_PER_PAGE);
+    if (page > lastPage) {
+      throw new Error(formatText(Texts.sort_emptyWorksPage, page));
+    }
+    const fromIndex = (page - 1) * USER_TYPE_ARTWORKS_PER_PAGE;
+    ids
+      .slice(fromIndex, page * USER_TYPE_ARTWORKS_PER_PAGE)
+      .forEach((id) => searchParams.append("ids[]", id));
+    return { searchParams, lastPage };
+  }
+
+  if (type === IllustSortType.USER_BOOKMARK) {
+    searchParams.set(
+      "offset",
+      String((page - 1) * USER_TYPE_ARTWORKS_PER_PAGE)
+    );
+  }
+
+  return { searchParams };
+};
+
+export const shouldStopOnEmptyArtworkPage = ({
+  page,
+  startPage,
+  lastPage,
+  responseLastPage,
+}: {
+  page: number;
+  startPage: number;
+  lastPage?: number;
+  responseLastPage?: number;
+}) => {
+  // 末页未知时，已取到作品后的空页可作为列表末尾。
+  const expectedLastPage = lastPage ?? responseLastPage;
+  if (
+    page === startPage ||
+    (expectedLastPage !== undefined && page <= expectedLastPage)
+  ) {
+    return false;
+  }
+  return true;
+};
+
+export const filterAndSortDetailedIllustrations = (
+  detailedIllustrations: readonly DetailedIllustration[],
+  { favFilter, orderType }: Pick<SortRuntimeSettings, "favFilter" | "orderType">
+) => {
+  let missingBookmarkCounts = 0;
+  const filtered: DetailedIllustration[] = [];
+
+  for (const illustration of detailedIllustrations) {
+    if (illustration.bookmarkCountUnknown) {
+      missingBookmarkCounts += 1;
+      if (favFilter <= 0) filtered.push(illustration);
+    } else if (illustration.bookmarkUserTotal >= favFilter) {
+      filtered.push(illustration);
+    }
+  }
+
+  const illustrations =
+    orderType === IllustSortOrder.BY_BOOKMARK_COUNT
+      ? [...filtered].sort((a, b) => b.bookmarkUserTotal - a.bookmarkUserTotal)
+      : filtered;
+
+  return { illustrations, missingBookmarkCounts };
+};
+
+export const resolveNextSortPageNumber = ({
+  currentUrlHref,
+  trackedPageHref,
+  currentPageNumber,
+  nextSortPage,
+  isListConnected,
+}: {
+  currentUrlHref: string;
+  trackedPageHref?: string;
+  currentPageNumber: number;
+  nextSortPage?: number;
+  isListConnected: boolean;
+}) => {
+  if (currentUrlHref === trackedPageHref && nextSortPage && isListConnected) {
+    return nextSortPage;
+  }
+  return currentPageNumber + 1;
 };
 
 const parseExcludedTags = (raw: string) =>
