@@ -5,4 +5,6 @@ export default {
   hideFavorited: "Скрыть понравившиеся записи",
   showFavoriteCount: "Показывать число отметок «Нравится»",
   tags: "Хэштеги",
+  autoFavoriteOnDownload:
+    "Автоматически ставить «Нравится» при скачивании оригинала",
 } satisfies Messages;

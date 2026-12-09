@@ -1949,3 +1949,255 @@ test("favorite badge renders custom favoriteIcon for inactive and active states"
     restore();
   }
 });
+
+test("createPreviewSettings includes autoFavoriteOnDownload defaulting to false", () => {
+  const fields = createPreviewSettings();
+  const field = fields.find((f) => f.key === "autoFavoriteOnDownload");
+  assert.ok(field);
+  assert.equal(field.kind, "boolean");
+  assert.equal(field.defaultValue, false);
+  assert.equal(field.group, "preview");
+});
+
+test("autoFavoriteOnDownload triggers favorite once on download when enabled and not yet favorited", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    let favoriteState = { count: 10, favorited: false };
+    let toggleCalls = 0;
+    let settings = {
+      enablePreview: true,
+      hoverDelay: 0,
+      holdDelay: 100,
+      overlayDelay: 0,
+      downloadNoticeMs: 100,
+      showFavoriteCount: true,
+      autoFavoriteOnDownload: false,
+    };
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (node) => (node === target ? target : null),
+        getTargetId: () => "auto-fav",
+        resolveGallery: () => ({
+          id: "auto-fav",
+          items: [
+            {
+              originalUrl: "https://example.com/auto-fav.png",
+              loadImage: async () =>
+                Object.assign(new FakeElement("img"), {
+                  naturalWidth: 400,
+                  naturalHeight: 300,
+                }),
+            },
+          ],
+        }),
+        loadMeta: async () => ({ favorite: { ...favoriteState } }),
+        toggleFavorite: async ({ favorite }) => {
+          toggleCalls += 1;
+          favoriteState = {
+            ...favorite,
+            count: favorite.count + (favorite.favorited ? -1 : 1),
+            favorited: !favorite.favorited,
+          };
+          return favoriteState;
+        },
+      },
+      i18n,
+      {
+        settings: () => settings,
+        subscribeSettings() {},
+        download: async () => "completed",
+      }
+    );
+
+    const move = new Event("pointermove");
+    Object.assign(move, {
+      pointerType: "mouse",
+      clientX: 100,
+      clientY: 100,
+      ctrlKey: false,
+      metaKey: false,
+    });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const panel = host.root.children[0];
+    const header = panel.children[3];
+    const downloadBtn = header.children[2];
+
+    // Disabled by default: downloading does not toggle favorite.
+    downloadBtn.dispatchEvent(new Event("click"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(toggleCalls, 0);
+    assert.equal(favoriteState.favorited, false);
+
+    // Enabled: downloading auto-favorites an unfavorited item.
+    settings = { ...settings, autoFavoriteOnDownload: true };
+    downloadBtn.dispatchEvent(new Event("click"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(toggleCalls, 1);
+    assert.equal(favoriteState.favorited, true);
+    assert.equal(favoriteState.count, 11);
+
+    // Downloading again when already favorited does NOT unfavorite.
+    downloadBtn.dispatchEvent(new Event("click"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(toggleCalls, 1);
+    assert.equal(favoriteState.favorited, true);
+  } finally {
+    restore();
+  }
+});
+
+test("autoFavoriteOnDownload waits for pending loadMeta and works when showFavoriteCount is false", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    let resolveMeta;
+    let toggleCalls = 0;
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (node) => (node === target ? target : null),
+        getTargetId: () => "auto-fav-delayed",
+        resolveGallery: () => ({
+          id: "auto-fav-delayed",
+          items: [
+            {
+              originalUrl: "https://example.com/auto-fav-delayed.png",
+              loadImage: async () =>
+                Object.assign(new FakeElement("img"), {
+                  naturalWidth: 400,
+                  naturalHeight: 300,
+                }),
+            },
+          ],
+        }),
+        loadMeta: () =>
+          new Promise((resolve) => {
+            resolveMeta = resolve;
+          }),
+        toggleFavorite: async ({ favorite }) => {
+          toggleCalls += 1;
+          return { ...favorite, count: favorite.count + 1, favorited: true };
+        },
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          holdDelay: 100,
+          overlayDelay: 0,
+          downloadNoticeMs: 100,
+          showFavoriteCount: false,
+          autoFavoriteOnDownload: true,
+        }),
+        subscribeSettings() {},
+        download: async () => "completed",
+      }
+    );
+
+    const move = new Event("pointermove");
+    Object.assign(move, {
+      pointerType: "mouse",
+      clientX: 100,
+      clientY: 100,
+      ctrlKey: false,
+      metaKey: false,
+    });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const panel = host.root.children[0];
+    const header = panel.children[3];
+    const meta = header.children[0];
+    const downloadBtn = header.children[2];
+
+    downloadBtn.dispatchEvent(new Event("click"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(toggleCalls, 0);
+
+    resolveMeta({ favorite: { count: 5, favorited: false } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(toggleCalls, 1);
+    // Badge stays hidden because showFavoriteCount is false.
+    assert.equal(meta.children.length, 0);
+  } finally {
+    restore();
+  }
+});
+
+test("autoFavoriteOnDownload triggers on custom media action downloads", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    let toggleCalls = 0;
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (node) => (node === target ? target : null),
+        getTargetId: () => "auto-fav-media-action",
+        resolveGallery: () => ({
+          id: "auto-fav-media-action",
+          items: [],
+        }),
+        loadMeta: async () => ({
+          favorite: { count: 3, favorited: false },
+        }),
+        toggleFavorite: async ({ favorite }) => {
+          toggleCalls += 1;
+          return { ...favorite, count: favorite.count + 1, favorited: true };
+        },
+        renderCustomMedia: ({ onReady, setActions }) => {
+          setActions?.([
+            {
+              label: "download",
+              run: async () => "completed",
+            },
+          ]);
+          onReady(300, 300);
+          return () => {};
+        },
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          holdDelay: 100,
+          overlayDelay: 0,
+          downloadNoticeMs: 100,
+          showFavoriteCount: true,
+          autoFavoriteOnDownload: true,
+        }),
+        subscribeSettings() {},
+      }
+    );
+
+    const move = new Event("pointermove");
+    Object.assign(move, {
+      pointerType: "mouse",
+      clientX: 100,
+      clientY: 100,
+      ctrlKey: false,
+      metaKey: false,
+    });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const panel = host.root.children[0];
+    const header = panel.children[3];
+    // Media action button is inserted before download button (index 2).
+    const actionBtn = header.children[2];
+    actionBtn.dispatchEvent(new Event("click"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(toggleCalls, 1);
+  } finally {
+    restore();
+  }
+});

@@ -5,4 +5,6 @@ export default {
   hideFavorited: "Gefällt-mir-Beiträge ausblenden",
   showFavoriteCount: "Anzahl der Gefällt-mir-Angaben anzeigen",
   tags: "Hashtags",
+  autoFavoriteOnDownload:
+    "Beim Original-Download automatisch mit „Gefällt mir“ markieren",
 } satisfies Messages;

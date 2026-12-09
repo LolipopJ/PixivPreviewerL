@@ -186,6 +186,10 @@ export default {
   settings_field_showFavoriteCount_label: "Lesezeichenzahl anzeigen",
   settings_field_showFavoriteCount_desc:
     "Zeigt Lesezeichenanzahl und Status oben links in der Vorschau an.",
+  settings_field_autoFavoriteOnDownload_label:
+    "Beim Original-Download automatisch als Lesezeichen speichern",
+  settings_field_autoFavoriteOnDownload_desc:
+    "Speichert noch nicht gemerkte Werke automatisch als Lesezeichen, wenn Originale oder Ugoira aus der Vorschau heruntergeladen werden.",
   settings_field_previewDelay_label: "Hover-Verzögerung",
   settings_field_previewDelay_desc:
     "Wartezeit nach dem Überfahren eines Bildes bis zur Anzeige der Vorschau.",

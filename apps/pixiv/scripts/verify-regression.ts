@@ -272,7 +272,7 @@ const saveSettings = async (edits: Record<string, unknown>) => {
 };
 
 // --- 1. 52-field Pixiv schema & independent internal version ---
-assert.equal(pixivSettingsSchema.fields.length, 53);
+assert.equal(pixivSettingsSchema.fields.length, 54);
 assert.equal(Object.hasOwn(pixivSettingsSchema.defaults, "version"), false);
 assert.equal(
   Object.hasOwn(pixivSettingsSchema.defaults, "downloadHeartbeatMs"),
@@ -291,6 +291,7 @@ assert.equal(
   false
 );
 assert.equal(pixivSettingsSchema.defaults.showFavoriteCount, true);
+assert.equal(pixivSettingsSchema.defaults.autoFavoriteOnDownload, false);
 assert.deepEqual(pixivSettingsSchema.defaults.favoriteColorTiers, {
   tiers: [
     { max: 1000, color: "#475569" },

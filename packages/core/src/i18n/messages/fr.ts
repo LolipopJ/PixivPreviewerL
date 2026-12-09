@@ -20,6 +20,8 @@ export default {
   favoriteColorOverflow: "Au-dessus de tous les seuils",
   favoriteColorThreshold: "Seuil (≤)",
   favoriteColorPicker: "Couleur du badge",
+  autoFavoriteOnDownload:
+    "Ajouter aux favoris lors du téléchargement de l'original",
   tags: "Tags",
   hideFavorited: "Masquer les favoris",
   downloads: "Téléchargements",

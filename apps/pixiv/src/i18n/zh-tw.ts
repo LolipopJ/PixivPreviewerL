@@ -169,6 +169,9 @@ export default {
   settings_field_showFavoriteCount_label: "顯示收藏數",
   settings_field_showFavoriteCount_desc:
     "在預覽視窗左上角顯示作品收藏數及收藏狀態",
+  settings_field_autoFavoriteOnDownload_label: "下載原圖時自動收藏",
+  settings_field_autoFavoriteOnDownload_desc:
+    "點擊預覽視窗下載原圖或動圖時，若作品尚未收藏則自動收藏",
   settings_field_previewDelay_label: "懸停延遲",
   settings_field_previewDelay_desc: "滑鼠懸停在圖片上到顯示預覽視窗的等待時長",
   settings_field_linkBlank_label: "在新分頁開啟作品",

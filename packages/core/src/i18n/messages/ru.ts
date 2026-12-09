@@ -20,6 +20,8 @@ export default {
   favoriteColorOverflow: "Выше всех порогов",
   favoriteColorThreshold: "Порог (≤)",
   favoriteColorPicker: "Цвет значка",
+  autoFavoriteOnDownload:
+    "Автоматически добавлять в избранное при скачивании оригинала",
   tags: "Теги",
   hideFavorited: "Скрыть избранное",
   downloads: "Загрузки",

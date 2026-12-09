@@ -181,6 +181,9 @@ export default {
   settings_field_showFavoriteCount_label: "북마크 수 표시",
   settings_field_showFavoriteCount_desc:
     "미리보기 왼쪽 위에 작품의 북마크 수와 상태를 표시합니다.",
+  settings_field_autoFavoriteOnDownload_label: "원본 다운로드 시 자동 북마크",
+  settings_field_autoFavoriteOnDownload_desc:
+    "미리보기에서 원본 이미지나 우고이라를 다운로드할 때 북마크되지 않은 작품을 자동으로 북마크합니다.",
   settings_field_previewDelay_label: "마우스 오버 대기 시간",
   settings_field_previewDelay_desc:
     "이미지에 마우스를 올린 후 미리보기가 표시되기까지 기다리는 시간입니다.",

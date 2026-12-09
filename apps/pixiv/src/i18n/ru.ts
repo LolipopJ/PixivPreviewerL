@@ -181,6 +181,10 @@ export default {
   settings_field_showFavoriteCount_label: "Показывать число закладок",
   settings_field_showFavoriteCount_desc:
     "Отображать число закладок и статус в левом верхнем углу предпросмотра.",
+  settings_field_autoFavoriteOnDownload_label:
+    "Автоматически добавлять в закладки при скачивании оригинала",
+  settings_field_autoFavoriteOnDownload_desc:
+    "Автоматически добавляет работу в закладки при скачивании оригинала или угоира из предпросмотра, если она ещё не в закладках.",
   settings_field_previewDelay_label: "Задержка при наведении",
   settings_field_previewDelay_desc:
     "Время ожидания после наведения на изображение до показа предпросмотра.",

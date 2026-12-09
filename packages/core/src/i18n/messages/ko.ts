@@ -20,6 +20,7 @@ export default {
   favoriteColorOverflow: "모든 기준 초과",
   favoriteColorThreshold: "기준값 (≤)",
   favoriteColorPicker: "배지 색상",
+  autoFavoriteOnDownload: "원본 다운로드 시 자동 즐겨찾기",
   tags: "태그",
   hideFavorited: "즐겨찾기 숨기기",
   downloads: "다운로드",

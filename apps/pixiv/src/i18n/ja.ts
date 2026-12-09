@@ -182,6 +182,10 @@ export default {
   settings_field_showFavoriteCount_label: "ブックマーク数を表示",
   settings_field_showFavoriteCount_desc:
     "プレビューの左上に作品のブックマーク数と状態を表示します。",
+  settings_field_autoFavoriteOnDownload_label:
+    "オリジナル保存時に自動でブックマーク",
+  settings_field_autoFavoriteOnDownload_desc:
+    "プレビューからオリジナル画像やうごイラを保存する際、未ブックマークなら自動でブックマークします。",
   settings_field_previewDelay_label: "ホバー時の待ち時間",
   settings_field_previewDelay_desc:
     "画像にカーソルを合わせてからプレビューが表示されるまでの時間です。",

@@ -20,6 +20,7 @@ export default {
   favoriteColorOverflow: "Über allen Schwellenwerten",
   favoriteColorThreshold: "Schwellenwert (≤)",
   favoriteColorPicker: "Badge-Farbe",
+  autoFavoriteOnDownload: "Beim Original-Download automatisch favorisieren",
   tags: "Tags",
   hideFavorited: "Favoriten ausblenden",
   downloads: "Downloads",

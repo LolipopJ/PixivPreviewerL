@@ -72,6 +72,7 @@ export interface PreviewSettingsOverrides {
   downloadNoticeMs?: NumericOverride;
   showFavoriteCount?: BooleanOverride;
   favoriteColorTiers?: ColorTiersOverride;
+  autoFavoriteOnDownload?: BooleanOverride;
 }
 
 export function createPreviewSettings(
@@ -141,6 +142,13 @@ export function createPreviewSettings(
       group: "preview",
       ...overrides.favoriteColorTiers,
     },
+    {
+      key: "autoFavoriteOnDownload",
+      kind: "boolean",
+      defaultValue: false,
+      group: "preview",
+      ...overrides.autoFavoriteOnDownload,
+    },
   ] as const satisfies readonly SettingField[];
 }
 
@@ -158,6 +166,7 @@ interface PreviewSettings {
   downloadNoticeMs: number;
   showFavoriteCount: boolean;
   favoriteColorTiers?: FavoriteColorConfig;
+  autoFavoriteOnDownload?: boolean;
 }
 
 export interface PreviewGalleryItem {
@@ -285,6 +294,7 @@ interface GallerySession<Context> {
   meta?: PreviewMeta | null;
   /** 订阅到的最新收藏状态，可能早于 `loadMeta` 完成。 */
   favorite?: PreviewFavorite;
+  metaPromise?: Promise<PreviewMeta | null | undefined>;
 }
 
 interface MediaActionState {
@@ -518,12 +528,14 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     setMediaActionText(item);
     control.addEventListener("click", async () => {
       if (item.phase === "running") return;
+      const current = session;
       win.clearTimeout(item.resetTimer);
       item.phase = "running";
       control.disabled = true;
       control.dataset.downloading = "true";
       control.style.setProperty("background-size", "0% 100%");
       setMediaActionText(item);
+      if (current) void triggerAutoFavorite(current);
       let outcome: "completed" | "sent" | false = false;
       try {
         outcome = await action.run((percent) => {
@@ -733,13 +745,55 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         favorite,
         signal: current.signal,
       });
-      if (
-        next &&
-        session === current &&
-        !current.signal.aborted &&
-        current.meta
-      ) {
-        current.meta = { ...current.meta, favorite: next };
+      if (next) {
+        current.favorite = next;
+        if (session === current && !current.signal.aborted && current.meta) {
+          current.meta = { ...current.meta, favorite: next };
+        }
+      }
+    } catch {
+      // Keep the previous state; adapters report their own request errors.
+    } finally {
+      current.favoritePending = false;
+      if (session === current) updateMeta();
+    }
+  }
+
+  async function triggerAutoFavorite(current: GallerySession<Context>) {
+    if (
+      !options.settings().autoFavoriteOnDownload ||
+      !adapter.toggleFavorite ||
+      current.favoritePending
+    )
+      return;
+    let favorite = current.meta?.favorite ?? current.favorite;
+    if (!favorite && current.metaPromise) {
+      const loaded = await current.metaPromise;
+      favorite = current.meta?.favorite ?? current.favorite ?? loaded?.favorite;
+    }
+    if (
+      !favorite ||
+      favorite.favorited ||
+      current.favoritePending ||
+      session !== current ||
+      current.signal.aborted
+    )
+      return;
+    current.favoritePending = true;
+    updateMeta();
+    const request = new AbortController();
+    try {
+      const next = await adapter.toggleFavorite({
+        gallery: current.gallery,
+        context: current.gallery.context,
+        favorite,
+        signal: request.signal,
+      });
+      if (next) {
+        current.favorite = next;
+        if (session === current && !current.signal.aborted && current.meta) {
+          current.meta = { ...current.meta, favorite: next };
+        }
       }
     } catch {
       // Keep the previous state; adapters report their own request errors.
@@ -998,7 +1052,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       panel.hidden = false;
       position();
       showPage();
-      void Promise.resolve()
+      opened.metaPromise = Promise.resolve()
         .then(() =>
           adapter.loadMeta?.(
             candidate,
@@ -1018,8 +1072,9 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
               tryCustomMedia(opened, page.signal);
             }
           }
+          return data;
         })
-        .catch(() => {});
+        .catch(() => null);
     } catch {
       if (!current.signal.aborted) dismiss();
     }
@@ -1102,6 +1157,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     download.style.setProperty("background-size", "0% 100%");
     downloadState = "downloading";
     downloadText.textContent = i18n.t(downloadState);
+    void triggerAutoFavorite(current);
 
     try {
       const status = await options.download(

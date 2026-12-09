@@ -186,6 +186,10 @@ export default {
   settings_field_showFavoriteCount_label: "Afficher le nombre de favoris",
   settings_field_showFavoriteCount_desc:
     "Affiche le nombre de favoris et l'état en haut à gauche de l'aperçu.",
+  settings_field_autoFavoriteOnDownload_label:
+    "Ajouter aux favoris lors du téléchargement de l'original",
+  settings_field_autoFavoriteOnDownload_desc:
+    "Ajoute automatiquement aux favoris les œuvres non enregistrées lors du téléchargement d'originaux ou d'ugoira depuis l'aperçu.",
   settings_field_previewDelay_label: "Délai au survol",
   settings_field_previewDelay_desc:
     "Temps d'attente après le survol d'une image avant d'afficher l'aperçu.",

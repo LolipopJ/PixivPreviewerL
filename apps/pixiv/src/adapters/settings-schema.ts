@@ -15,6 +15,7 @@ const [
   downloadNoticeField,
   showFavoriteCountField,
   favoriteColorTiersField,
+  autoFavoriteOnDownloadField,
 ] = createPreviewSettings({
   enablePreview: {
     label: "settings_field_enablePreview_label",
@@ -61,6 +62,11 @@ const [
     defaultValue: true,
   },
   favoriteColorTiers: { unit: "settings_unit_bookmarks" },
+  autoFavoriteOnDownload: {
+    label: "settings_field_autoFavoriteOnDownload_label",
+    description: "settings_field_autoFavoriteOnDownload_desc",
+    defaultValue: false,
+  },
 });
 
 export const generalSettingsFields = [
@@ -121,6 +127,7 @@ export const previewSettingsFields = [
   downloadNoticeField,
   showFavoriteCountField,
   favoriteColorTiersField,
+  autoFavoriteOnDownloadField,
 ] as const satisfies readonly SettingField[];
 
 export const sortSettingsFields = [

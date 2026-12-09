@@ -39,6 +39,7 @@ export interface WeiboPreviewContext {
 
 interface AdapterOptions {
   showFavoriteCount?: () => boolean;
+  autoFavoriteOnDownload?: () => boolean;
   setLike?: typeof setStatusLike;
 }
 
@@ -213,7 +214,11 @@ export function createWeiboPreviewAdapter(
     },
     async loadMeta(_image, galleryId, signal, context) {
       if (context?.comment) return null;
-      if (options.showFavoriteCount && !options.showFavoriteCount())
+      if (
+        options.showFavoriteCount &&
+        !options.showFavoriteCount() &&
+        !options.autoFavoriteOnDownload?.()
+      )
         return null;
       const statusId = context?.record?.id ?? context?.statusId ?? galleryId;
       const record = index.get(statusId) ?? context?.record;
@@ -267,7 +272,12 @@ export function createWeiboPreviewAdapter(
     },
     subscribeFavorite(context, signal, onChange) {
       if (context?.comment) return;
-      if (options.showFavoriteCount && !options.showFavoriteCount()) return;
+      if (
+        options.showFavoriteCount &&
+        !options.showFavoriteCount() &&
+        !options.autoFavoriteOnDownload?.()
+      )
+        return;
       const statusId = context?.statusId ?? context?.record?.id;
       if (!statusId) return;
       const unsubscribe = index.subscribe((record) => {

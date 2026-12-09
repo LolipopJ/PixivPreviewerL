@@ -20,6 +20,7 @@ export default {
   favoriteColorOverflow: "すべてのしきい値超",
   favoriteColorThreshold: "しきい値（≤）",
   favoriteColorPicker: "バッジの色",
+  autoFavoriteOnDownload: "オリジナル保存時に自動でお気に入り",
   tags: "タグ",
   hideFavorited: "お気に入りを非表示",
   downloads: "ダウンロード",

@@ -5,4 +5,6 @@ export default {
   hideFavorited: "Masquer les posts aimés",
   showFavoriteCount: "Afficher le nombre de J'aime",
   tags: "Hashtags",
+  autoFavoriteOnDownload:
+    "Aimer automatiquement lors du téléchargement de l'original",
 } satisfies Messages;

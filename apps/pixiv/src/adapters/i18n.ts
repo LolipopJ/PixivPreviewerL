@@ -26,6 +26,7 @@ function buildCatalog(m: Messages): Record<string, string> {
     favorite: m.preview_favorite,
     tags: m.preview_tags,
     showFavoriteCount: m.settings_field_showFavoriteCount_label,
+    autoFavoriteOnDownload: m.settings_field_autoFavoriteOnDownload_label,
     hideFavorited: m.label_hideFav,
     downloads: m.download_title,
     download: m.preview_original,

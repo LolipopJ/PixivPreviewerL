@@ -550,3 +550,25 @@ test("findTarget and resolveGallery preview playing Live photo video elements", 
     env.restore();
   }
 });
+
+test("loadMeta still returns like state when showFavoriteCount is off but autoFavoriteOnDownload is on", async () => {
+  const index = createStatusIndex();
+  index.add({
+    mid: "888",
+    mblogid: "Abc888",
+    attitudes_status: 0,
+    attitudes_count: 12,
+    pic_ids: ["p1"],
+  });
+  const adapter = createWeiboPreviewAdapter(index, {
+    showFavoriteCount: () => false,
+    autoFavoriteOnDownload: () => true,
+  });
+  const meta = await adapter.loadMeta({}, "888", new AbortController().signal, {
+    statusId: "888",
+    pictures: [],
+  });
+  assert.deepEqual(meta, {
+    favorite: { count: 12, favorited: false },
+  });
+});

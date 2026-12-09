@@ -166,6 +166,9 @@ const zh = {
   settings_field_showFavoriteCount_label: "显示收藏数",
   settings_field_showFavoriteCount_desc:
     "在预览窗口左上角显示作品收藏数及收藏状态",
+  settings_field_autoFavoriteOnDownload_label: "下载原图时自动收藏",
+  settings_field_autoFavoriteOnDownload_desc:
+    "点击预览窗口下载原图或动图时，若作品尚未收藏则自动收藏",
   settings_field_previewDelay_label: "悬停延迟",
   settings_field_previewDelay_desc: "鼠标悬停在图片上到显示预览窗口的等待时长",
   settings_field_linkBlank_label: "在新标签页打开作品",

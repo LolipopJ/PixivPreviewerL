@@ -180,6 +180,10 @@ export default {
   settings_field_showFavoriteCount_label: "Show bookmark count",
   settings_field_showFavoriteCount_desc:
     "Display the artwork bookmark count and status at the top-left of the preview.",
+  settings_field_autoFavoriteOnDownload_label:
+    "Auto-bookmark on original download",
+  settings_field_autoFavoriteOnDownload_desc:
+    "Automatically bookmark unbookmarked artworks when downloading originals or Ugoira from the preview.",
   settings_field_previewDelay_label: "Hover delay",
   settings_field_previewDelay_desc:
     "Wait this long after hovering over an image before showing the preview.",

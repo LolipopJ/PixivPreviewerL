@@ -91,6 +91,7 @@ onDomReady(() => {
     host,
     createWeiboPreviewAdapter(statuses, {
       showFavoriteCount: () => settings.value.showFavoriteCount,
+      autoFavoriteOnDownload: () => settings.value.autoFavoriteOnDownload,
     }),
     i18n,
     {

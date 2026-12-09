@@ -20,6 +20,7 @@ export default {
   favoriteColorOverflow: "高於所有閾值",
   favoriteColorThreshold: "閾值（≤）",
   favoriteColorPicker: "徽章顏色",
+  autoFavoriteOnDownload: "下載原圖時自動收藏",
   tags: "標籤",
   hideFavorited: "隱藏已收藏",
   downloads: "下載",
