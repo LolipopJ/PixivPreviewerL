@@ -4,6 +4,7 @@
 
 ### Added
 
+- Support downloading the current image via keyboard shortcut (`Ctrl`/`Meta`+`D`, or `D` in one-handed pinned mode) with localized tooltip hints.
 - Support fullscreen image and Live photo preview via `@previewer/core/preview`: click the top-right fullscreen button (to the left of the page counter) or press `Shift` while holding `Ctrl`/`Meta` or in one-handed pinned mode to toggle an aspect-ratio-preserving fullscreen view on an opaque black backdrop (auto-locked on entry; press `Shift` or click the top-right button to exit fullscreen, or press `Esc` / click the black backdrop to close).
 - Add the **Auto-like on original download** (`autoFavoriteOnDownload`, default off) setting across all 8 languages and continue loading like state when `showFavoriteCount` is disabled so original downloads can still auto-like unliked posts.
 - Use a thumbs-up icon (hollow when unliked, filled when liked) for the hover preview like-count badge instead of the default heart glyph.

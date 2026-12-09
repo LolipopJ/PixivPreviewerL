@@ -8,6 +8,7 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ### Added
 
+- Support downloading the current image via keyboard shortcut (`Ctrl`/`Meta`+`D`, or `D` in one-handed pinned mode) with localized tooltip hints.
 - Support fullscreen image and Ugoira preview via `@previewer/core/preview`: click the top-right fullscreen button (to the left of the page counter) or press `Shift` while holding `Ctrl`/`Meta` or in one-handed pinned mode to toggle an aspect-ratio-preserving fullscreen view on an opaque black backdrop (auto-locked on entry; press `Shift` or click the top-right button to exit fullscreen, or press `Esc` / click the black backdrop to close).
 - Add the **Auto-bookmark on original download** (`autoFavoriteOnDownload`, default off) setting to the Preview settings panel across all 8 languages so downloading originals or Ugoira from the preview automatically bookmarks unbookmarked artworks.
 - Add configurable bookmark badge color tiers (`favoriteColorTiers`, defaulting to 4 tiers at `1000`, `5000`, `10000`, `50000` plus an overflow color) to the Preview settings panel with support for adding/removing tiers and customizing every color.

@@ -4,6 +4,7 @@
 
 ### Added
 
+- Support downloading the current image via keyboard shortcut (`Ctrl`/`Meta`+`D`, or `D` in one-handed pinned mode) with localized tooltip hints.
 - Support fullscreen image preview via `@previewer/core/preview`: click the top-right fullscreen button (to the left of the page counter) or press `Shift` while holding `Ctrl`/`Meta` or in one-handed pinned mode to toggle an aspect-ratio-preserving fullscreen view on an opaque black backdrop (auto-locked on entry; press `Shift` or click the top-right button to exit fullscreen, or press `Esc` / click the black backdrop to close).
 - Add the **Auto-like on original download** (`autoFavoriteOnDownload`, default off) setting across all 8 languages so downloading originals from the preview automatically likes unliked posts.
 - Color the hover preview like-count badge using `@previewer/core/preview` and expose configurable `favoriteColorTiers` (add/remove tiers, custom thresholds, custom tier and overflow colors) in the settings panel.

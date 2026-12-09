@@ -25,6 +25,7 @@ export default {
   hideFavorited: "즐겨찾기 숨기기",
   downloads: "다운로드",
   download: "원본 다운로드",
+  downloadTooltip: "원본 다운로드 (Ctrl+D, 고정 시 D)",
   backToTop: "맨 위로",
   previous: "이전 이미지",
   next: "다음 이미지",

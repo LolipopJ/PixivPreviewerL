@@ -25,6 +25,7 @@ export default {
   hideFavorited: "隱藏已收藏",
   downloads: "下載",
   download: "下載原圖",
+  downloadTooltip: "下載原圖（Ctrl+D，單手模式按 D）",
   backToTop: "回到頂部",
   previous: "上一張",
   next: "下一張",

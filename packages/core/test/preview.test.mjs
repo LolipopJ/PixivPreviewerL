@@ -2038,6 +2038,7 @@ test("autoFavoriteOnDownload triggers favorite once on download when enabled and
     downloadBtn.dispatchEvent(new Event("click"));
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(toggleCalls, 1);
+    assert.equal(panel.hidden, false, "after ctrlD");
     assert.equal(favoriteState.favorited, true);
     assert.equal(favoriteState.count, 11);
 
@@ -2466,6 +2467,128 @@ test("autoFavoriteOnDownload deduplicates in-flight requests across reopened ses
     resolveToggle();
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(meta.children[0].getAttribute("aria-pressed"), "true");
+  } finally {
+    restore();
+  }
+});
+
+test("download shortcut triggers on Ctrl+D and on D in pinned mode, blocks browser bookmark, and triggers autoFavoriteOnDownload", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    const downloads = [];
+    let favoriteState = { count: 10, favorited: false };
+    let toggleCalls = 0;
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (node) => (node === target ? target : null),
+        getTargetId: () => "dl-shortcut",
+        resolveGallery: () => ({
+          id: "dl-shortcut",
+          items: [
+            {
+              originalUrl: "https://example.com/dl-shortcut.png",
+              loadImage: async () =>
+                Object.assign(new FakeElement("img"), {
+                  naturalWidth: 400,
+                  naturalHeight: 300,
+                }),
+            },
+          ],
+        }),
+        loadMeta: async () => ({ favorite: { ...favoriteState } }),
+        toggleFavorite: async ({ favorite }) => {
+          toggleCalls += 1;
+          favoriteState = { count: favorite.count + 1, favorited: true };
+          return favoriteState;
+        },
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          holdDelay: 20,
+          overlayDelay: 0,
+          downloadNoticeMs: 10,
+          showFavoriteCount: true,
+          autoFavoriteOnDownload: true,
+        }),
+        subscribeSettings() {},
+        download: async (file) => {
+          downloads.push(file.url);
+          return "completed";
+        },
+      }
+    );
+
+    const move = new Event("pointermove");
+    Object.assign(move, {
+      pointerType: "mouse",
+      clientX: 100,
+      clientY: 100,
+      ctrlKey: false,
+      metaKey: false,
+    });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const panel = host.root.children[0];
+    const header = panel.children[3];
+    const downloadBtn = header.children[3];
+    assert.equal(downloadBtn.title, "downloadTooltip");
+    assert.equal(downloadBtn.getAttribute("aria-label"), "downloadTooltip");
+
+    // Plain D without Ctrl or pinned mode does nothing and does not preventDefault.
+    const plainD = Object.assign(new Event("keydown", { cancelable: true }), {
+      key: "d",
+      repeat: false,
+    });
+    doc.dispatchEvent(plainD);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(plainD.defaultPrevented, false);
+    assert.deepEqual(downloads, []);
+    assert.equal(toggleCalls, 0);
+
+    // Ctrl+D triggers download, auto-favorite, and prevents browser bookmark shortcut.
+    const ctrlD = Object.assign(new Event("keydown", { cancelable: true }), {
+      key: "d",
+      ctrlKey: true,
+      repeat: false,
+    });
+    doc.dispatchEvent(ctrlD);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(ctrlD.defaultPrevented, true);
+    assert.deepEqual(downloads, ["https://example.com/dl-shortcut.png"]);
+    assert.equal(toggleCalls, 1);
+
+    // Release Ctrl and enter one-handed pinned mode, then press D.
+    doc.dispatchEvent(
+      Object.assign(new Event("keyup"), { key: "Control", ctrlKey: false })
+    );
+    const down = new Event("pointerdown");
+    Object.assign(down, { pointerType: "mouse", button: 0 });
+    Object.defineProperty(down, "target", { value: target });
+    doc.dispatchEvent(down);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(panel.hidden, false);
+    assert.equal(panel.classList.classes.has("interactive"), true);
+
+    const pinnedD = Object.assign(new Event("keydown", { cancelable: true }), {
+      key: "D",
+      repeat: false,
+    });
+    doc.dispatchEvent(pinnedD);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(pinnedD.defaultPrevented, true);
+    assert.deepEqual(downloads, [
+      "https://example.com/dl-shortcut.png",
+      "https://example.com/dl-shortcut.png",
+    ]);
+    // Already favorited after first download, so toggleFavorite is not called again.
+    assert.equal(toggleCalls, 1);
   } finally {
     restore();
   }

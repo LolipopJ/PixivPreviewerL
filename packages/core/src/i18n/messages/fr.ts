@@ -26,6 +26,7 @@ export default {
   hideFavorited: "Masquer les favoris",
   downloads: "Téléchargements",
   download: "Télécharger l'original",
+  downloadTooltip: "Télécharger l'original (Ctrl+D, ou D si épinglé)",
   backToTop: "Haut de page",
   previous: "Image précédente",
   next: "Image suivante",

@@ -26,6 +26,7 @@ export default {
   hideFavorited: "Скрыть избранное",
   downloads: "Загрузки",
   download: "Скачать оригинал",
+  downloadTooltip: "Скачать оригинал (Ctrl+D или D при закреплении)",
   backToTop: "Наверх",
   previous: "Предыдущее изображение",
   next: "Следующее изображение",

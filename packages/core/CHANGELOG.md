@@ -6,6 +6,7 @@ This file records notable changes to `@previewer/core`, the shared foundation us
 
 ### Added
 
+- Support keyboard shortcut to download the current image in `createPreviewEngine` (`Ctrl`/`Meta`+`D`, or `D` in one-handed pinned mode, preventing the browser bookmark shortcut and triggering `autoFavoriteOnDownload` when enabled), with localized shortcut hints on the download button tooltip.
 - Add fullscreen preview mode in `createPreviewEngine`: click the top-right header fullscreen button (`fullscreenIcon`, positioned to the left of the page counter) or press `Shift` while holding `Ctrl`/`Meta` or in one-handed pinned mode to toggle a full-viewport, opaque black (`#000`) aspect-ratio-preserving view that auto-locks on entry; press `Shift` or click the top-right exit-fullscreen button (`exitFullscreenIcon`) to return to the normal preview, or press `Esc` / click the black backdrop to dismiss the preview.
 - Add the `autoFavoriteOnDownload` preview setting (default `false`) in `createPreviewSettings` and auto-favorite handling in `createPreviewEngine` so downloading original images or custom media actions automatically favorites/likes un-favorited items (awaiting pending `loadMeta` and running with an independent `AbortController`), with localized labels across all 8 languages.
 - Support custom `favoriteIcon` SVG icons (`active` / `inactive`) in `createPreviewEngine` so platform adapters can replace the default heart glyph.

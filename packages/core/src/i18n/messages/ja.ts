@@ -25,6 +25,7 @@ export default {
   hideFavorited: "お気に入りを非表示",
   downloads: "ダウンロード",
   download: "オリジナルをダウンロード",
+  downloadTooltip: "オリジナルをダウンロード（Ctrl+D、ピン留め時は D）",
   backToTop: "トップへ戻る",
   previous: "前の画像",
   next: "次の画像",

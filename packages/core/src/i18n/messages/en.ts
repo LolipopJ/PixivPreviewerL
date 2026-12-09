@@ -25,6 +25,7 @@ export default {
   hideFavorited: "Hide favorites",
   downloads: "Downloads",
   download: "Download original",
+  downloadTooltip: "Download original (Ctrl+D, or D when pinned)",
   backToTop: "Back to top",
   previous: "Previous image",
   next: "Next image",

@@ -25,6 +25,7 @@ export default {
   hideFavorited: "Favoriten ausblenden",
   downloads: "Downloads",
   download: "Original herunterladen",
+  downloadTooltip: "Original herunterladen (Strg+D, angeheftet D)",
   backToTop: "Nach oben",
   previous: "Vorheriges Bild",
   next: "Nächstes Bild",

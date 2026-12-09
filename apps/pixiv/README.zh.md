@@ -42,6 +42,8 @@
 - **在作品预览窗口显示元数据信息。** 目前会在作品预览窗口左上角展示分级、动图、AI 标签与分档配色收藏数徽章，点击收藏数徽章即可收藏或取消收藏作品。
   ![包含元信息的作品预览](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/docs/preview-meta.png)
 - **作品预览添加单手模式。** 显示作品预览窗口时，鼠标长按进入单手模式，相当于长按 `Ctrl`/`Command` 键，保持窗口显示。按 `Esc` 或点击预览窗口外部退出。
+- **作品预览添加全屏模式。** 长按 `Ctrl`/`Command` 键或单手模式下，按 `Shift` 键或预览窗口右上角的按钮进入全屏看图模式。
+- **作品预览快速下载原图。** 预览窗口打开时，使用 `Ctrl`/`Command` + `D` 快捷键即可下载原图；单手模式下，按 `D` 键即可。
 - **图片原图与动图 GIF 下载记录面板。** 点击右下角工具栏的“下载管理”按钮，可以追踪原图下载与动图 GIF 转换的进度，对因网络断连或网页关闭导致的下载中断问题，能快速发起重试。
   ![下载记录](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/docs/download-record.png)
 - **下载不同分级原图到对应子目录。** 当启用 Tampermonkey 的「浏览器 API」下载模式时，下载会立即开始；保存时若已取得作品分级，则保存到默认下载文件夹下的 `r18` 或 `r18-g` 子目录，否则保存到默认下载文件夹。

@@ -1184,7 +1184,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     }
   }
 
-  download.addEventListener("click", async () => {
+  async function startDownload() {
     const current = session;
     if (
       !page ||
@@ -1263,6 +1263,10 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       // The download history shows the error.
     }
     if (!signal.aborted) resetNotice();
+  }
+
+  download.addEventListener("click", () => {
+    void startDownload();
   });
 
   retry.addEventListener("click", showPage);
@@ -1297,7 +1301,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       pointerX = event.clientX;
       pointerY = event.clientY;
       if (holdTimer !== undefined) movePress();
-      setModifier(event.ctrlKey || event.metaKey);
+      setModifier(Boolean(event.ctrlKey || event.metaKey));
       if (pinned || modifier) return;
       originX = pointerX;
       originY = pointerY;
@@ -1396,6 +1400,16 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       }
       return;
     }
+    if (
+      (event.key === "d" || event.key === "D") &&
+      !event.repeat &&
+      !event.altKey &&
+      (pinned || event.ctrlKey || event.metaKey || modifier)
+    ) {
+      event.preventDefault();
+      void startDownload();
+      return;
+    }
     if (!pinned && !event.ctrlKey && !event.metaKey) return;
     if (event.key === "ArrowUp" || event.key === "ArrowRight") turn(1);
     else if (event.key === "ArrowDown" || event.key === "ArrowLeft") turn(-1);
@@ -1404,7 +1418,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   });
   doc.addEventListener("keyup", (event) => {
     if (event.key === "Control" || event.key === "Meta")
-      setModifier(event.ctrlKey || event.metaKey);
+      setModifier(Boolean(event.ctrlKey || event.metaKey));
   });
   doc.addEventListener(
     "wheel",
@@ -1428,7 +1442,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   function translate() {
     labelButton(counter, i18n.t("next"));
     labelButton(enterFullscreen, i18n.t("fullscreen"));
-    labelButton(download, i18n.t("download"));
+    labelButton(download, i18n.t("downloadTooltip"));
     labelButton(exitFullscreen, i18n.t("exitFullscreen"));
     spinner.setAttribute("aria-label", i18n.t("loading"));
     progress.setAttribute("aria-label", i18n.t("loading"));
