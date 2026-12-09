@@ -41,11 +41,9 @@ function selectPreviewSide(
   ];
   let best = { side: candidates[0].side, width: 0, height: 0 };
   for (const candidate of candidates) {
-    const scale = Number(
-      Math.min(candidate.width / width, candidate.height / height).toFixed(3)
-    );
-    const fitWidth = Math.floor(width * scale);
-    const fitHeight = Math.floor(height * scale);
+    const scale = Math.min(candidate.width / width, candidate.height / height);
+    const fitWidth = Math.min(candidate.width, Math.round(width * scale));
+    const fitHeight = Math.min(candidate.height, Math.round(height * scale));
     if (fitWidth * fitHeight > best.width * best.height) {
       best = { side: candidate.side, width: fitWidth, height: fitHeight };
     }

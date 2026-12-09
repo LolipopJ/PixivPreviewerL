@@ -159,6 +159,13 @@ test("calculatePosition uses the original four-direction fit and cursor gap", ()
     width: 1280,
     height: 640,
   });
+  // High-resolution dimensions must still fill the viewport height without rounding gaps.
+  assert.deepEqual(calculatePosition(200, 700, 4000, 8000, 1280, 915), {
+    left: 220,
+    top: 0,
+    width: 458,
+    height: 915,
+  });
 });
 
 test("calculateLoadingPosition places the loading window on the best side", () => {

@@ -17,6 +17,10 @@ This file records notable changes to `@previewer/core`, the shared foundation us
 - Split `@previewer/core/settings` panel styles (`settings/styles.ts`) and field control renderers (`settings/controls.ts`) out of `settings/panel.ts`, keeping `mountSettingsPanel` and public exports unchanged.
 - Split `@previewer/core/downloads` storage and cross-tab Web Locks coordination into `downloads/store.ts`, keeping `createDownloadManager` and public exports unchanged.
 
+### Fixed
+
+- Fix `calculatePosition` leaving a small top gap (2–5 px) before high-resolution preview images finish loading due to `.toFixed(3)` scale rounding.
+
 ## [2026.1207.0] - 2026-12-07
 
 ### Added
