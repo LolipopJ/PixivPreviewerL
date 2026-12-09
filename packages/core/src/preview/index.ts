@@ -9,6 +9,7 @@ import { labelButton } from "@previewer/core/host";
 import {
   downloadIcon,
   exitFullscreenIcon,
+  fullscreenIcon,
   loadingIcon,
   pageIcon,
   retryIcon,
@@ -362,6 +363,10 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   progress.hidden = true;
   const header = layer("preview-header");
   const meta = layer("preview-meta");
+  const enterFullscreen = doc.createElement("button");
+  enterFullscreen.type = "button";
+  enterFullscreen.className = "preview-badge";
+  enterFullscreen.innerHTML = fullscreenIcon;
   const pageNumber = doc.createElement("span");
   const counter = button(pageIcon, pageNumber);
   const downloadText = doc.createElement("span");
@@ -370,7 +375,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   exitFullscreen.type = "button";
   exitFullscreen.className = "preview-badge";
   exitFullscreen.innerHTML = exitFullscreenIcon;
-  header.append(meta, counter, download);
+  header.append(meta, enterFullscreen, counter, download);
   panel.append(stage, custom, loading, header, progress);
   const press = layer("preview-press-ring");
   press.innerHTML = `<svg viewBox="0 0 32 32" aria-hidden="true">
@@ -667,6 +672,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     panel.classList.toggle("fullscreen", false);
     panel.style.setProperty("--fullscreen-w", "");
     panel.style.setProperty("--fullscreen-h", "");
+    enterFullscreen.hidden = false;
     exitFullscreen.remove();
     width = height = 0;
     hintWidth = hintHeight = 1;
@@ -687,8 +693,13 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       pinned = true;
     }
     panel.classList.toggle("fullscreen", fullscreen);
-    if (fullscreen) header.append(exitFullscreen);
-    else exitFullscreen.remove();
+    if (fullscreen) {
+      enterFullscreen.hidden = true;
+      header.append(exitFullscreen);
+    } else {
+      enterFullscreen.hidden = false;
+      exitFullscreen.remove();
+    }
     updateInteractive();
     position();
   }
@@ -1255,6 +1266,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   });
 
   retry.addEventListener("click", showPage);
+  enterFullscreen.addEventListener("click", () => setFullscreen(true));
   counter.addEventListener("click", () => turn(1));
   exitFullscreen.addEventListener("click", () => setFullscreen(false));
   stage.addEventListener("click", (event) => {
@@ -1415,6 +1427,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
 
   function translate() {
     labelButton(counter, i18n.t("next"));
+    labelButton(enterFullscreen, i18n.t("fullscreen"));
     labelButton(download, i18n.t("download"));
     labelButton(exitFullscreen, i18n.t("exitFullscreen"));
     spinner.setAttribute("aria-label", i18n.t("loading"));

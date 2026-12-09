@@ -282,7 +282,7 @@ test("async resolveGallery shows loading placeholder immediately, explicitIndex 
     const panel = host.root.children[0];
     const loading = panel.children[2];
     const meta = panel.children[3].children[0];
-    const counter = panel.children[3].children[1];
+    const counter = panel.children[3].children[2];
     const pageNumber = counter.children[0];
 
     const dispatchPointerMove = (target, clientX, clientY) => {
@@ -424,7 +424,7 @@ test("a page turn downloads the selected image while keeping the previous image 
 
     const panel = host.root.children[0];
     const [stage, , loading, header] = panel.children;
-    const [, counter, download] = header.children;
+    const [, , counter, download] = header.children;
     const width = panel.style.getPropertyValue("width");
     const height = panel.style.getPropertyValue("height");
     counter.dispatchEvent(new Event("click"));
@@ -512,7 +512,7 @@ test("turning to an undecoded page keeps the semi-transparent overlay and shows 
     const panel = host.root.children[0];
     const [stage, , loading, header] = panel.children;
     const progress = panel.children[4];
-    const counter = header.children[1];
+    const counter = header.children[2];
     counter.dispatchEvent(new Event("click"));
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -654,7 +654,7 @@ test("renderCustomMedia supports direct and delayed transitions with cleanup and
     const stage = panel.children[0];
     const custom = panel.children[1];
     const header = panel.children[3];
-    const [, counter] = header.children;
+    const [, , counter] = header.children;
     let actionBtn;
     let downloadBtn;
 
@@ -674,8 +674,8 @@ test("renderCustomMedia supports direct and delayed transitions with cleanup and
     // 1) Direct custom media keeps the original download available
     dispatchPointerMove(targetDirect);
     await new Promise((r) => setTimeout(r, 20));
-    actionBtn = header.children[2];
-    downloadBtn = header.children[3];
+    actionBtn = header.children[3];
+    downloadBtn = header.children[4];
     assert.equal(panel.hidden, false);
     assert.equal(stage.hidden, true);
     assert.equal(custom.hidden, false);
@@ -784,7 +784,7 @@ test("customMediaPaging keeps the counter and paging while playing page media", 
     const panel = host.root.children[0];
     const custom = panel.children[1];
     const header = panel.children[3];
-    const [, counter, download] = header.children;
+    const [, , counter, download] = header.children;
     const pageNumber = counter.children[0];
 
     const event = new Event("pointermove");
@@ -895,7 +895,7 @@ test("visible previews capture Ctrl/Meta wheel events away from the artwork", as
     assert.equal(wheel(1, outside, { ctrlKey: true }), true);
     assert.equal(wheel(1, outside, { ctrlKey: true }), true);
     assert.equal(wheel(-1, outside, { metaKey: true }), true);
-    const pageNumber = panel.children[3].children[1].children[0];
+    const pageNumber = panel.children[3].children[2].children[0];
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(pageNumber.textContent, "2/3");
     assert.equal(
@@ -972,12 +972,12 @@ test("gallery context reaches loadMeta and download while tags stay hidden", asy
     const panel = host.root.children[0];
     const header = panel.children[3];
     const meta = header.children[0];
-    assert.equal(header.children.length, 3);
+    assert.equal(header.children.length, 4);
     assert.equal(meta.children.length, 1);
     assert.equal(meta.children[0].textContent, "R-18");
     assert.equal(metaContext, context);
 
-    header.children[2].dispatchEvent(new Event("click"));
+    header.children[3].dispatchEvent(new Event("click"));
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(downloadContext, context);
     assert.equal(downloadInput.url, "https://example.com/tag.png");
@@ -1041,7 +1041,7 @@ test("download sources become fallbacks and supply the successful filename", asy
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     const panel = host.root.children[0];
-    panel.children[3].children[2].dispatchEvent(new Event("click"));
+    panel.children[3].children[3].dispatchEvent(new Event("click"));
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     assert.equal(downloadInput.url, "https://example.com/photo.jpg?name=orig");
@@ -1111,7 +1111,7 @@ test("rememberLastPage gates gallery page memory", async () => {
     }
 
     const panel = host.root.children[0];
-    const counter = panel.children[3].children[1];
+    const counter = panel.children[3].children[2];
 
     hover(target1);
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -1419,7 +1419,7 @@ test("known dimensions reveal the page controls before the image resolves", asyn
 
     const panel = host.root.children[0];
     const header = panel.children[3];
-    const [, counter, download] = header.children;
+    const [, , counter, download] = header.children;
     assert.equal(header.hidden, false);
     assert.equal(counter.hidden, false);
     assert.equal(counter.firstElementChild.textContent, "1/2");
@@ -1487,7 +1487,7 @@ test("a page turn keeps the displayed image's ratio until the next image loads",
 
     const panel = host.root.children[0];
     const [stage, , , header] = panel.children;
-    const [, counter] = header.children;
+    const [, , counter] = header.children;
     const firstBounds = calculatePosition(100, 100, 360, 480, 1280, 800);
     assert.equal(
       panel.style.getPropertyValue("width"),
@@ -1661,8 +1661,8 @@ test("download and custom media actions render sentToBrowser when handed off to 
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     const header = host.root.children[0].children[3];
-    const actionBtn = header.children[2];
-    const downloadBtn = header.children[3];
+    const actionBtn = header.children[3];
+    const downloadBtn = header.children[4];
 
     actionBtn.dispatchEvent(new Event("click"));
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -2025,7 +2025,7 @@ test("autoFavoriteOnDownload triggers favorite once on download when enabled and
 
     const panel = host.root.children[0];
     const header = panel.children[3];
-    const downloadBtn = header.children[2];
+    const downloadBtn = header.children[3];
 
     // Disabled by default: downloading does not toggle favorite.
     downloadBtn.dispatchEvent(new Event("click"));
@@ -2115,7 +2115,7 @@ test("autoFavoriteOnDownload waits for pending loadMeta and works when showFavor
     const panel = host.root.children[0];
     const header = panel.children[3];
     const meta = header.children[0];
-    const downloadBtn = header.children[2];
+    const downloadBtn = header.children[3];
 
     downloadBtn.dispatchEvent(new Event("click"));
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -2192,8 +2192,8 @@ test("autoFavoriteOnDownload triggers on custom media action downloads", async (
 
     const panel = host.root.children[0];
     const header = panel.children[3];
-    // Media action button is inserted before download button (index 2).
-    const actionBtn = header.children[2];
+    // Media action button is inserted before download button (index 3).
+    const actionBtn = header.children[3];
     actionBtn.dispatchEvent(new Event("click"));
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(toggleCalls, 1);
@@ -2267,9 +2267,14 @@ test("fullscreen preview toggles via Shift while Ctrl held or pinned, locks on e
     const panel = host.root.children[0];
     const stage = panel.children[0];
     const header = panel.children[3];
+    const enterFullscreen = header.children[1];
+    const counter = header.children[2];
     assert.equal(panel.hidden, false);
     assert.equal(panel.classList.classes.has("fullscreen"), false);
-    assert.equal(header.children.length, 3);
+    assert.equal(header.children.length, 4);
+    assert.equal(enterFullscreen.hidden, false);
+    assert.equal(header.children.indexOf(enterFullscreen), 1);
+    assert.equal(header.children.indexOf(counter), 2);
 
     doc.dispatchEvent(
       Object.assign(new Event("keydown"), { key: "Shift", repeat: false })
@@ -2287,7 +2292,8 @@ test("fullscreen preview toggles via Shift while Ctrl held or pinned, locks on e
       })
     );
     assert.equal(panel.classList.classes.has("fullscreen"), true);
-    assert.equal(header.children.length, 4);
+    assert.equal(header.children.length, 5);
+    assert.equal(enterFullscreen.hidden, true);
     assert.equal(panel.style.getPropertyValue("--fullscreen-w"), "1280px");
     assert.equal(panel.style.getPropertyValue("--fullscreen-h"), "640px");
 
@@ -2313,7 +2319,8 @@ test("fullscreen preview toggles via Shift while Ctrl held or pinned, locks on e
     );
     assert.equal(panel.hidden, false);
     assert.equal(panel.classList.classes.has("fullscreen"), false);
-    assert.equal(header.children.length, 3);
+    assert.equal(header.children.length, 4);
+    assert.equal(enterFullscreen.hidden, false);
     assert.equal(panel.style.getPropertyValue("--fullscreen-w"), "");
 
     doc.dispatchEvent(
@@ -2340,6 +2347,27 @@ test("fullscreen preview toggles via Shift while Ctrl held or pinned, locks on e
     doc.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
     assert.equal(panel.hidden, true);
     assert.equal(panel.classList.classes.has("fullscreen"), false);
+    assert.equal(enterFullscreen.hidden, false);
+
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(enterFullscreen.hidden, false);
+    assert.equal(enterFullscreen.title, "fullscreen");
+    assert.equal(enterFullscreen.getAttribute("aria-label"), "fullscreen");
+    enterFullscreen.dispatchEvent(new Event("click"));
+    assert.equal(panel.classList.classes.has("fullscreen"), true);
+    assert.equal(enterFullscreen.hidden, true);
+    const exitFullscreen = header.children.at(-1);
+    assert.equal(exitFullscreen.title, "exitFullscreen");
+    assert.equal(exitFullscreen.getAttribute("aria-label"), "exitFullscreen");
+    assert.equal(header.children.length, 5);
+    exitFullscreen.dispatchEvent(new Event("click"));
+    assert.equal(panel.hidden, false);
+    assert.equal(panel.classList.classes.has("fullscreen"), false);
+    assert.equal(enterFullscreen.hidden, false);
+    assert.equal(header.children.length, 4);
+    assert.equal(header.children.indexOf(enterFullscreen), 1);
+    assert.equal(header.children.indexOf(counter), 2);
   } finally {
     restore();
   }
@@ -2417,7 +2445,7 @@ test("autoFavoriteOnDownload deduplicates in-flight requests across reopened ses
     const panel = host.root.children[0];
     const header = panel.children[3];
     const meta = header.children[0];
-    const downloadBtn = header.children[2];
+    const downloadBtn = header.children[3];
 
     // Open session 1 and start download -> triggers 1 in-flight toggleFavorite.
     hover();
