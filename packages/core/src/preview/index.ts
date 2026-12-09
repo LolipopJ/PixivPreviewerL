@@ -324,6 +324,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     getDecodedCacheCapacity(getPreloadCount())
   );
   const visitedPages = createLru<number>(300);
+  const autoFavoriteInFlight = new Set<string>();
   const panel = doc.createElement("section");
   panel.className = "hover-preview";
   panel.hidden = true;
@@ -808,10 +809,12 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   }
 
   async function triggerAutoFavorite(current: GallerySession<Context>) {
+    const galleryId = current.gallery.id;
     if (
       !options.settings().autoFavoriteOnDownload ||
       !adapter.toggleFavorite ||
-      current.favoritePending
+      current.favoritePending ||
+      autoFavoriteInFlight.has(galleryId)
     )
       return;
     let favorite = current.meta?.favorite ?? current.favorite;
@@ -823,10 +826,12 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       !favorite ||
       favorite.favorited ||
       current.favoritePending ||
+      autoFavoriteInFlight.has(galleryId) ||
       session !== current ||
       current.signal.aborted
     )
       return;
+    autoFavoriteInFlight.add(galleryId);
     current.favoritePending = true;
     updateMeta();
     const request = new AbortController();
@@ -841,11 +846,22 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         current.favorite = next;
         if (session === current && !current.signal.aborted && current.meta) {
           current.meta = { ...current.meta, favorite: next };
+        } else if (
+          session &&
+          session.gallery.id === galleryId &&
+          !session.signal.aborted
+        ) {
+          session.favorite = next;
+          if (session.meta) {
+            session.meta = { ...session.meta, favorite: next };
+            updateMeta();
+          }
         }
       }
     } catch {
       // Keep the previous state; adapters report their own request errors.
     } finally {
+      autoFavoriteInFlight.delete(galleryId);
       current.favoritePending = false;
       if (session === current) updateMeta();
     }

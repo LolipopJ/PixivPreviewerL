@@ -2344,3 +2344,101 @@ test("fullscreen preview toggles via Shift while Ctrl held or pinned, locks on e
     restore();
   }
 });
+
+test("autoFavoriteOnDownload deduplicates in-flight requests across reopened sessions for the same gallery", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    let favoriteState = { count: 10, favorited: false };
+    let toggleCalls = 0;
+    let resolveToggle;
+    const engine = createPreviewEngine(
+      host,
+      {
+        findTarget: (node) => (node === target ? target : null),
+        getTargetId: () => "auto-fav-reopen",
+        resolveGallery: () => ({
+          id: "auto-fav-reopen",
+          items: [
+            {
+              originalUrl: "https://example.com/auto-fav-reopen.png",
+              loadImage: async () =>
+                Object.assign(new FakeElement("img"), {
+                  naturalWidth: 400,
+                  naturalHeight: 300,
+                }),
+            },
+          ],
+        }),
+        loadMeta: async () => ({ favorite: { ...favoriteState } }),
+        toggleFavorite: ({ favorite }) => {
+          toggleCalls += 1;
+          return new Promise((resolve) => {
+            resolveToggle = () => {
+              favoriteState = {
+                ...favorite,
+                count: favorite.count + 1,
+                favorited: true,
+              };
+              resolve(favoriteState);
+            };
+          });
+        },
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          holdDelay: 100,
+          overlayDelay: 0,
+          downloadNoticeMs: 100,
+          showFavoriteCount: true,
+          autoFavoriteOnDownload: true,
+        }),
+        subscribeSettings() {},
+        download: async () => "completed",
+      }
+    );
+
+    const hover = () => {
+      const move = new Event("pointermove");
+      Object.assign(move, {
+        pointerType: "mouse",
+        clientX: 100,
+        clientY: 100,
+        ctrlKey: false,
+        metaKey: false,
+      });
+      Object.defineProperty(move, "target", { value: target });
+      doc.dispatchEvent(move);
+    };
+
+    const panel = host.root.children[0];
+    const header = panel.children[3];
+    const meta = header.children[0];
+    const downloadBtn = header.children[2];
+
+    // Open session 1 and start download -> triggers 1 in-flight toggleFavorite.
+    hover();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    downloadBtn.dispatchEvent(new Event("click"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(toggleCalls, 1);
+
+    // Dismiss and immediately re-open session 2 for the same gallery while request is still in-flight.
+    engine.dismiss();
+    hover();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    downloadBtn.dispatchEvent(new Event("click"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(toggleCalls, 1);
+
+    // Once the first request resolves, session 2's badge syncs to favorited.
+    resolveToggle();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(meta.children[0].getAttribute("aria-pressed"), "true");
+  } finally {
+    restore();
+  }
+});
