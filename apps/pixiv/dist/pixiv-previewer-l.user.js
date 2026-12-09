@@ -8,7 +8,7 @@
 // @name:de             Pixiv Previewer L
 // @name:fr             Pixiv Previewer L
 // @namespace           https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/pixiv
-// @version             2026.1207.0
+// @version             2026.1209.0
 // @description         Pixiv userscript to preview illustrations, manga, and Ugoira on hover. Supports sorting by bookmarks, original image downloads with progress tracking, hiding bookmarked artworks, and local tag management.
 // @description:zh-CN   Pixiv 油猴脚本。鼠标悬停即可预览插画、漫画和动图。支持按收藏数排序、原图下载与进度追踪、隐藏已收藏作品和本地标签管理。
 // @description:zh-TW   Pixiv 油猴腳本。滑鼠懸停即可預覽插畫、漫畫與動圖。支援依收藏數排序、原圖下載與進度追蹤、隱藏已收藏作品和本地標籤管理。
@@ -227,6 +227,29 @@ function onUrlChange(callback, page = window) {
 	};
 }
 
+// ../../packages/core/src/infra/logger.ts
+function createLogger(name) {
+	const prefix = "%c " + name;
+	const base = "color:#333 ;background-color: #fff";
+	return {
+		v(...values) {
+			console.log(prefix + " [VERBOSE] ", base, ...values);
+		},
+		i(...values) {
+			console.info(prefix + " [INFO] ", base + ";", ...values);
+		},
+		w(...values) {
+			console.warn(prefix + " [WARNING] ", "color:#111 ;background-color:#ffa500;", ...values);
+		},
+		e(...values) {
+			console.error(prefix + " [ERROR] ", "color:#111 ;background-color:#ff0000;", ...values);
+		},
+		d(...values) {
+			console.log(prefix + " [DATA] ", base, ...values);
+		}
+	};
+}
+
 // ../../packages/core/src/host/icons.ts
 const downloadIcon = `<svg aria-hidden="true" focusable="false" t="1742281193586"
      class="icon"
@@ -327,6 +350,26 @@ const trashIcon = `<svg
 >
   <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" />
 </svg>`;
+const fullscreenIcon = `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"
+     width="12"
+     height="12"
+     fill="none"
+     stroke="currentColor"
+     stroke-width="2"
+     stroke-linecap="round"
+     stroke-linejoin="round">
+    <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+</svg>`;
+const exitFullscreenIcon = `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"
+     width="12"
+     height="12"
+     fill="none"
+     stroke="currentColor"
+     stroke-width="2"
+     stroke-linecap="round"
+     stroke-linejoin="round">
+    <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
+</svg>`;
 const undoIcon = `<svg
   xmlns="http://www.w3.org/2000/svg"
   viewBox="0 0 24 24"
@@ -342,31 +385,109 @@ const undoIcon = `<svg
   <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
 </svg>`;
 
-// ../../packages/core/src/infra/logger.ts
-function createLogger(name) {
-	const prefix = "%c " + name;
-	const base = "color:#333 ;background-color: #fff";
+// ../../packages/core/src/settings/store.ts
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+function isColorTiersValue(value) {
+	return typeof value === "object" && value !== null && "tiers" in value && "overflowColor" in value && Array.isArray(value.tiers) && typeof value.overflowColor === "string";
+}
+function valuesEqual(a, b) {
+	if (Object.is(a, b)) return true;
+	if (!isColorTiersValue(a) || !isColorTiersValue(b)) return false;
+	if (a.overflowColor !== b.overflowColor) return false;
+	if (a.tiers.length !== b.tiers.length) return false;
+	return a.tiers.every((tier, index) => tier.max === b.tiers[index].max && tier.color === b.tiers[index].color);
+}
+function parseHexColor(value) {
+	if (typeof value !== "string") return null;
+	const trimmed = value.trim();
+	return HEX_COLOR_RE.test(trimmed) ? trimmed.toLowerCase() : null;
+}
+function parseTierMax(value) {
+	let numberValue;
+	if (typeof value === "string") {
+		const trimmed = value.trim();
+		if (!trimmed) return {
+			ok: false,
+			error: "errRequired"
+		};
+		numberValue = Number(trimmed);
+		if (!Number.isFinite(numberValue)) return {
+			ok: false,
+			error: "errNumber"
+		};
+	} else if (typeof value === "number") {
+		if (!Number.isFinite(value)) return {
+			ok: false,
+			error: "errNumber"
+		};
+		numberValue = value;
+	} else return {
+		ok: false,
+		error: "errNumber"
+	};
+	if (!Number.isInteger(numberValue)) return {
+		ok: false,
+		error: "errInteger"
+	};
+	if (numberValue < 0) return {
+		ok: false,
+		error: "errNonNegative"
+	};
 	return {
-		v(...values) {
-			console.log(prefix + " [VERBOSE] ", base, ...values);
-		},
-		i(...values) {
-			console.info(prefix + " [INFO] ", base + ";", ...values);
-		},
-		w(...values) {
-			console.warn(prefix + " [WARNING] ", "color:#111 ;background-color:#ffa500;", ...values);
-		},
-		e(...values) {
-			console.error(prefix + " [ERROR] ", "color:#111 ;background-color:#ff0000;", ...values);
-		},
-		d(...values) {
-			console.log(prefix + " [DATA] ", base, ...values);
-		}
+		ok: true,
+		value: numberValue
 	};
 }
-
-// ../../packages/core/src/settings/store.ts
+function parseColorTiers(value) {
+	if (typeof value !== "object" || value === null) return {
+		ok: false,
+		error: "errRequired"
+	};
+	const candidate = value;
+	const overflowColor = parseHexColor(candidate.overflowColor);
+	if (!overflowColor) return {
+		ok: false,
+		error: "errColor"
+	};
+	if (!Array.isArray(candidate.tiers)) return {
+		ok: false,
+		error: "errRequired"
+	};
+	const tiers = [];
+	let prevMax;
+	for (const item of candidate.tiers) {
+		if (typeof item !== "object" || item === null) return {
+			ok: false,
+			error: "errRequired"
+		};
+		const raw = item;
+		const color = parseHexColor(raw.color);
+		if (!color) return {
+			ok: false,
+			error: "errColor"
+		};
+		const parsedMax = parseTierMax(raw.max);
+		if (!parsedMax.ok) return parsedMax;
+		if (prevMax !== void 0 && parsedMax.value <= prevMax) return {
+			ok: false,
+			error: "errThresholdOrder"
+		};
+		prevMax = parsedMax.value;
+		tiers.push(Object.freeze({
+			max: parsedMax.value,
+			color
+		}));
+	}
+	return {
+		ok: true,
+		value: Object.freeze({
+			tiers: Object.freeze(tiers),
+			overflowColor
+		})
+	};
+}
 function parseField(field, value, isUnlimited) {
+	if (field.kind === "color-tiers") return parseColorTiers(value);
 	if (field.kind === "boolean") return typeof value === "boolean" ? {
 		ok: true,
 		value
@@ -507,7 +628,7 @@ function createSettingsStore(namespace, schema) {
 	let lastChangeId;
 	function refresh(source) {
 		const next = read();
-		if (schema.fields.every(({ key }) => Object.is(at(current, key), at(next, key)))) return;
+		if (schema.fields.every(({ key }) => valuesEqual(at(current, key), at(next, key)))) return;
 		const prev = current;
 		current = next;
 		for (const listener of listeners) listener(next, prev, source);
@@ -525,7 +646,7 @@ function createSettingsStore(namespace, schema) {
 				const field = fieldsByKey.get(key);
 				if (!field) return;
 				const parsedValue = parseField(field, value, schema.isUnlimited);
-				if (parsedValue.ok && Object.is(parsedValue.value, at(current, key))) edits.delete(key);
+				if (parsedValue.ok && valuesEqual(parsedValue.value, at(current, key))) edits.delete(key);
 				else edits.set(key, value);
 			},
 			dirty(key) {
@@ -533,13 +654,13 @@ function createSettingsStore(namespace, schema) {
 				const field = fieldsByKey.get(key);
 				if (!field) return false;
 				const parsedValue = parseField(field, edits.get(key), schema.isUnlimited);
-				return !parsedValue.ok || !Object.is(parsedValue.value, at(current, key));
+				return !parsedValue.ok || !valuesEqual(parsedValue.value, at(current, key));
 			},
 			isDefault(key) {
 				const field = fieldsByKey.get(key);
 				if (!field) return false;
 				const parsedValue = parseField(field, edits.has(key) ? edits.get(key) : at(current, key), schema.isUnlimited);
-				return parsedValue.ok && Object.is(parsedValue.value, at(schema.defaults, key));
+				return parsedValue.ok && valuesEqual(parsedValue.value, at(schema.defaults, key));
 			},
 			restore(key) {
 				if (Object.hasOwn(schema.defaults, key)) edits.set(key, at(schema.defaults, key));
@@ -564,7 +685,7 @@ function createSettingsStore(namespace, schema) {
 							[changed]: lastChangeId
 						});
 					}
-					for (const [key, value] of patch) if (Object.is(edits.get(key), value)) edits.delete(key);
+					for (const [key, value] of patch) if (valuesEqual(edits.get(key), value)) edits.delete(key);
 					refresh("local");
 					return { ok: true };
 				});
@@ -586,8 +707,382 @@ function createSettingsStore(namespace, schema) {
 	};
 }
 
-// ../../packages/core/src/settings/panel.ts
-const css = `
+// ../../packages/core/src/settings/controls.ts
+function formatFieldLabel(field, i18n) {
+	const key = field.label ?? field.key;
+	if (!field.labelArgs?.length) return i18n.t(key);
+	return i18n.format(key, ...field.labelArgs.map((arg) => i18n.t(arg)));
+}
+function formatFieldError(field, code, i18n) {
+	if (field.kind === "number" && (code === "errMin" || code === "errMax")) {
+		const bound = code === "errMin" ? field.min ?? field.exclusiveMin : field.max;
+		if (bound !== void 0) {
+			const displayBound = field.scale ? Number((bound / field.scale).toPrecision(12)) : bound;
+			const formatted = field.unit ? `${displayBound} ${i18n.t(field.unit)}` : displayBound;
+			return i18n.format(code, formatted);
+		}
+	}
+	return i18n.t(code);
+}
+function readControlValue(field, input, i18n) {
+	if (field.kind === "boolean") return "checked" in input ? input.checked : Boolean(input.value);
+	if (field.kind === "number" && field.allowNullUnlimited) return input.value.trim().toLowerCase() === i18n.t("unlimited").toLowerCase() ? null : input.value;
+	return input.value;
+}
+function writeControlValue(field, input, value) {
+	if (field.kind === "boolean" && "checked" in input) {
+		input.checked = value === true;
+		return;
+	}
+	input.value = String(formatSettingInput(field, value));
+}
+function createSelectControl(doc, field, translate) {
+	const select = doc.createElement("select");
+	for (const choice of field.options) {
+		const option = doc.createElement("option");
+		option.value = choice.value;
+		translate(option, choice.label);
+		select.append(option);
+	}
+	return select;
+}
+function createBooleanControl(doc) {
+	const input = doc.createElement("input");
+	input.type = "checkbox";
+	return input;
+}
+function createTextControl(doc, field, registerTranslation, i18n) {
+	const input = doc.createElement("input");
+	input.type = "text";
+	if (field.placeholder) {
+		const placeholderKey = field.placeholder;
+		registerTranslation(() => {
+			input.placeholder = i18n.t(placeholderKey);
+		});
+	}
+	return input;
+}
+function createNumberControl(doc, field, registerTranslation, i18n) {
+	const input = doc.createElement("input");
+	input.type = "text";
+	input.inputMode = field.integer ? "numeric" : "decimal";
+	if (field.placeholder) {
+		const placeholderKey = field.placeholder;
+		registerTranslation(() => {
+			input.placeholder = i18n.t(placeholderKey);
+		});
+	}
+	return input;
+}
+const NEW_TIER_COLORS = [
+	"#475569",
+	"#15803d",
+	"#1d4ed8",
+	"#dc2626",
+	"#9333ea",
+	"#0284c7",
+	"#d97706"
+];
+function normalizeDraftColorTiers(value, fallback) {
+	if (typeof value === "object" && value !== null) {
+		const candidate = value;
+		if (Array.isArray(candidate.tiers)) return {
+			tiers: candidate.tiers.map((item) => {
+				const raw = item ?? {};
+				return {
+					max: typeof raw.max === "number" || typeof raw.max === "string" ? raw.max : "",
+					color: typeof raw.color === "string" && /^#[0-9a-f]{6}$/i.test(raw.color) ? raw.color.toLowerCase() : NEW_TIER_COLORS[0]
+				};
+			}),
+			overflowColor: typeof candidate.overflowColor === "string" && /^#[0-9a-f]{6}$/i.test(candidate.overflowColor) ? candidate.overflowColor.toLowerCase() : fallback.overflowColor
+		};
+	}
+	return {
+		tiers: fallback.tiers.map((tier) => ({ ...tier })),
+		overflowColor: fallback.overflowColor
+	};
+}
+function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit) {
+	const container = doc.createElement("div");
+	container.className = "pp-color-tiers";
+	container.tabIndex = -1;
+	const list = doc.createElement("div");
+	list.className = "pp-color-tiers-list";
+	const overflowRow = doc.createElement("div");
+	overflowRow.className = "pp-color-tier-row pp-color-tier-overflow";
+	const overflowColorInput = doc.createElement("input");
+	overflowColorInput.type = "color";
+	overflowColorInput.className = "pp-color-input";
+	const overflowLabel = doc.createElement("span");
+	overflowLabel.className = "pp-color-tier-overflow-label";
+	overflowRow.append(overflowColorInput, overflowLabel);
+	const addButton = doc.createElement("button");
+	addButton.type = "button";
+	addButton.className = "pp-color-tier-add";
+	container.append(list, overflowRow, addButton);
+	let state = {
+		tiers: field.defaultValue.tiers.map((tier) => ({ ...tier })),
+		overflowColor: field.defaultValue.overflowColor
+	};
+	function emit() {
+		onCommit({
+			tiers: state.tiers.map((tier) => ({ ...tier })),
+			overflowColor: state.overflowColor
+		});
+	}
+	function updateRowTranslations() {
+		const pickerLabel = i18n.t("favoriteColorPicker");
+		const thresholdLabel = i18n.t("favoriteColorThreshold");
+		const removeLabel = i18n.t("favoriteColorRemoveTier");
+		const unitText = field.unit ? i18n.t(field.unit) : void 0;
+		for (const row of list.children) {
+			const colorEl = row.querySelector(".pp-color-input");
+			if (colorEl) colorEl.setAttribute("aria-label", pickerLabel);
+			const maxEl = row.querySelector(".pp-color-tier-max");
+			if (maxEl) maxEl.setAttribute("aria-label", thresholdLabel);
+			const unitEl = row.querySelector(".pp-settings-unit");
+			if (unitEl && unitText !== void 0) unitEl.textContent = unitText;
+			const removeEl = row.querySelector(".pp-color-tier-remove");
+			if (removeEl) {
+				removeEl.title = removeLabel;
+				removeEl.setAttribute("aria-label", removeLabel);
+			}
+		}
+		const overflowText = i18n.t("favoriteColorOverflow");
+		overflowColorInput.setAttribute("aria-label", overflowText);
+		overflowLabel.textContent = overflowText;
+		addButton.textContent = "+ " + i18n.t("favoriteColorAddTier");
+	}
+	function appendTierRow(tier, focusMax = false) {
+		const tierRow = doc.createElement("div");
+		tierRow.className = "pp-color-tier-row";
+		const colorInput = doc.createElement("input");
+		colorInput.type = "color";
+		colorInput.className = "pp-color-input";
+		colorInput.value = tier.color;
+		colorInput.setAttribute("aria-label", i18n.t("favoriteColorPicker"));
+		colorInput.addEventListener("input", () => {
+			tier.color = colorInput.value.toLowerCase();
+			emit();
+		});
+		const op = doc.createElement("span");
+		op.className = "pp-color-tier-op";
+		op.textContent = "≤";
+		op.setAttribute("aria-hidden", "true");
+		const maxInput = doc.createElement("input");
+		maxInput.type = "text";
+		maxInput.inputMode = "numeric";
+		maxInput.className = "pp-color-tier-max";
+		maxInput.value = String(tier.max);
+		maxInput.setAttribute("aria-label", i18n.t("favoriteColorThreshold"));
+		maxInput.addEventListener("input", () => {
+			tier.max = maxInput.value;
+			emit();
+		});
+		const removeButton = doc.createElement("button");
+		removeButton.type = "button";
+		removeButton.className = "pp-color-tier-remove";
+		removeButton.textContent = "×";
+		const removeLabel = i18n.t("favoriteColorRemoveTier");
+		removeButton.title = removeLabel;
+		removeButton.setAttribute("aria-label", removeLabel);
+		removeButton.addEventListener("click", () => {
+			const index = state.tiers.indexOf(tier);
+			if (index !== -1) state.tiers.splice(index, 1);
+			tierRow.remove();
+			emit();
+		});
+		tierRow.append(colorInput, op, maxInput);
+		if (field.unit) {
+			const unitEl = doc.createElement("span");
+			unitEl.className = "pp-settings-unit";
+			unitEl.textContent = i18n.t(field.unit);
+			tierRow.append(unitEl);
+		}
+		tierRow.append(removeButton);
+		list.append(tierRow);
+		if (focusMax) maxInput.focus();
+	}
+	overflowColorInput.addEventListener("input", () => {
+		state.overflowColor = overflowColorInput.value.toLowerCase();
+		emit();
+	});
+	addButton.addEventListener("click", () => {
+		const last = state.tiers[state.tiers.length - 1];
+		const lastNum = last !== void 0 ? Number(String(last.max).trim()) : NaN;
+		const tier = {
+			max: Number.isInteger(lastNum) && lastNum >= 0 ? lastNum > 0 ? lastNum * 2 : 100 : 1e3,
+			color: NEW_TIER_COLORS[state.tiers.length % NEW_TIER_COLORS.length]
+		};
+		state.tiers.push(tier);
+		appendTierRow(tier, true);
+		emit();
+	});
+	registerTranslation(updateRowTranslations);
+	return {
+		element: container,
+		write(value) {
+			state = normalizeDraftColorTiers(value, field.defaultValue);
+			list.replaceChildren();
+			for (const tier of state.tiers) appendTierRow(tier);
+			overflowColorInput.value = state.overflowColor;
+		}
+	};
+}
+function createScalarFieldInput(doc, field, translate, registerTranslation, i18n) {
+	switch (field.kind) {
+		case "select": return createSelectControl(doc, field, translate);
+		case "boolean": return createBooleanControl(doc);
+		case "text": return createTextControl(doc, field, registerTranslation, i18n);
+		case "number": return createNumberControl(doc, field, registerTranslation, i18n);
+	}
+}
+function renderSettingFieldRow({ doc, root, field, i18n, translate, registerTranslation, getSession, onClearStatus, onSyncAdvancedState }) {
+	const row = doc.createElement("div");
+	row.className = "pp-settings-field";
+	row.dataset.control = field.kind;
+	row.dataset.settingKey = field.key;
+	const mainRow = doc.createElement("div");
+	mainRow.className = "pp-settings-row";
+	const label = doc.createElement("label");
+	label.className = "pp-settings-label";
+	registerTranslation(() => {
+		label.textContent = formatFieldLabel(field, i18n);
+	});
+	let colorTiersEditor;
+	let input;
+	if (field.kind === "color-tiers") {
+		colorTiersEditor = createColorTiersEditor(doc, field, registerTranslation, i18n, (next) => {
+			getSession()?.set(field.key, next);
+			clearError();
+			onClearStatus();
+			syncRowState();
+		});
+		input = colorTiersEditor.element;
+	} else input = createScalarFieldInput(doc, field, translate, registerTranslation, i18n);
+	input.id = "pp-setting-" + field.key;
+	if (field.kind !== "color-tiers") label.htmlFor = input.id;
+	const control = doc.createElement("div");
+	control.className = "pp-settings-control";
+	if (field.kind !== "color-tiers") {
+		control.append(input);
+		if (field.kind === "number" && field.unit) {
+			const unitEl = doc.createElement("span");
+			unitEl.className = "pp-settings-unit";
+			translate(unitEl, field.unit);
+			control.append(unitEl);
+		}
+	}
+	let descEl;
+	if (field.description) {
+		descEl = doc.createElement("div");
+		descEl.id = input.id + "-desc";
+		descEl.className = "pp-settings-desc";
+		translate(descEl, field.description);
+	}
+	const error = doc.createElement("div");
+	error.id = input.id + "-error";
+	error.className = "pp-settings-error";
+	error.hidden = true;
+	const baseDescribedBy = descEl?.id;
+	if (baseDescribedBy) input.setAttribute("aria-describedby", baseDescribedBy);
+	const entry = {
+		field,
+		input,
+		error,
+		errorCode: void 0,
+		syncInput,
+		refreshError() {
+			if (!entry.errorCode) return;
+			error.textContent = formatFieldError(field, entry.errorCode, i18n);
+		}
+	};
+	function clearError() {
+		entry.errorCode = void 0;
+		error.hidden = true;
+		error.textContent = "";
+		input.removeAttribute("aria-invalid");
+		if (baseDescribedBy) input.setAttribute("aria-describedby", baseDescribedBy);
+		else input.removeAttribute("aria-describedby");
+	}
+	function syncRowState() {
+		const session = getSession();
+		if (!session) return;
+		const dirty = session.dirty(field.key);
+		const isDefault = session.isDefault(field.key);
+		if (dirty) row.dataset.modified = "true";
+		else row.removeAttribute("data-modified");
+		restore.hidden = isDefault;
+		undo.hidden = !dirty;
+		undo.disabled = !dirty;
+		onSyncAdvancedState();
+	}
+	function syncInput() {
+		const session = getSession();
+		if (!session) return;
+		if (colorTiersEditor) colorTiersEditor.write(session.get(field.key));
+		else writeControlValue(field, input, session.get(field.key));
+		syncRowState();
+	}
+	function iconButton(key, ariaLabelKey, icon, action) {
+		const node = doc.createElement("button");
+		node.type = "button";
+		node.className = "pp-settings-icon-btn";
+		node.innerHTML = icon;
+		registerTranslation(() => {
+			node.title = i18n.t(key);
+			node.setAttribute("aria-label", i18n.format(ariaLabelKey, formatFieldLabel(field, i18n)));
+		});
+		node.addEventListener("click", action);
+		return node;
+	}
+	const restore = iconButton("restore", "restoreField", restoreDefaultIcon, () => {
+		const wasFocused = root.activeElement === restore;
+		getSession()?.restore(field.key);
+		clearError();
+		onClearStatus();
+		syncInput();
+		if (wasFocused && restore.hidden) input.focus();
+	});
+	const undo = iconButton("undo", "undoField", undoIcon, () => {
+		const wasFocused = root.activeElement === undo;
+		getSession()?.undo(field.key);
+		clearError();
+		onClearStatus();
+		syncInput();
+		if (wasFocused && undo.hidden) input.focus();
+	});
+	undo.classList.add("pp-settings-revert-one");
+	control.prepend(restore, undo);
+	if (field.kind !== "color-tiers") {
+		const scalarInput = input;
+		const onChange = () => {
+			getSession()?.set(field.key, readControlValue(field, scalarInput, i18n));
+			clearError();
+			onClearStatus();
+			syncRowState();
+		};
+		scalarInput.addEventListener("input", onChange);
+		if (field.kind === "select" || field.kind === "boolean") scalarInput.addEventListener("change", onChange);
+	}
+	mainRow.append(label, control);
+	row.append(mainRow);
+	if (descEl) row.append(descEl);
+	if (colorTiersEditor) row.append(colorTiersEditor.element);
+	row.append(error);
+	return {
+		row,
+		entry,
+		syncInput,
+		syncFromRemote() {
+			if (!(root.activeElement === input || root.activeElement !== null && input.contains(root.activeElement)) || !getSession()?.dirty(field.key)) syncInput();
+			else syncRowState();
+		}
+	};
+}
+
+// ../../packages/core/src/settings/styles.ts
+const settingsPanelCss = `
   #pp-settings-panel {
     --pp-settings-bg: #fff;
     --pp-settings-fg: #222;
@@ -722,6 +1217,75 @@ const css = `
     flex: 1;
     min-width: 0;
     cursor: pointer;
+  }
+  #pp-settings-panel .pp-color-tiers {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 4px;
+    outline: none;
+  }
+  #pp-settings-panel .pp-color-tiers-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  #pp-settings-panel .pp-color-tier-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  #pp-settings-panel .pp-color-input {
+    width: 28px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid var(--pp-settings-border);
+    border-radius: 6px;
+    background: transparent;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  #pp-settings-panel .pp-color-tier-op {
+    color: var(--pp-settings-muted);
+    font-weight: 600;
+    width: 14px;
+    text-align: center;
+    flex-shrink: 0;
+  }
+  #pp-settings-panel .pp-color-tier-max {
+    width: 96px;
+    text-align: right;
+  }
+  #pp-settings-panel .pp-color-tier-remove {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    margin-left: auto;
+    color: var(--pp-settings-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    line-height: 1;
+  }
+  #pp-settings-panel .pp-color-tier-remove:hover {
+    color: var(--pp-settings-danger);
+    border-color: var(--pp-settings-danger);
+  }
+  #pp-settings-panel .pp-color-tier-overflow {
+    padding-top: 4px;
+    border-top: 1px dashed var(--pp-settings-border);
+  }
+  #pp-settings-panel .pp-color-tier-overflow-label {
+    color: var(--pp-settings-muted);
+    font-size: 12px;
+  }
+  #pp-settings-panel .pp-color-tier-add {
+    align-self: flex-start;
+    font-size: 12px;
+    padding: 3px 10px;
+    color: var(--pp-settings-action);
+    border-color: var(--pp-settings-accent-border);
   }
   #pp-settings-panel .pp-settings-control {
     display: inline-flex;
@@ -865,8 +1429,10 @@ const css = `
     }
   }
 `;
+
+// ../../packages/core/src/settings/panel.ts
 function mountSettingsPanel(host, store, i18n) {
-	addShadowStyle(host.root, css);
+	addShadowStyle(host.root, settingsPanelCss);
 	const doc = host.root.ownerDocument;
 	const form = doc.createElement("form");
 	form.id = "pp-settings-panel";
@@ -896,8 +1462,11 @@ function mountSettingsPanel(host, store, i18n) {
 	let session;
 	let opener = null;
 	let statusText;
+	function registerTranslation(updater) {
+		translations.push(updater);
+	}
 	function translate(node, key) {
-		translations.push(() => {
+		registerTranslation(() => {
 			node.textContent = i18n.t(key);
 		});
 	}
@@ -919,17 +1488,6 @@ function mountSettingsPanel(host, store, i18n) {
 		message.dataset.state = state;
 		message.textContent = text();
 		message.hidden = false;
-	}
-	function formatFieldError(field, code) {
-		if (field.kind === "number" && (code === "errMin" || code === "errMax")) {
-			const bound = code === "errMin" ? field.min ?? field.exclusiveMin : field.max;
-			if (bound !== void 0) {
-				const displayBound = field.scale ? Number((bound / field.scale).toPrecision(12)) : bound;
-				const formatted = field.unit ? `${displayBound} ${i18n.t(field.unit)}` : displayBound;
-				return i18n.format(code, formatted);
-			}
-		}
-		return i18n.t(code);
 	}
 	function close() {
 		if (session && store.fields.some(({ key }) => session.dirty(key)) && !doc.defaultView.confirm(i18n.t("confirmDiscard"))) return;
@@ -982,158 +1540,21 @@ function mountSettingsPanel(host, store, i18n) {
 			parent.append(section);
 			sections.set(sectionKey, section);
 		}
-		const row = doc.createElement("div");
-		row.className = "pp-settings-field";
-		row.dataset.control = field.kind;
-		row.dataset.settingKey = field.key;
-		const mainRow = doc.createElement("div");
-		mainRow.className = "pp-settings-row";
-		const label = doc.createElement("label");
-		label.className = "pp-settings-label";
-		const labelKey = field.label ?? field.key;
-		translate(label, labelKey);
-		const input = doc.createElement(field.kind === "select" ? "select" : "input");
-		input.id = "pp-setting-" + field.key;
-		label.htmlFor = input.id;
-		if (field.kind === "select" && input instanceof HTMLSelectElement) for (const choice of field.options) {
-			const option = doc.createElement("option");
-			option.value = choice.value;
-			translate(option, choice.label);
-			input.append(option);
-		}
-		else if (input instanceof HTMLInputElement && field.kind !== "select") {
-			if (field.kind === "boolean") input.type = "checkbox";
-			else if (field.kind === "text") {
-				input.type = "text";
-				if (field.placeholder) {
-					const placeholderKey = field.placeholder;
-					translations.push(() => {
-						input.placeholder = i18n.t(placeholderKey);
-					});
-				}
-			} else {
-				input.type = "text";
-				input.inputMode = field.integer ? "numeric" : "decimal";
-				if (field.placeholder) {
-					const placeholderKey = field.placeholder;
-					translations.push(() => {
-						input.placeholder = i18n.t(placeholderKey);
-					});
-				}
-			}
-		}
-		const control = doc.createElement("div");
-		control.className = "pp-settings-control";
-		control.append(input);
-		if (field.kind === "number" && field.unit) {
-			const unitEl = doc.createElement("span");
-			unitEl.className = "pp-settings-unit";
-			translate(unitEl, field.unit);
-			control.append(unitEl);
-		}
-		let descEl;
-		if (field.description) {
-			descEl = doc.createElement("div");
-			descEl.id = input.id + "-desc";
-			descEl.className = "pp-settings-desc";
-			translate(descEl, field.description);
-		}
-		const error = doc.createElement("div");
-		error.id = input.id + "-error";
-		error.className = "pp-settings-error";
-		error.hidden = true;
-		const baseDescribedBy = descEl?.id;
-		if (baseDescribedBy) input.setAttribute("aria-describedby", baseDescribedBy);
-		const entry = {
+		const rendered = renderSettingFieldRow({
+			doc,
+			root: host.root,
 			field,
-			input,
-			error,
-			errorCode: void 0,
-			syncInput,
-			refreshError() {
-				if (!entry.errorCode) return;
-				error.textContent = formatFieldError(field, entry.errorCode);
-			}
-		};
-		function clearError() {
-			entry.errorCode = void 0;
-			error.hidden = true;
-			error.textContent = "";
-			input.removeAttribute("aria-invalid");
-			if (baseDescribedBy) input.setAttribute("aria-describedby", baseDescribedBy);
-			else input.removeAttribute("aria-describedby");
-		}
-		function syncRowState() {
-			if (!session) return;
-			const dirty = session.dirty(field.key);
-			const isDefault = session.isDefault(field.key);
-			if (dirty) row.dataset.modified = "true";
-			else row.removeAttribute("data-modified");
-			restore.hidden = isDefault;
-			undo.hidden = !dirty;
-			undo.disabled = !dirty;
-			syncAdvancedState();
-		}
-		function syncInput() {
-			if (!session) return;
-			const value = session.get(field.key);
-			if (input instanceof HTMLInputElement && input.type === "checkbox") input.checked = value === true;
-			else input.value = String(formatSettingInput(field, value));
-			syncRowState();
-		}
-		function iconButton(key, label, icon, action) {
-			const node = doc.createElement("button");
-			node.type = "button";
-			node.className = "pp-settings-icon-btn";
-			node.innerHTML = icon;
-			translations.push(() => {
-				node.title = i18n.t(key);
-				node.setAttribute("aria-label", i18n.format(label, i18n.t(labelKey)));
-			});
-			node.addEventListener("click", action);
-			return node;
-		}
-		const restore = iconButton("restore", "restoreField", restoreDefaultIcon, () => {
-			const wasFocused = host.root.activeElement === restore;
-			session?.restore(field.key);
-			clearError();
-			clearStatus();
-			syncInput();
-			if (wasFocused && restore.hidden) input.focus();
+			i18n,
+			translate,
+			registerTranslation,
+			getSession: () => session,
+			onClearStatus: clearStatus,
+			onSyncAdvancedState: syncAdvancedState
 		});
-		const undo = iconButton("undo", "undoField", undoIcon, () => {
-			const wasFocused = host.root.activeElement === undo;
-			session?.undo(field.key);
-			clearError();
-			clearStatus();
-			syncInput();
-			if (wasFocused && undo.hidden) input.focus();
-		});
-		undo.classList.add("pp-settings-revert-one");
-		control.prepend(restore, undo);
-		const onChange = () => {
-			let value;
-			if (input instanceof HTMLInputElement && input.type === "checkbox") value = input.checked;
-			else if (field.kind === "number" && field.allowNullUnlimited) value = input.value.trim().toLowerCase() === i18n.t("unlimited").toLowerCase() ? null : input.value;
-			else value = input.value;
-			session?.set(field.key, value);
-			clearError();
-			clearStatus();
-			syncRowState();
-		};
-		input.addEventListener("input", onChange);
-		if (field.kind === "select" || field.kind === "boolean") input.addEventListener("change", onChange);
-		mainRow.append(label, control);
-		row.append(mainRow);
-		if (descEl) row.append(descEl);
-		row.append(error);
-		section.append(row);
-		controls.set(field.key, entry);
-		updateFields.push(syncInput);
-		rowUpdaters.push(() => {
-			if (!(host.root.activeElement === input) || !session?.dirty(field.key)) syncInput();
-			else syncRowState();
-		});
+		section.append(rendered.row);
+		controls.set(field.key, rendered.entry);
+		updateFields.push(rendered.syncInput);
+		rowUpdaters.push(rendered.syncFromRemote);
 	}
 	if (advancedBody.childElementCount) fields.append(advancedToggle, advancedBody);
 	const clearErrors = () => {
@@ -1186,7 +1607,7 @@ function mountSettingsPanel(host, store, i18n) {
 				const entry = controls.get(key);
 				if (!entry) continue;
 				entry.errorCode = code;
-				entry.error.textContent = formatFieldError(entry.field, code);
+				entry.error.textContent = formatFieldError(entry.field, code, i18n);
 				entry.error.hidden = false;
 				entry.input.setAttribute("aria-invalid", "true");
 				const ids = entry.field.description ? `${entry.input.id}-desc ${entry.error.id}` : entry.error.id;
@@ -1194,7 +1615,7 @@ function mountSettingsPanel(host, store, i18n) {
 				if (entry.field.section === "advanced") expandAdvanced(true);
 				if (!firstError) {
 					firstError = entry.input;
-					showStatus("error", () => i18n.format("validationFailed", i18n.t(entry.field.label ?? key), formatFieldError(entry.field, code)));
+					showStatus("error", () => i18n.format("validationFailed", formatFieldLabel(entry.field, i18n), formatFieldError(entry.field, code, i18n)));
 				}
 			}
 			fields.inert = false;
@@ -1257,13 +1678,7 @@ function requestBlob(url, policy, onProgress) {
 	};
 }
 
-// ../../packages/core/src/downloads/manager.ts
-function readNumber(value, fallback) {
-	const resolved = typeof value === "function" ? value() : value;
-	return typeof resolved === "number" && Number.isFinite(resolved) ? resolved : fallback;
-}
-const downloadConcurrency = 5;
-const lockPollMs = 1e3;
+// ../../packages/core/src/downloads/store.ts
 function isFinished(status) {
 	return status === "completed" || status === "sent";
 }
@@ -1273,6 +1688,97 @@ function isRetryable(record) {
 function canRetry(record) {
 	return !record.generated && (isRetryable(record) || record.status === "sent");
 }
+function resolveRecordStatus(record, locked = false) {
+	return record.status === "downloading" && !locked ? {
+		...record,
+		status: "interrupted"
+	} : record;
+}
+const defaultLockPollMs = 1e3;
+function createDownloadStore(options) {
+	const scope = options.namespace + "." + (options.origin ?? location.origin);
+	const prefix = scope + ".download.";
+	const changed = scope + ".downloads.changed";
+	const lockPollMs = options.lockPollMs ?? defaultLockPollMs;
+	const isLocalPending = options.isLocalPending ?? (() => false);
+	const listeners = /* @__PURE__ */ new Set();
+	let expiry;
+	let updateId = 0;
+	const recordKey = (id) => prefix + id;
+	const read = (id) => {
+		const key = recordKey(id);
+		return GM_getValues([key])[key];
+	};
+	async function records() {
+		const keys = GM_listValues().filter((key) => key.startsWith(prefix));
+		if (!keys.length) return [];
+		const snapshot = Object.values(GM_getValues(keys)).filter((record) => record !== void 0);
+		const held = snapshot.some((record) => record.status === "downloading") ? new Set((await navigator.locks.query()).held?.map(({ name }) => name)) : void 0;
+		return snapshot.map((record) => resolveRecordStatus(record, held?.has(recordKey(record.id)))).sort((a, b) => b.createdAt - a.createdAt);
+	}
+	async function refresh() {
+		const id = ++updateId;
+		clearTimeout(expiry);
+		if (!listeners.size) return;
+		const snapshot = await records();
+		if (id !== updateId || !listeners.size) return;
+		if (snapshot.some((record) => record.status === "downloading" && !isLocalPending(record.id))) expiry = setTimeout(refresh, lockPollMs);
+		for (const listener of listeners) listener(snapshot);
+	}
+	function write(record) {
+		GM_setValues({
+			[recordKey(record.id)]: { ...record },
+			[changed]: crypto.randomUUID()
+		});
+		refresh();
+	}
+	function withRecordLock(id, run) {
+		return navigator.locks.request(recordKey(id), { ifAvailable: true }, (lock) => {
+			if (!lock) return void 0;
+			return run(read(id));
+		});
+	}
+	async function forget(snapshot) {
+		if ((await Promise.all(snapshot.map((record) => navigator.locks.request(recordKey(record.id), { ifAvailable: true }, (lock) => {
+			if (!lock) return false;
+			const stored = read(record.id);
+			if (!stored || stored.attempt !== record.attempt || resolveRecordStatus(stored).status !== record.status) return false;
+			GM_deleteValues([recordKey(record.id)]);
+			return true;
+		})))).includes(true)) {
+			GM_setValues({ [changed]: crypto.randomUUID() });
+			refresh();
+		}
+	}
+	async function trimHistory(completedLimit, retryableLimit) {
+		const snapshot = await records();
+		const excess = [...snapshot.filter((record) => !isLocalPending(record.id)).filter((record) => isFinished(record.status)).slice(completedLimit), ...snapshot.filter((record) => !isLocalPending(record.id)).filter((record) => record.status !== "downloading" && !isFinished(record.status)).slice(retryableLimit)];
+		if (excess.length) await forget(excess);
+	}
+	GM_addValueChangeListener(changed, (_key, _old, _new, remote) => {
+		if (remote) refresh();
+	});
+	return {
+		recordKey,
+		read,
+		records,
+		refresh,
+		write,
+		withRecordLock,
+		forget,
+		trimHistory,
+		subscribe(listener) {
+			listeners.add(listener);
+			refresh();
+			return () => {
+				listeners.delete(listener);
+				if (!listeners.size) clearTimeout(expiry);
+			};
+		}
+	};
+}
+
+// ../../packages/core/src/downloads/transport.ts
 function isImageBlob(blob) {
 	return blob instanceof Blob && (!blob.type || blob.type.startsWith("image/") || blob.type === "application/octet-stream");
 }
@@ -1370,6 +1876,13 @@ async function saveDownloadBlob({ blob, filename, directory, signal, onDirectory
 	}
 	return "sent";
 }
+
+// ../../packages/core/src/downloads/manager.ts
+function readNumber(value, fallback) {
+	const resolved = typeof value === "function" ? value() : value;
+	return typeof resolved === "number" && Number.isFinite(resolved) ? resolved : fallback;
+}
+const downloadConcurrency = 5;
 async function saveOriginal(blob, record, signal, onDirectoryFallback) {
 	return saveDownloadBlob({
 		blob,
@@ -1380,60 +1893,24 @@ async function saveOriginal(blob, record, signal, onDirectoryFallback) {
 	});
 }
 function createDownloadManager(options) {
-	const scope = options.namespace + "." + location.origin;
-	const prefix = scope + ".download.";
-	const changed = scope + ".downloads.changed";
 	const getStallTimeoutMs = () => Math.max(1, readNumber(options.stallTimeoutMs, 3e4));
 	const getProgressPersistMs = () => Math.max(0, readNumber(options.progressPersistMs, 250));
 	const getCompletedLimit = () => Math.max(0, Math.floor(readNumber(options.completedLimit, 200)));
 	const getRetryableLimit = () => Math.max(0, Math.floor(readNumber(options.retryableLimit, 200)));
 	const active = /* @__PURE__ */ new Map();
-	const listeners = /* @__PURE__ */ new Set();
-	let expiry;
-	let updateId = 0;
 	let running = 0;
 	const waiting = [];
 	const pending = /* @__PURE__ */ new Set();
+	const store = createDownloadStore({
+		namespace: options.namespace,
+		isLocalPending: (id) => pending.has(id)
+	});
+	const trimHistory = () => store.trimHistory(getCompletedLimit(), getRetryableLimit());
 	function releaseSlot() {
 		const next = waiting.shift();
 		if (next) next.grant(releaseSlot);
 		else running -= 1;
 	}
-	const recordKey = (id) => prefix + id;
-	const read = (id) => {
-		const key = recordKey(id);
-		return GM_getValues([key])[key];
-	};
-	const withStatus = (record, locked = false) => record.status === "downloading" && !locked ? {
-		...record,
-		status: "interrupted"
-	} : record;
-	async function records() {
-		const keys = GM_listValues().filter((key) => key.startsWith(prefix));
-		if (!keys.length) return [];
-		const snapshot = Object.values(GM_getValues(keys)).filter((record) => record !== void 0);
-		const held = snapshot.some((record) => record.status === "downloading") ? new Set((await navigator.locks.query()).held?.map(({ name }) => name)) : void 0;
-		return snapshot.map((record) => withStatus(record, held?.has(recordKey(record.id)))).sort((a, b) => b.createdAt - a.createdAt);
-	}
-	async function update() {
-		const id = ++updateId;
-		clearTimeout(expiry);
-		if (!listeners.size) return;
-		const snapshot = await records();
-		if (id !== updateId || !listeners.size) return;
-		if (snapshot.some((record) => record.status === "downloading" && !pending.has(record.id))) expiry = setTimeout(update, lockPollMs);
-		for (const listener of listeners) listener(snapshot);
-	}
-	function write(record) {
-		GM_setValues({
-			[recordKey(record.id)]: { ...record },
-			[changed]: crypto.randomUUID()
-		});
-		update();
-	}
-	GM_addValueChangeListener(changed, (_key, _old, _new, remote) => {
-		if (remote) update();
-	});
 	async function transfer(record, resolveDirectory, progress, load) {
 		let release;
 		try {
@@ -1456,21 +1933,21 @@ function createDownloadManager(options) {
 					active.delete(record.id);
 					const index = waiting.indexOf(waiter);
 					if (index >= 0) waiting.splice(index, 1);
-					const owned = read(record.id)?.attempt === record.attempt;
+					const owned = store.read(record.id)?.attempt === record.attempt;
 					if (owned) {
 						const result = {
 							...record,
 							status,
 							error
 						};
-						write(result);
+						store.write(result);
 						progress?.(result);
 					}
 					queuedResult = owned ? status : "interrupted";
 					resolveWait();
 				};
 				active.set(record.id, stopQueued);
-				write(record);
+				store.write(record);
 				progress?.({ ...record });
 				trimHistory();
 				await wait;
@@ -1489,7 +1966,7 @@ function createDownloadManager(options) {
 			let persisted = Date.now();
 			const loadSignal = new AbortController();
 			const saveSignal = new AbortController();
-			const owns = () => active.get(record.id) === stop && read(record.id)?.attempt === record.attempt;
+			const owns = () => active.get(record.id) === stop && store.read(record.id)?.attempt === record.attempt;
 			function finish(status, error) {
 				if (active.get(record.id) !== stop) return;
 				clearTimeout(timer);
@@ -1504,7 +1981,7 @@ function createDownloadManager(options) {
 							completedAt: isFinished(status) ? Date.now() : record.completedAt
 						};
 						if (isFinished(status)) delete result.progress;
-						write(result);
+						store.write(result);
 						progress?.(result);
 					}
 				} finally {
@@ -1530,7 +2007,7 @@ function createDownloadManager(options) {
 					record.total = null;
 					resetTimer();
 					persisted = Date.now();
-					write(record);
+					store.write(record);
 					progress?.({ ...record });
 					return;
 				}
@@ -1544,13 +2021,13 @@ function createDownloadManager(options) {
 				resetTimer();
 				if (now - persisted >= getProgressPersistMs()) {
 					persisted = now;
-					write(record);
+					store.write(record);
 				}
 				progress?.({ ...record });
 			}
 			active.set(record.id, stop);
 			try {
-				write(record);
+				store.write(record);
 				progress?.({ ...record });
 				trimHistory();
 				resetTimer();
@@ -1566,7 +2043,7 @@ function createDownloadManager(options) {
 					const directory = record.directory ?? resolveDirectory?.();
 					if (directory) {
 						record.directory = directory;
-						write(record);
+						store.write(record);
 					}
 					finish(await saveOriginal(blob, record, saveSignal.signal, options.onDirectoryFallback));
 				}).catch((error) => finish("failed", error instanceof TampermonkeyDownloadError && error.reason === "timeout" ? "timeout" : "request"));
@@ -1574,23 +2051,6 @@ function createDownloadManager(options) {
 				finish("failed", "request");
 			}
 		});
-	}
-	async function forget(snapshot) {
-		if ((await Promise.all(snapshot.map((record) => navigator.locks.request(recordKey(record.id), { ifAvailable: true }, (lock) => {
-			if (!lock) return false;
-			const stored = read(record.id);
-			if (!stored || stored.attempt !== record.attempt || withStatus(stored).status !== record.status) return false;
-			GM_deleteValues([recordKey(record.id)]);
-			return true;
-		})))).includes(true)) {
-			GM_setValues({ [changed]: crypto.randomUUID() });
-			update();
-		}
-	}
-	async function trimHistory() {
-		const snapshot = await records();
-		const excess = [...snapshot.filter((record) => !pending.has(record.id)).filter((record) => isFinished(record.status)).slice(getCompletedLimit()), ...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status !== "downloading" && !isFinished(record.status)).slice(getRetryableLimit())];
-		if (excess.length) await forget(excess);
 	}
 	/** 依次尝试原始地址，成功后改用实际成功的地址与文件名。 */
 	async function loadOriginal(record, report, signal) {
@@ -1625,10 +2085,8 @@ function createDownloadManager(options) {
 		throw new Error("No download sources available");
 	}
 	async function start(id, input, progress) {
-		const result = await navigator.locks.request(recordKey(id), { ifAvailable: true }, (lock) => {
-			if (!lock) return;
-			const stored = read(id);
-			const previous = stored && withStatus(stored);
+		const result = await store.withRecordLock(id, (stored) => {
+			const previous = stored && resolveRecordStatus(stored);
 			if (previous?.status === "downloading" || !input && (!previous || !canRetry(previous))) return;
 			const photo = input ?? previous;
 			const resolveDirectory = input?.resolveDirectory;
@@ -1657,10 +2115,8 @@ function createDownloadManager(options) {
 	}
 	async function startGenerated(input, onProgress) {
 		const id = JSON.stringify(["generated", input.filename]);
-		const result = await navigator.locks.request(recordKey(id), { ifAvailable: true }, (lock) => {
-			if (!lock) return;
-			const stored = read(id);
-			if (stored && withStatus(stored).status === "downloading") return;
+		const result = await store.withRecordLock(id, (stored) => {
+			if (stored && resolveRecordStatus(stored).status === "downloading") return;
 			const now = Date.now();
 			pending.add(id);
 			return transfer({
@@ -1690,9 +2146,9 @@ function createDownloadManager(options) {
 	window.addEventListener("pagehide", (event) => {
 		if (!event.persisted) for (const stop of [...active.values()]) stop("interrupted");
 	});
-	window.addEventListener("pageshow", update);
+	window.addEventListener("pageshow", store.refresh);
 	return {
-		records,
+		records: store.records,
 		start(input, progress) {
 			return start(JSON.stringify([
 				input.url,
@@ -1707,20 +2163,13 @@ function createDownloadManager(options) {
 		isLocal: (id) => active.has(id),
 		cancel: (id) => active.get(id)?.("cancelled"),
 		async remove(group, id) {
-			return forget((await records()).filter((record) => (!id || record.id === id) && (group === "completed" ? isFinished(record.status) : isRetryable(record))));
+			return store.forget((await store.records()).filter((record) => (!id || record.id === id) && (group === "completed" ? isFinished(record.status) : isRetryable(record))));
 		},
 		async removeRecord(id) {
-			return forget((await records()).filter((record) => record.id === id));
+			return store.forget((await store.records()).filter((record) => record.id === id));
 		},
 		resolveRecordLink: options.resolveRecordLink,
-		subscribe(listener) {
-			listeners.add(listener);
-			update();
-			return () => {
-				listeners.delete(listener);
-				if (!listeners.size) clearTimeout(expiry);
-			};
-		}
+		subscribe: store.subscribe
 	};
 }
 
@@ -2179,14 +2628,25 @@ var de_default$1 = {
 	downloadNoticeMs: "Anzeigedauer der Download-Meldung",
 	favorite: "Favorit",
 	showFavoriteCount: "Favoritenzahl anzeigen",
+	favoriteColorTiers: "Badge-Farbstufen (%1)",
+	favoriteColorTiersDesc: "Abgleich vom kleinsten zum größten Schwellenwert (≤); darüber gilt die Farbe für höhere Werte.",
+	favoriteColorAddTier: "Stufe hinzufügen",
+	favoriteColorRemoveTier: "Stufe entfernen",
+	favoriteColorOverflow: "Über allen Schwellenwerten",
+	favoriteColorThreshold: "Schwellenwert (≤)",
+	favoriteColorPicker: "Badge-Farbe",
+	autoFavoriteOnDownload: "Beim Original-Download automatisch favorisieren",
 	tags: "Tags",
 	hideFavorited: "Favoriten ausblenden",
 	downloads: "Downloads",
 	download: "Original herunterladen",
+	downloadTooltip: "Original herunterladen (Strg+D, angeheftet D)",
 	backToTop: "Nach oben",
 	previous: "Vorheriges Bild",
 	next: "Nächstes Bild",
 	close: "Schließen",
+	fullscreen: "Vollbild (Umschalten mit Shift)",
+	exitFullscreen: "Vollbild beenden (Umschalten mit Shift)",
 	save: "Speichern",
 	saved: "Einstellungen gespeichert.",
 	restore: "Standard",
@@ -2201,6 +2661,8 @@ var de_default$1 = {
 	errNonNegative: "Muss mindestens 0 sein.",
 	errMin: "Muss mindestens %1 betragen.",
 	errMax: "Darf höchstens %1 betragen.",
+	errColor: "Bitte eine gültige Farbe wählen.",
+	errThresholdOrder: "Muss größer als der vorherige Schwellenwert sein.",
 	errOption: "Gültige Option wählen.",
 	saveFailed: "Einstellungen konnten nicht gespeichert werden.",
 	loading: "Wird geladen…",
@@ -2256,14 +2718,25 @@ var en_default$1 = {
 	downloadNoticeMs: "Download message duration",
 	favorite: "Favorite",
 	showFavoriteCount: "Show favorite count",
+	favoriteColorTiers: "%1 badge colors",
+	favoriteColorTiersDesc: "Match counts from lowest to highest threshold (≤); higher counts use the overflow color.",
+	favoriteColorAddTier: "Add tier",
+	favoriteColorRemoveTier: "Remove tier",
+	favoriteColorOverflow: "Above all thresholds",
+	favoriteColorThreshold: "Threshold (≤)",
+	favoriteColorPicker: "Badge color",
+	autoFavoriteOnDownload: "Auto-favorite on original download",
 	tags: "Tags",
 	hideFavorited: "Hide favorites",
 	downloads: "Downloads",
 	download: "Download original",
+	downloadTooltip: "Download original (Ctrl+D, or D when pinned)",
 	backToTop: "Back to top",
 	previous: "Previous image",
 	next: "Next image",
 	close: "Close",
+	fullscreen: "Fullscreen (Shift to toggle)",
+	exitFullscreen: "Exit fullscreen (Shift to toggle)",
 	save: "Save",
 	saved: "Settings saved.",
 	restore: "Restore default",
@@ -2278,6 +2751,8 @@ var en_default$1 = {
 	errNonNegative: "Must be 0 or greater.",
 	errMin: "Must be at least %1.",
 	errMax: "Must be at most %1.",
+	errColor: "Choose a valid hex color.",
+	errThresholdOrder: "Must be greater than the previous threshold.",
 	errOption: "Choose a valid option.",
 	saveFailed: "Settings could not be saved.",
 	loading: "Loading…",
@@ -2333,14 +2808,25 @@ var fr_default$1 = {
 	downloadNoticeMs: "Durée du message de téléchargement",
 	favorite: "Favori",
 	showFavoriteCount: "Afficher le nombre de favoris",
+	favoriteColorTiers: "Couleurs du badge (%1)",
+	favoriteColorTiersDesc: "Applique la couleur du plus petit au plus grand seuil (≤) ; au-delà, utilise la couleur supérieure.",
+	favoriteColorAddTier: "Ajouter un niveau",
+	favoriteColorRemoveTier: "Supprimer le niveau",
+	favoriteColorOverflow: "Au-dessus de tous les seuils",
+	favoriteColorThreshold: "Seuil (≤)",
+	favoriteColorPicker: "Couleur du badge",
+	autoFavoriteOnDownload: "Ajouter aux favoris lors du téléchargement de l'original",
 	tags: "Tags",
 	hideFavorited: "Masquer les favoris",
 	downloads: "Téléchargements",
 	download: "Télécharger l'original",
+	downloadTooltip: "Télécharger l'original (Ctrl+D, ou D si épinglé)",
 	backToTop: "Haut de page",
 	previous: "Image précédente",
 	next: "Image suivante",
 	close: "Fermer",
+	fullscreen: "Plein écran (Shift pour basculer)",
+	exitFullscreen: "Quitter le plein écran (Shift pour basculer)",
 	save: "Enregistrer",
 	saved: "Paramètres enregistrés.",
 	restore: "Par défaut",
@@ -2355,6 +2841,8 @@ var fr_default$1 = {
 	errNonNegative: "Doit être supérieur ou égal à 0.",
 	errMin: "Doit être d'au moins %1.",
 	errMax: "Doit être d'au plus %1.",
+	errColor: "Choisissez une couleur valide.",
+	errThresholdOrder: "Doit être supérieur au seuil précédent.",
 	errOption: "Choisissez une option valide.",
 	saveFailed: "Impossible d'enregistrer les paramètres.",
 	loading: "Chargement…",
@@ -2410,14 +2898,25 @@ var ja_default$1 = {
 	downloadNoticeMs: "ダウンロード通知の表示時間",
 	favorite: "お気に入り",
 	showFavoriteCount: "お気に入り数を表示",
+	favoriteColorTiers: "%1バッジの色設定",
+	favoriteColorTiersDesc: "しきい値が低い順に一致（≤）し、すべての上限を超えると超過時の色を使います。",
+	favoriteColorAddTier: "段階を追加",
+	favoriteColorRemoveTier: "段階を削除",
+	favoriteColorOverflow: "すべてのしきい値超",
+	favoriteColorThreshold: "しきい値（≤）",
+	favoriteColorPicker: "バッジの色",
+	autoFavoriteOnDownload: "オリジナル保存時に自動でお気に入り",
 	tags: "タグ",
 	hideFavorited: "お気に入りを非表示",
 	downloads: "ダウンロード",
 	download: "オリジナルをダウンロード",
+	downloadTooltip: "オリジナルをダウンロード（Ctrl+D、ピン留め時は D）",
 	backToTop: "トップへ戻る",
 	previous: "前の画像",
 	next: "次の画像",
 	close: "閉じる",
+	fullscreen: "全画面表示（Shift で切替）",
+	exitFullscreen: "全画面表示を終了（Shift で切替）",
 	save: "保存",
 	saved: "設定を保存しました。",
 	restore: "初期値に戻す",
@@ -2432,6 +2931,8 @@ var ja_default$1 = {
 	errNonNegative: "0 以上の値を入力してください。",
 	errMin: "%1 以上にしてください。",
 	errMax: "%1 以下にしてください。",
+	errColor: "有効な色を選択してください。",
+	errThresholdOrder: "前の段階のしきい値より大きくしてください。",
 	errOption: "有効な項目を選択してください。",
 	saveFailed: "設定を保存できませんでした。",
 	loading: "読み込み中…",
@@ -2487,14 +2988,25 @@ var ko_default$1 = {
 	downloadNoticeMs: "다운로드 알림 표시 시간",
 	favorite: "즐겨찾기",
 	showFavoriteCount: "즐겨찾기 수 표시",
+	favoriteColorTiers: "%1 배지 색상 단계",
+	favoriteColorTiersDesc: "낮은 기준값부터 차례로 일치(≤)하며 모든 기준을 초과하면 초과 색상을 사용합니다.",
+	favoriteColorAddTier: "단계 추가",
+	favoriteColorRemoveTier: "단계 삭제",
+	favoriteColorOverflow: "모든 기준 초과",
+	favoriteColorThreshold: "기준값 (≤)",
+	favoriteColorPicker: "배지 색상",
+	autoFavoriteOnDownload: "원본 다운로드 시 자동 즐겨찾기",
 	tags: "태그",
 	hideFavorited: "즐겨찾기 숨기기",
 	downloads: "다운로드",
 	download: "원본 다운로드",
+	downloadTooltip: "원본 다운로드 (Ctrl+D, 고정 시 D)",
 	backToTop: "맨 위로",
 	previous: "이전 이미지",
 	next: "다음 이미지",
 	close: "닫기",
+	fullscreen: "전체 화면 (Shift로 전환)",
+	exitFullscreen: "전체 화면 종료 (Shift로 전환)",
 	save: "저장",
 	saved: "설정을 저장했습니다.",
 	restore: "기본값으로 되돌리기",
@@ -2509,6 +3021,8 @@ var ko_default$1 = {
 	errNonNegative: "0 이상이어야 합니다.",
 	errMin: "%1 이상이어야 합니다.",
 	errMax: "%1 이하여야 합니다.",
+	errColor: "올바른 색상을 선택하세요.",
+	errThresholdOrder: "이전 단계 기준값보다 커야 합니다.",
 	errOption: "올바른 옵션을 선택해 주세요.",
 	saveFailed: "설정을 저장하지 못했습니다.",
 	loading: "불러오는 중…",
@@ -2564,14 +3078,25 @@ var ru_default$1 = {
 	downloadNoticeMs: "Длительность уведомления о загрузке",
 	favorite: "Избранное",
 	showFavoriteCount: "Показывать число добавлений в избранное",
+	favoriteColorTiers: "Цвета значка (%1)",
+	favoriteColorTiersDesc: "Сравнение по порогам по возрастанию (≤); выше всех порогов используется отдельный цвет.",
+	favoriteColorAddTier: "Добавить уровень",
+	favoriteColorRemoveTier: "Удалить уровень",
+	favoriteColorOverflow: "Выше всех порогов",
+	favoriteColorThreshold: "Порог (≤)",
+	favoriteColorPicker: "Цвет значка",
+	autoFavoriteOnDownload: "Автоматически добавлять в избранное при скачивании оригинала",
 	tags: "Теги",
 	hideFavorited: "Скрыть избранное",
 	downloads: "Загрузки",
 	download: "Скачать оригинал",
+	downloadTooltip: "Скачать оригинал (Ctrl+D или D при закреплении)",
 	backToTop: "Наверх",
 	previous: "Предыдущее изображение",
 	next: "Следующее изображение",
 	close: "Закрыть",
+	fullscreen: "Полноэкранный режим (Shift для переключения)",
+	exitFullscreen: "Выйти из полноэкранного режима (Shift для переключения)",
 	save: "Сохранить",
 	saved: "Настройки сохранены.",
 	restore: "По умолчанию",
@@ -2586,6 +3111,8 @@ var ru_default$1 = {
 	errNonNegative: "Не может быть меньше 0.",
 	errMin: "Не может быть меньше %1.",
 	errMax: "Не может быть больше %1.",
+	errColor: "Выберите корректный цвет.",
+	errThresholdOrder: "Значение должно быть больше предыдущего порога.",
 	errOption: "Выберите допустимый вариант.",
 	saveFailed: "Не удалось сохранить настройки.",
 	loading: "Загрузка…",
@@ -2641,14 +3168,25 @@ var zh_cn_default = {
 	downloadNoticeMs: "下载提示时长",
 	favorite: "收藏",
 	showFavoriteCount: "显示收藏数",
+	favoriteColorTiers: "%1徽章颜色层级",
+	favoriteColorTiersDesc: "按阈值从小到大匹配（≤）；高于所有阈值时使用最高档颜色。",
+	favoriteColorAddTier: "添加层级",
+	favoriteColorRemoveTier: "删除层级",
+	favoriteColorOverflow: "高于所有阈值",
+	favoriteColorThreshold: "阈值（≤）",
+	favoriteColorPicker: "徽章颜色",
+	autoFavoriteOnDownload: "下载原图时自动收藏",
 	tags: "标签",
 	hideFavorited: "过滤已收藏",
 	downloads: "下载管理",
 	download: "原图",
+	downloadTooltip: "下载原图（Ctrl+D，单手模式按 D）",
 	backToTop: "回到顶部",
 	previous: "上一张",
 	next: "下一张",
 	close: "关闭",
+	fullscreen: "全屏（按 Shift 切换）",
+	exitFullscreen: "退出全屏（按 Shift 切换）",
 	save: "保存",
 	saved: "设置已保存。",
 	restore: "恢复默认",
@@ -2663,6 +3201,8 @@ var zh_cn_default = {
 	errNonNegative: "不能小于 0。",
 	errMin: "不能小于 %1。",
 	errMax: "不能大于 %1。",
+	errColor: "请选择有效的颜色。",
+	errThresholdOrder: "必须大于上一档阈值。",
 	errOption: "请选择有效的选项。",
 	saveFailed: "设置保存失败。",
 	loading: "正在加载…",
@@ -2718,14 +3258,25 @@ var zh_tw_default$1 = {
 	downloadNoticeMs: "下載提示時長",
 	favorite: "收藏",
 	showFavoriteCount: "顯示收藏數",
+	favoriteColorTiers: "%1徽章顏色層級",
+	favoriteColorTiersDesc: "按閾值由小到大比對（≤）；高於所有閾值時使用最高檔顏色。",
+	favoriteColorAddTier: "新增層級",
+	favoriteColorRemoveTier: "刪除層級",
+	favoriteColorOverflow: "高於所有閾值",
+	favoriteColorThreshold: "閾值（≤）",
+	favoriteColorPicker: "徽章顏色",
+	autoFavoriteOnDownload: "下載原圖時自動收藏",
 	tags: "標籤",
 	hideFavorited: "隱藏已收藏",
 	downloads: "下載",
 	download: "下載原圖",
+	downloadTooltip: "下載原圖（Ctrl+D，單手模式按 D）",
 	backToTop: "回到頂部",
 	previous: "上一張",
 	next: "下一張",
 	close: "關閉",
+	fullscreen: "全螢幕（按 Shift 切換）",
+	exitFullscreen: "退出全螢幕（按 Shift 切換）",
 	save: "儲存",
 	saved: "設定已儲存。",
 	restore: "還原預設值",
@@ -2740,6 +3291,8 @@ var zh_tw_default$1 = {
 	errNonNegative: "不能小於 0。",
 	errMin: "不能小於 %1。",
 	errMax: "不能大於 %1。",
+	errColor: "請選擇有效的顏色。",
+	errThresholdOrder: "必須大於上一檔閾值。",
 	errOption: "請選擇有效的選項。",
 	saveFailed: "設定儲存失敗。",
 	loading: "正在載入…",
@@ -2996,6 +3549,8 @@ var de_default = {
 	settings_option_ugoiraFormatApng: "APNG",
 	settings_field_showFavoriteCount_label: "Lesezeichenzahl anzeigen",
 	settings_field_showFavoriteCount_desc: "Zeigt Lesezeichenanzahl und Status oben links in der Vorschau an.",
+	settings_field_autoFavoriteOnDownload_label: "Beim Original-Download automatisch als Lesezeichen speichern",
+	settings_field_autoFavoriteOnDownload_desc: "Speichert noch nicht gemerkte Werke automatisch als Lesezeichen, wenn Originale oder Ugoira aus der Vorschau heruntergeladen werden.",
 	settings_field_previewDelay_label: "Hover-Verzögerung",
 	settings_field_previewDelay_desc: "Wartezeit nach dem Überfahren eines Bildes bis zur Anzeige der Vorschau.",
 	settings_field_linkBlank_label: "Werke in neuem Tab öffnen",
@@ -3260,6 +3815,8 @@ var en_default = {
 	settings_option_ugoiraFormatApng: "APNG",
 	settings_field_showFavoriteCount_label: "Show bookmark count",
 	settings_field_showFavoriteCount_desc: "Display the artwork bookmark count and status at the top-left of the preview.",
+	settings_field_autoFavoriteOnDownload_label: "Auto-bookmark on original download",
+	settings_field_autoFavoriteOnDownload_desc: "Automatically bookmark unbookmarked artworks when downloading originals or Ugoira from the preview.",
 	settings_field_previewDelay_label: "Hover delay",
 	settings_field_previewDelay_desc: "Wait this long after hovering over an image before showing the preview.",
 	settings_field_linkBlank_label: "Open artworks in a new tab",
@@ -3308,7 +3865,7 @@ var en_default = {
 	settings_field_illustrationCacheMaxEntries_label: "Artwork details cache capacity",
 	settings_field_illustrationCacheMaxEntries_desc: "Maximum artwork detail entries in IndexedDB.",
 	settings_field_newIllustrationNoCacheMs_label: "Delay before caching new artworks",
-	settings_field_newIllustrationNoCacheMs_desc: "Skip caching details for artworks published within this time window.",
+	settings_field_newIllustrationNoCacheMs_desc: "Skip persisting details to IndexedDB for artworks published within this window and reuse them in Session Storage instead.",
 	settings_field_illustPagesCacheTtlMs_label: "Image page cache lifetime",
 	settings_field_illustPagesCacheTtlMs_desc: "How long to cache image page URLs in IndexedDB.",
 	settings_field_illustPagesCacheMaxEntries_label: "Image page cache capacity",
@@ -3524,6 +4081,8 @@ var fr_default = {
 	settings_option_ugoiraFormatApng: "APNG",
 	settings_field_showFavoriteCount_label: "Afficher le nombre de favoris",
 	settings_field_showFavoriteCount_desc: "Affiche le nombre de favoris et l'état en haut à gauche de l'aperçu.",
+	settings_field_autoFavoriteOnDownload_label: "Ajouter aux favoris lors du téléchargement de l'original",
+	settings_field_autoFavoriteOnDownload_desc: "Ajoute automatiquement aux favoris les œuvres non enregistrées lors du téléchargement d'originaux ou d'ugoira depuis l'aperçu.",
 	settings_field_previewDelay_label: "Délai au survol",
 	settings_field_previewDelay_desc: "Temps d'attente après le survol d'une image avant d'afficher l'aperçu.",
 	settings_field_linkBlank_label: "Ouvrir les œuvres dans un nouvel onglet",
@@ -3788,6 +4347,8 @@ var ja_default = {
 	settings_option_ugoiraFormatApng: "APNG",
 	settings_field_showFavoriteCount_label: "ブックマーク数を表示",
 	settings_field_showFavoriteCount_desc: "プレビューの左上に作品のブックマーク数と状態を表示します。",
+	settings_field_autoFavoriteOnDownload_label: "オリジナル保存時に自動でブックマーク",
+	settings_field_autoFavoriteOnDownload_desc: "プレビューからオリジナル画像やうごイラを保存する際、未ブックマークなら自動でブックマークします。",
 	settings_field_previewDelay_label: "ホバー時の待ち時間",
 	settings_field_previewDelay_desc: "画像にカーソルを合わせてからプレビューが表示されるまでの時間です。",
 	settings_field_linkBlank_label: "作品を新しいタブで開く",
@@ -4052,6 +4613,8 @@ var ko_default = {
 	settings_option_ugoiraFormatApng: "APNG",
 	settings_field_showFavoriteCount_label: "북마크 수 표시",
 	settings_field_showFavoriteCount_desc: "미리보기 왼쪽 위에 작품의 북마크 수와 상태를 표시합니다.",
+	settings_field_autoFavoriteOnDownload_label: "원본 다운로드 시 자동 북마크",
+	settings_field_autoFavoriteOnDownload_desc: "미리보기에서 원본 이미지나 우고이라를 다운로드할 때 북마크되지 않은 작품을 자동으로 북마크합니다.",
 	settings_field_previewDelay_label: "마우스 오버 대기 시간",
 	settings_field_previewDelay_desc: "이미지에 마우스를 올린 후 미리보기가 표시되기까지 기다리는 시간입니다.",
 	settings_field_linkBlank_label: "작품을 새 탭에서 열기",
@@ -4316,6 +4879,8 @@ var ru_default = {
 	settings_option_ugoiraFormatApng: "APNG",
 	settings_field_showFavoriteCount_label: "Показывать число закладок",
 	settings_field_showFavoriteCount_desc: "Отображать число закладок и статус в левом верхнем углу предпросмотра.",
+	settings_field_autoFavoriteOnDownload_label: "Автоматически добавлять в закладки при скачивании оригинала",
+	settings_field_autoFavoriteOnDownload_desc: "Автоматически добавляет работу в закладки при скачивании оригинала или угоира из предпросмотра, если она ещё не в закладках.",
 	settings_field_previewDelay_label: "Задержка при наведении",
 	settings_field_previewDelay_desc: "Время ожидания после наведения на изображение до показа предпросмотра.",
 	settings_field_linkBlank_label: "Открывать работы в новой вкладке",
@@ -4580,6 +5145,8 @@ const zh = {
 	settings_option_ugoiraFormatApng: "APNG",
 	settings_field_showFavoriteCount_label: "显示收藏数",
 	settings_field_showFavoriteCount_desc: "在预览窗口左上角显示作品收藏数及收藏状态",
+	settings_field_autoFavoriteOnDownload_label: "下载原图时自动收藏",
+	settings_field_autoFavoriteOnDownload_desc: "点击预览窗口下载原图或动图时，若作品尚未收藏则自动收藏",
 	settings_field_previewDelay_label: "悬停延迟",
 	settings_field_previewDelay_desc: "鼠标悬停在图片上到显示预览窗口的等待时长",
 	settings_field_linkBlank_label: "在新标签页打开作品",
@@ -4628,7 +5195,7 @@ const zh = {
 	settings_field_illustrationCacheMaxEntries_label: "作品详情缓存容量",
 	settings_field_illustrationCacheMaxEntries_desc: "IndexedDB 作品详情表最大条数",
 	settings_field_newIllustrationNoCacheMs_label: "新作品免缓存窗口",
-	settings_field_newIllustrationNoCacheMs_desc: "发布未满该时长的作品不写入详情缓存",
+	settings_field_newIllustrationNoCacheMs_desc: "发布未满该时长的作品不写入 IndexedDB，仅在当前会话的 Session Storage 中复用",
 	settings_field_illustPagesCacheTtlMs_label: "作品分页缓存有效期",
 	settings_field_illustPagesCacheTtlMs_desc: "IndexedDB 作品分页链接缓存有效期",
 	settings_field_illustPagesCacheMaxEntries_label: "作品分页缓存容量",
@@ -4844,6 +5411,8 @@ var zh_tw_default = {
 	settings_option_ugoiraFormatApng: "APNG",
 	settings_field_showFavoriteCount_label: "顯示收藏數",
 	settings_field_showFavoriteCount_desc: "在預覽視窗左上角顯示作品收藏數及收藏狀態",
+	settings_field_autoFavoriteOnDownload_label: "下載原圖時自動收藏",
+	settings_field_autoFavoriteOnDownload_desc: "點擊預覽視窗下載原圖或動圖時，若作品尚未收藏則自動收藏",
 	settings_field_previewDelay_label: "懸停延遲",
 	settings_field_previewDelay_desc: "滑鼠懸停在圖片上到顯示預覽視窗的等待時長",
 	settings_field_linkBlank_label: "在新分頁開啟作品",
@@ -4972,6 +5541,7 @@ function buildCatalog(m) {
 		favorite: m.preview_favorite,
 		tags: m.preview_tags,
 		showFavoriteCount: m.settings_field_showFavoriteCount_label,
+		autoFavoriteOnDownload: m.settings_field_autoFavoriteOnDownload_label,
 		hideFavorited: m.label_hideFav,
 		downloads: m.download_title,
 		download: m.preview_original,
@@ -5083,6 +5653,112 @@ function createLru(capacity) {
 	};
 }
 
+// ../../packages/core/src/preview/favorite-color.ts
+/** 收藏数徽章默认四档阈值与五档背景色（含高于所有阈值时的颜色）。 */
+const DEFAULT_FAVORITE_COLOR_CONFIG = Object.freeze({
+	tiers: Object.freeze([
+		Object.freeze({
+			max: 1e3,
+			color: "#475569"
+		}),
+		Object.freeze({
+			max: 5e3,
+			color: "#15803d"
+		}),
+		Object.freeze({
+			max: 1e4,
+			color: "#1d4ed8"
+		}),
+		Object.freeze({
+			max: 5e4,
+			color: "#dc2626"
+		})
+	]),
+	overflowColor: "#9f1239"
+});
+function getFavoriteBadgeColor(count, config = DEFAULT_FAVORITE_COLOR_CONFIG) {
+	for (const tier of config.tiers) if (count <= tier.max) return tier.color;
+	return config.overflowColor;
+}
+
+// ../../packages/core/src/preview/layout.ts
+const previewGap = 20;
+function readTargetImageSize(target) {
+	const image = target.tagName === "IMG" ? target : typeof target.querySelector === "function" ? target.querySelector("img") : null;
+	if (!image) return;
+	const width = image.naturalWidth;
+	const height = image.naturalHeight;
+	return width > 0 && height > 0 ? {
+		width,
+		height
+	} : void 0;
+}
+function selectPreviewSide(x, y, width, height, vw, vh) {
+	const usableWidth = Math.max(0, vw);
+	const usableHeight = Math.max(0, vh);
+	const candidates = [
+		{
+			side: "left",
+			width: Math.max(0, x - 20),
+			height: usableHeight
+		},
+		{
+			side: "right",
+			width: Math.max(0, vw - x - 20),
+			height: usableHeight
+		},
+		{
+			side: "top",
+			width: usableWidth,
+			height: Math.max(0, y - 20)
+		},
+		{
+			side: "bottom",
+			width: usableWidth,
+			height: Math.max(0, vh - y - 20)
+		}
+	];
+	let best = {
+		side: candidates[0].side,
+		width: 0,
+		height: 0
+	};
+	for (const candidate of candidates) {
+		const scale = Math.min(candidate.width / width, candidate.height / height);
+		const fitWidth = Math.min(candidate.width, Math.round(width * scale));
+		const fitHeight = Math.min(candidate.height, Math.round(height * scale));
+		if (fitWidth * fitHeight > best.width * best.height) best = {
+			side: candidate.side,
+			width: fitWidth,
+			height: fitHeight
+		};
+	}
+	return best;
+}
+function calculatePosition(x, y, width, height, vw, vh) {
+	const best = selectPreviewSide(x, y, width, height, vw, vh);
+	const horizontal = best.side === "left" || best.side === "right";
+	const left = horizontal ? best.side === "right" ? x + 20 : x - 20 - best.width : Math.floor(x - best.width / 2);
+	const top = horizontal ? Math.floor(y - best.height / 2) : best.side === "bottom" ? y + 20 : y - 20 - best.height;
+	return {
+		left: Math.max(0, Math.min(left, vw - best.width)),
+		top: Math.max(0, Math.min(top, vh - best.height)),
+		width: best.width,
+		height: best.height
+	};
+}
+const previewLoadingSize = 52;
+function calculateLoadingPosition(x, y, vw, vh, width = 1, height = 1) {
+	const { side } = selectPreviewSide(x, y, Math.max(1, width), Math.max(1, height), vw, vh);
+	const horizontal = side === "left" || side === "right";
+	const left = horizontal ? side === "right" ? x + 20 : x - 20 - previewLoadingSize : x - previewLoadingSize / 2;
+	const top = horizontal ? y - previewLoadingSize / 2 : side === "bottom" ? y + 20 : y - 20 - previewLoadingSize;
+	return {
+		left: Math.max(0, Math.min(left, Math.max(0, vw - previewLoadingSize))),
+		top: Math.max(0, Math.min(top, Math.max(0, vh - previewLoadingSize)))
+	};
+}
+
 // ../../packages/core/src/preview/styles.ts
 const previewStyle = `
   .hover-preview {
@@ -5096,12 +5772,45 @@ const previewStyle = `
     pointer-events: none;
   }
   .hover-preview.interactive { pointer-events: auto; }
+  .hover-preview.fullscreen {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    background: #000;
+    box-sizing: border-box;
+    pointer-events: auto;
+  }
   .preview-stage, .preview-custom { width: 100%; height: 100%; }
+  .preview-stage[hidden], .preview-custom[hidden] { display: none; }
+  .hover-preview.fullscreen .preview-stage,
+  .hover-preview.fullscreen .preview-custom {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .hover-preview.fullscreen .preview-stage[hidden],
+  .hover-preview.fullscreen .preview-custom[hidden] {
+    display: none;
+  }
   .preview-stage > img, .preview-custom > canvas, .preview-custom > video {
     display: block;
     width: 100%;
     height: 100%;
     border-radius: 8px;
+  }
+  .hover-preview.fullscreen .preview-stage > img,
+  .hover-preview.fullscreen .preview-custom > canvas,
+  .hover-preview.fullscreen .preview-custom > video {
+    width: var(--fullscreen-w, auto);
+    height: var(--fullscreen-h, auto);
+    max-width: 100%;
+    max-height: 100%;
+    border-radius: 0;
+  }
+  .hover-preview.fullscreen .preview-loading[data-overlay="true"] {
+    border-radius: 0;
   }
   .preview-spinner > svg {
     display: block;
@@ -5278,6 +5987,22 @@ function createPreviewSettings(overrides = {}) {
 			defaultValue: true,
 			group: "preview",
 			...overrides.showFavoriteCount
+		},
+		{
+			key: "favoriteColorTiers",
+			kind: "color-tiers",
+			labelArgs: ["favorite"],
+			description: "favoriteColorTiersDesc",
+			defaultValue: DEFAULT_FAVORITE_COLOR_CONFIG,
+			group: "preview",
+			...overrides.favoriteColorTiers
+		},
+		{
+			key: "autoFavoriteOnDownload",
+			kind: "boolean",
+			defaultValue: false,
+			group: "preview",
+			...overrides.autoFavoriteOnDownload
 		}
 	];
 }
@@ -5285,84 +6010,8 @@ const previewSettings = createPreviewSettings();
 function getDecodedCacheCapacity(preloadCount) {
 	return Math.max(1, Math.floor(preloadCount)) * 2;
 }
-const previewGap = 20;
 /** 进度环最晚在按住这么久后出现，较长按时间时按一半时长提前显示。 */
 const pressRevealLimit = 200;
-function readTargetImageSize(target) {
-	const image = target.tagName === "IMG" ? target : typeof target.querySelector === "function" ? target.querySelector("img") : null;
-	if (!image) return;
-	const width = image.naturalWidth;
-	const height = image.naturalHeight;
-	return width > 0 && height > 0 ? {
-		width,
-		height
-	} : void 0;
-}
-function selectPreviewSide(x, y, width, height, vw, vh) {
-	const usableWidth = Math.max(0, vw);
-	const usableHeight = Math.max(0, vh);
-	const candidates = [
-		{
-			side: "left",
-			width: Math.max(0, x - previewGap),
-			height: usableHeight
-		},
-		{
-			side: "right",
-			width: Math.max(0, vw - x - previewGap),
-			height: usableHeight
-		},
-		{
-			side: "top",
-			width: usableWidth,
-			height: Math.max(0, y - previewGap)
-		},
-		{
-			side: "bottom",
-			width: usableWidth,
-			height: Math.max(0, vh - y - previewGap)
-		}
-	];
-	let best = {
-		side: candidates[0].side,
-		width: 0,
-		height: 0
-	};
-	for (const candidate of candidates) {
-		const scale = Number(Math.min(candidate.width / width, candidate.height / height).toFixed(3));
-		const fitWidth = Math.floor(width * scale);
-		const fitHeight = Math.floor(height * scale);
-		if (fitWidth * fitHeight > best.width * best.height) best = {
-			side: candidate.side,
-			width: fitWidth,
-			height: fitHeight
-		};
-	}
-	return best;
-}
-function calculatePosition(x, y, width, height, vw, vh) {
-	const best = selectPreviewSide(x, y, width, height, vw, vh);
-	const horizontal = best.side === "left" || best.side === "right";
-	const left = horizontal ? best.side === "right" ? x + previewGap : x - previewGap - best.width : Math.floor(x - best.width / 2);
-	const top = horizontal ? Math.floor(y - best.height / 2) : best.side === "bottom" ? y + previewGap : y - previewGap - best.height;
-	return {
-		left: Math.max(0, Math.min(left, vw - best.width)),
-		top: Math.max(0, Math.min(top, vh - best.height)),
-		width: best.width,
-		height: best.height
-	};
-}
-const previewLoadingSize = 52;
-function calculateLoadingPosition(x, y, vw, vh, width = 1, height = 1) {
-	const { side } = selectPreviewSide(x, y, Math.max(1, width), Math.max(1, height), vw, vh);
-	const horizontal = side === "left" || side === "right";
-	const left = horizontal ? side === "right" ? x + previewGap : x - previewGap - previewLoadingSize : x - previewLoadingSize / 2;
-	const top = horizontal ? y - previewLoadingSize / 2 : side === "bottom" ? y + previewGap : y - previewGap - previewLoadingSize;
-	return {
-		left: Math.max(0, Math.min(left, Math.max(0, vw - previewLoadingSize))),
-		top: Math.max(0, Math.min(top, Math.max(0, vh - previewLoadingSize)))
-	};
-}
 function createPreviewEngine(host, adapter, i18n, options) {
 	addShadowStyle(host.root, previewStyle);
 	const doc = host.root.ownerDocument;
@@ -5370,6 +6019,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	const getPreloadCount = () => Math.max(1, Math.floor(options.preloadCount?.() ?? 2));
 	const decoded = createLru(getDecodedCacheCapacity(getPreloadCount()));
 	const visitedPages = createLru(300);
+	const autoFavoriteInFlight = /* @__PURE__ */ new Set();
 	const panel = doc.createElement("section");
 	panel.className = "hover-preview";
 	panel.hidden = true;
@@ -5405,11 +6055,19 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	progress.hidden = true;
 	const header = layer("preview-header");
 	const meta = layer("preview-meta");
+	const enterFullscreen = doc.createElement("button");
+	enterFullscreen.type = "button";
+	enterFullscreen.className = "preview-badge";
+	enterFullscreen.innerHTML = fullscreenIcon;
 	const pageNumber = doc.createElement("span");
 	const counter = button(pageIcon, pageNumber);
 	const downloadText = doc.createElement("span");
 	const download = button(downloadIcon, downloadText);
-	header.append(meta, counter, download);
+	const exitFullscreen = doc.createElement("button");
+	exitFullscreen.type = "button";
+	exitFullscreen.className = "preview-badge";
+	exitFullscreen.innerHTML = exitFullscreenIcon;
+	header.append(meta, enterFullscreen, counter, download);
 	panel.append(stage, custom, loading, header, progress);
 	const press = layer("preview-press-ring");
 	press.innerHTML = `<svg viewBox="0 0 32 32" aria-hidden="true">
@@ -5443,6 +6101,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	let hintHeight = 1;
 	let modifier = false;
 	let pinned = false;
+	let fullscreen = false;
 	let suppressClick = false;
 	let displayed;
 	let imageLoading = false;
@@ -5463,6 +6122,23 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		panel.style.setProperty(name, value);
 	}
 	function position() {
+		if (fullscreen) {
+			applyLayout("left", "");
+			applyLayout("top", "");
+			applyLayout("width", "");
+			applyLayout("height", "");
+			if (width && height && viewportWidth > 0 && viewportHeight > 0) {
+				const scale = Math.min(viewportWidth / width, viewportHeight / height);
+				panel.style.setProperty("--fullscreen-w", Math.max(1, Math.round(width * scale)) + "px");
+				panel.style.setProperty("--fullscreen-h", Math.max(1, Math.round(height * scale)) + "px");
+			} else {
+				panel.style.setProperty("--fullscreen-w", "");
+				panel.style.setProperty("--fullscreen-h", "");
+			}
+			return;
+		}
+		panel.style.setProperty("--fullscreen-w", "");
+		panel.style.setProperty("--fullscreen-h", "");
 		if (!width || !height) {
 			const bounds = calculateLoadingPosition(originX, originY, viewportWidth, viewportHeight, hintWidth, hintHeight);
 			applyLayout("left", bounds.left + "px");
@@ -5540,12 +6216,14 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		setMediaActionText(item);
 		control.addEventListener("click", async () => {
 			if (item.phase === "running") return;
+			const current = session;
 			win.clearTimeout(item.resetTimer);
 			item.phase = "running";
 			control.disabled = true;
 			control.dataset.downloading = "true";
 			control.style.setProperty("background-size", "0% 100%");
 			setMediaActionText(item);
+			if (current) triggerAutoFavorite(current);
 			let outcome = false;
 			try {
 				outcome = await action.run((percent) => {
@@ -5626,6 +6304,12 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		stage.replaceChildren();
 		meta.replaceChildren();
 		pinned = false;
+		fullscreen = false;
+		panel.classList.toggle("fullscreen", false);
+		panel.style.setProperty("--fullscreen-w", "");
+		panel.style.setProperty("--fullscreen-h", "");
+		enterFullscreen.hidden = false;
+		exitFullscreen.remove();
 		width = height = 0;
 		hintWidth = hintHeight = 1;
 		header.hidden = true;
@@ -5633,7 +6317,25 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		updateInteractive();
 	}
 	function updateInteractive() {
-		panel.classList.toggle("interactive", modifier || pinned);
+		panel.classList.toggle("interactive", modifier || pinned || fullscreen);
+	}
+	function setFullscreen(next) {
+		if (fullscreen === next) return;
+		fullscreen = next;
+		if (fullscreen) {
+			resetHold();
+			pinned = true;
+		}
+		panel.classList.toggle("fullscreen", fullscreen);
+		if (fullscreen) {
+			enterFullscreen.hidden = true;
+			header.append(exitFullscreen);
+		} else {
+			enterFullscreen.hidden = false;
+			exitFullscreen.remove();
+		}
+		updateInteractive();
+		position();
 	}
 	function updateMediaControls() {
 		const customVisible = !custom.hidden;
@@ -5655,18 +6357,26 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			meta.append(badge);
 		}
 		for (const badge of data?.badges ?? []) add(i18n.t(badge.text), badge.background);
-		if (data?.favorite && options.settings().showFavoriteCount) {
+		const currentSettings = options.settings();
+		if (data?.favorite && currentSettings.showFavoriteCount) {
 			const favorite = data.favorite;
-			const text = (favorite.favorited ? "❤️ " : "❤ ") + favorite.count;
+			const icon = options.favoriteIcon ? favorite.favorited ? options.favoriteIcon.active : options.favoriteIcon.inactive : void 0;
+			const text = icon ? String(favorite.count) : (favorite.favorited ? "❤️ " : "❤ ") + favorite.count;
 			const label = i18n.t("favorite") + " " + favorite.count;
+			const background = favorite.background ?? getFavoriteBadgeColor(favorite.count, currentSettings.favoriteColorTiers);
 			if (adapter.toggleFavorite && session) {
 				const current = session;
 				const pending = current.favoritePending;
 				const control = doc.createElement("button");
 				control.type = "button";
 				control.className = "preview-badge preview-favorite";
-				control.textContent = text;
-				if (favorite.background) control.style.background = favorite.background;
+				if (icon) {
+					control.innerHTML = icon;
+					const countEl = doc.createElement("span");
+					countEl.textContent = text;
+					control.append(countEl);
+				} else control.textContent = text;
+				control.style.background = background;
 				control.title = label;
 				control.setAttribute("aria-label", label);
 				control.setAttribute("aria-pressed", String(favorite.favorited));
@@ -5676,7 +6386,17 @@ function createPreviewEngine(host, adapter, i18n, options) {
 					toggleFavorite(current, favorite);
 				});
 				meta.append(control);
-			} else add(text, favorite.background, label);
+			} else if (icon) {
+				const badge = doc.createElement("span");
+				badge.className = "preview-badge";
+				badge.innerHTML = icon;
+				const countEl = doc.createElement("span");
+				countEl.textContent = text;
+				badge.append(countEl);
+				badge.style.background = background;
+				badge.setAttribute("aria-label", label);
+				meta.append(badge);
+			} else add(text, background, label);
 		}
 	}
 	async function toggleFavorite(current, favorite) {
@@ -5690,11 +6410,57 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				favorite,
 				signal: current.signal
 			});
-			if (next && session === current && !current.signal.aborted && current.meta) current.meta = {
-				...current.meta,
-				favorite: next
-			};
+			if (next) {
+				current.favorite = next;
+				if (session === current && !current.signal.aborted && current.meta) current.meta = {
+					...current.meta,
+					favorite: next
+				};
+			}
 		} catch {} finally {
+			current.favoritePending = false;
+			if (session === current) updateMeta();
+		}
+	}
+	async function triggerAutoFavorite(current) {
+		const galleryId = current.gallery.id;
+		if (!options.settings().autoFavoriteOnDownload || !adapter.toggleFavorite || current.favoritePending || autoFavoriteInFlight.has(galleryId)) return;
+		let favorite = current.meta?.favorite ?? current.favorite;
+		if (!favorite && current.metaPromise) {
+			const loaded = await current.metaPromise;
+			favorite = current.meta?.favorite ?? current.favorite ?? loaded?.favorite;
+		}
+		if (!favorite || favorite.favorited || current.favoritePending || autoFavoriteInFlight.has(galleryId) || session !== current || current.signal.aborted) return;
+		autoFavoriteInFlight.add(galleryId);
+		current.favoritePending = true;
+		updateMeta();
+		const request = new AbortController();
+		try {
+			const next = await adapter.toggleFavorite({
+				gallery: current.gallery,
+				context: current.gallery.context,
+				favorite,
+				signal: request.signal
+			});
+			if (next) {
+				current.favorite = next;
+				if (session === current && !current.signal.aborted && current.meta) current.meta = {
+					...current.meta,
+					favorite: next
+				};
+				else if (session && session.gallery.id === galleryId && !session.signal.aborted) {
+					session.favorite = next;
+					if (session.meta) {
+						session.meta = {
+							...session.meta,
+							favorite: next
+						};
+						updateMeta();
+					}
+				}
+			}
+		} catch {} finally {
+			autoFavoriteInFlight.delete(galleryId);
 			current.favoritePending = false;
 			if (session === current) updateMeta();
 		}
@@ -5888,7 +6654,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			panel.hidden = false;
 			position();
 			showPage();
-			Promise.resolve().then(() => adapter.loadMeta?.(candidate, gallery.id, current.signal, gallery.context)).then((data) => {
+			opened.metaPromise = Promise.resolve().then(() => adapter.loadMeta?.(candidate, gallery.id, current.signal, gallery.context)).then((data) => {
 				if (!current.signal.aborted && session === opened) {
 					opened.meta = data && opened.favorite ? {
 						...data,
@@ -5897,7 +6663,8 @@ function createPreviewEngine(host, adapter, i18n, options) {
 					updateMeta();
 					if (page && !page.signal.aborted) tryCustomMedia(opened, page.signal);
 				}
-			}).catch(() => {});
+				return data;
+			}).catch(() => null);
 		} catch {
 			if (!current.signal.aborted) dismiss();
 		}
@@ -5926,7 +6693,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			if (adapter.findTarget(pointed) !== target) dismiss();
 		}
 	}
-	download.addEventListener("click", async () => {
+	async function startDownload() {
 		const current = session;
 		if (!page || !current || !options.download || download.hidden || download.disabled) return;
 		const signal = page.signal;
@@ -5959,6 +6726,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		download.style.setProperty("background-size", "0% 100%");
 		downloadState = "downloading";
 		downloadText.textContent = i18n.t(downloadState);
+		triggerAutoFavorite(current);
 		try {
 			const status = await options.download(file, (record) => {
 				if (signal.aborted || record.status !== "downloading") return;
@@ -5976,11 +6744,23 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			}
 		} catch {}
 		if (!signal.aborted) resetNotice();
+	}
+	download.addEventListener("click", () => {
+		startDownload();
 	});
 	retry.addEventListener("click", showPage);
+	enterFullscreen.addEventListener("click", () => setFullscreen(true));
 	counter.addEventListener("click", () => turn(1));
+	exitFullscreen.addEventListener("click", () => setFullscreen(false));
 	stage.addEventListener("click", (event) => {
 		if (event.target === stage.firstElementChild) turn(1);
+		else if (fullscreen && event.target === stage) dismiss();
+	});
+	custom.addEventListener("click", (event) => {
+		if (fullscreen && event.target === custom) dismiss();
+	});
+	panel.addEventListener("click", (event) => {
+		if (fullscreen && event.target === panel) dismiss();
 	});
 	function resolveEventTarget(event) {
 		if (event.target === host.root.host) return event.composedPath()[0] ?? event.target;
@@ -5991,7 +6771,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		pointerX = event.clientX;
 		pointerY = event.clientY;
 		if (holdTimer !== void 0) movePress();
-		setModifier(event.ctrlKey || event.metaKey);
+		setModifier(Boolean(event.ctrlKey || event.metaKey));
 		if (pinned || modifier) return;
 		originX = pointerX;
 		originY = pointerY;
@@ -6028,21 +6808,36 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	doc.addEventListener("keydown", (event) => {
 		if (event.key === "Control" || event.key === "Meta") setModifier(true);
 		if (event.defaultPrevented || panel.hidden) return;
-		if (event.key === "Escape" && pinned) {
+		if (event.key === "Escape" && (pinned || fullscreen)) {
 			event.preventDefault();
 			dismiss();
 			return;
 		}
-		if (!pinned && !event.ctrlKey && !event.metaKey) return;
 		const focused = event.composedPath()[0];
 		if (focused instanceof Element && focused.closest("[role=\"dialog\"], input, textarea, select, [contenteditable]")) return;
+		if (event.key === "Shift" && !event.repeat) {
+			if (fullscreen) {
+				event.preventDefault();
+				setFullscreen(false);
+			} else if (pinned || event.ctrlKey || event.metaKey || modifier) {
+				event.preventDefault();
+				setFullscreen(true);
+			}
+			return;
+		}
+		if ((event.key === "d" || event.key === "D") && !event.repeat && !event.altKey && (pinned || event.ctrlKey || event.metaKey || modifier)) {
+			event.preventDefault();
+			startDownload();
+			return;
+		}
+		if (!pinned && !event.ctrlKey && !event.metaKey) return;
 		if (event.key === "ArrowUp" || event.key === "ArrowRight") turn(1);
 		else if (event.key === "ArrowDown" || event.key === "ArrowLeft") turn(-1);
 		else return;
 		event.preventDefault();
 	});
 	doc.addEventListener("keyup", (event) => {
-		if (event.key === "Control" || event.key === "Meta") setModifier(event.ctrlKey || event.metaKey);
+		if (event.key === "Control" || event.key === "Meta") setModifier(Boolean(event.ctrlKey || event.metaKey));
 	});
 	doc.addEventListener("wheel", (event) => {
 		if (panel.hidden || !pinned && !event.ctrlKey && !event.metaKey) return;
@@ -6063,7 +6858,9 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	});
 	function translate() {
 		labelButton(counter, i18n.t("next"));
-		labelButton(download, i18n.t("download"));
+		labelButton(enterFullscreen, i18n.t("fullscreen"));
+		labelButton(download, i18n.t("downloadTooltip"));
+		labelButton(exitFullscreen, i18n.t("exitFullscreen"));
 		spinner.setAttribute("aria-label", i18n.t("loading"));
 		progress.setAttribute("aria-label", i18n.t("loading"));
 		labelButton(retry, i18n.t("retry"));
@@ -6122,10 +6919,8 @@ let IllustSortType = /* @__PURE__ */ function(IllustSortType) {
 	return IllustSortType;
 }({});
 
-// src/adapters/settings.ts
-const PIXIV_SETTINGS_NAMESPACE = "pixiv-previewer-l";
-const VERSION_STORAGE_KEY = "pixiv-previewer-l.internal.version";
-const [enablePreviewField, hoverDelayField, holdDelayField, overlayDelayField, downloadNoticeField, showFavoriteCountField] = createPreviewSettings({
+// src/adapters/settings-schema.ts
+const [enablePreviewField, hoverDelayField, holdDelayField, overlayDelayField, downloadNoticeField, showFavoriteCountField, favoriteColorTiersField, autoFavoriteOnDownloadField] = createPreviewSettings({
 	enablePreview: {
 		label: "settings_field_enablePreview_label",
 		description: "settings_field_enablePreview_desc",
@@ -6169,55 +6964,61 @@ const [enablePreviewField, hoverDelayField, holdDelayField, overlayDelayField, d
 		label: "settings_field_showFavoriteCount_label",
 		description: "settings_field_showFavoriteCount_desc",
 		defaultValue: true
+	},
+	favoriteColorTiers: { unit: "settings_unit_bookmarks" },
+	autoFavoriteOnDownload: {
+		label: "settings_field_autoFavoriteOnDownload_label",
+		description: "settings_field_autoFavoriteOnDownload_desc",
+		defaultValue: false
 	}
 });
-const fields = [
-	{
-		key: "language",
-		kind: "select",
-		group: "general",
-		label: "settings_field_language_label",
-		description: "settings_field_language_desc",
-		defaultValue: "auto",
-		options: [
-			{
-				value: "auto",
-				label: "settings_option_languageAuto"
-			},
-			{
-				value: "zh-CN",
-				label: "简体中文"
-			},
-			{
-				value: "zh-TW",
-				label: "繁體中文"
-			},
-			{
-				value: "en",
-				label: "English"
-			},
-			{
-				value: "ja",
-				label: "日本語"
-			},
-			{
-				value: "ko",
-				label: "한국어"
-			},
-			{
-				value: "ru",
-				label: "Русский"
-			},
-			{
-				value: "de",
-				label: "Deutsch"
-			},
-			{
-				value: "fr",
-				label: "Français"
-			}
-		]
-	},
+const generalSettingsFields = [{
+	key: "language",
+	kind: "select",
+	group: "general",
+	label: "settings_field_language_label",
+	description: "settings_field_language_desc",
+	defaultValue: "auto",
+	options: [
+		{
+			value: "auto",
+			label: "settings_option_languageAuto"
+		},
+		{
+			value: "zh-CN",
+			label: "简体中文"
+		},
+		{
+			value: "zh-TW",
+			label: "繁體中文"
+		},
+		{
+			value: "en",
+			label: "English"
+		},
+		{
+			value: "ja",
+			label: "日本語"
+		},
+		{
+			value: "ko",
+			label: "한국어"
+		},
+		{
+			value: "ru",
+			label: "Русский"
+		},
+		{
+			value: "de",
+			label: "Deutsch"
+		},
+		{
+			value: "fr",
+			label: "Français"
+		}
+	]
+}];
+const previewSettingsFields = [
 	enablePreviewField,
 	{
 		key: "enableAnimePreview",
@@ -6255,6 +7056,10 @@ const fields = [
 	overlayDelayField,
 	downloadNoticeField,
 	showFavoriteCountField,
+	favoriteColorTiersField,
+	autoFavoriteOnDownloadField
+];
+const sortSettingsFields = [
 	{
 		key: "pageCount",
 		kind: "number",
@@ -6332,7 +7137,9 @@ const fields = [
 		description: "settings_field_hideByTagList_desc",
 		defaultValue: "",
 		placeholder: "settings_field_hideByTagList_placeholder"
-	},
+	}
+];
+const localTagsSettingsFields = [
 	{
 		key: "enableLocalTags",
 		kind: "boolean",
@@ -6360,7 +7167,9 @@ const fields = [
 		defaultValue: 180,
 		min: 0,
 		unit: "settings_unit_ms"
-	},
+	}
+];
+const cacheSettingsFields = [
 	{
 		key: "previewPreloadCount",
 		kind: "number",
@@ -6440,7 +7249,7 @@ const fields = [
 		group: "settings_group_cache",
 		label: "settings_field_newIllustrationNoCacheMs_label",
 		description: "settings_field_newIllustrationNoCacheMs_desc",
-		defaultValue: 36e5,
+		defaultValue: 432e5,
 		exclusiveMin: 0,
 		scale: 36e5,
 		unit: "settings_unit_hour"
@@ -6553,7 +7362,9 @@ const fields = [
 		min: 2,
 		integer: true,
 		unit: "settings_unit_entries"
-	},
+	}
+];
+const downloadSettingsFields = [
 	{
 		key: "completedDownloadsMaxEntries",
 		kind: "number",
@@ -6601,7 +7412,9 @@ const fields = [
 		exclusiveMin: 0,
 		scale: 1e3,
 		unit: "settings_unit_s"
-	},
+	}
+];
+const networkSettingsFields = [
 	{
 		key: "requestRetryIntervalMs",
 		kind: "number",
@@ -6663,7 +7476,9 @@ const fields = [
 		min: 22,
 		integer: true,
 		unit: "settings_unit_bytes"
-	},
+	}
+];
+const schedulingSettingsFields = [
 	{
 		key: "databaseOpenTimeoutMs",
 		kind: "number",
@@ -6734,7 +7549,27 @@ const fields = [
 		unit: "settings_unit_s"
 	}
 ];
-const pixivSettingsSchema = composeSettingsSchema(fields, (value) => value.downloadProgressPersistMs > value.downloadStallTimeoutMs ? { downloadProgressPersistMs: "settings_err_progressExceedsStallTimeout" } : {}, (raw) => raw.trim().toLowerCase() === pixivI18n.t("unlimited").toLowerCase());
+const pixivSettingsFields = [
+	...generalSettingsFields,
+	...previewSettingsFields,
+	...sortSettingsFields,
+	...localTagsSettingsFields,
+	...cacheSettingsFields,
+	...downloadSettingsFields,
+	...networkSettingsFields,
+	...schedulingSettingsFields
+];
+function validatePixivSettings(value) {
+	return value.downloadProgressPersistMs > value.downloadStallTimeoutMs ? { downloadProgressPersistMs: "settings_err_progressExceedsStallTimeout" } : {};
+}
+function createPixivSettingsSchema(isUnlimited) {
+	return composeSettingsSchema(pixivSettingsFields, validatePixivSettings, isUnlimited);
+}
+
+// src/adapters/settings.ts
+const PIXIV_SETTINGS_NAMESPACE = "pixiv-previewer-l";
+const VERSION_STORAGE_KEY = "pixiv-previewer-l.internal.version";
+const pixivSettingsSchema = createPixivSettingsSchema((raw) => raw.trim().toLowerCase() === pixivI18n.t("unlimited").toLowerCase());
 function createPixivSettingsStore() {
 	return createSettingsStore(PIXIV_SETTINGS_NAMESPACE, pixivSettingsSchema);
 }
@@ -6863,9 +7698,51 @@ function mountPixivFavoriteFilter(host) {
 	}, unsafeWindow);
 }
 
+// ../../packages/core/src/infra/async.ts
+const pause = (ms, signal) => new Promise((resolve, reject) => {
+	signal?.throwIfAborted();
+	const abort = () => {
+		clearTimeout(timer);
+		reject(signal?.reason);
+	};
+	const timer = setTimeout(() => {
+		signal?.removeEventListener("abort", abort);
+		resolve();
+	}, ms);
+	signal?.addEventListener("abort", abort, { once: true });
+});
+const execLimitConcurrentPromises = async (tasks, limit = 48) => {
+	const results = [];
+	const workerCount = Math.max(1, Math.floor(limit));
+	let index = 0;
+	const executeNext = async () => {
+		if (index >= tasks.length) return;
+		const currentIndex = index++;
+		results[currentIndex] = await tasks[currentIndex]();
+		await executeNext();
+	};
+	await Promise.all(Array.from({ length: Math.min(workerCount, tasks.length) }, executeNext));
+	return results;
+};
+/**
+* 合并同一 key 的并发请求：在 `task` 完成前重复调用会复用同一个 Promise。
+*/
+const createPendingPromiseCache = () => {
+	const pending = /* @__PURE__ */ new Map();
+	return { run(key, task) {
+		const existing = pending.get(key);
+		if (existing) return existing;
+		const promise = task().finally(() => {
+			if (pending.get(key) === promise) pending.delete(key);
+		});
+		pending.set(key, promise);
+		return promise;
+	} };
+};
+
 // src/constants/index.ts
 /** 版本号，发生改变时将会弹窗 */
-const g_version = "2026.1207.0";
+const g_version = "2026.1209.0";
 /** 默认设置 */
 const g_defaultSettings = pixivSettingsSchema.defaults;
 /** 加载中占位图片 */
@@ -6905,15 +7782,80 @@ const UGOIRA_TAGS = [
 	"動圖"
 ];
 
+// src/databases/cache-policy.ts
+/** 剩余可用空间比例低于该值时不再写入缓存，避免挤占 Pixiv 自身的存储 */
+const MIN_FREE_STORAGE_RATIO = .2;
+const isCacheExpired = (cachedAt, maxAgeMs, now) => now - cachedAt > maxAgeMs;
+const isWithinNoCacheWindow = (uploadTimestampSec, noCacheWindowMs, now) => now - uploadTimestampSec * 1e3 <= noCacheWindowMs;
+const hasEnoughStorageQuota = (quota, usage, requiredBytes, minFreeRatio = MIN_FREE_STORAGE_RATIO) => {
+	if (!quota || usage === void 0) return true;
+	return quota - usage - requiredBytes > quota * minFreeRatio;
+};
+/**
+* 计算需要淘汰的动图缓存条目 ID：
+* 先淘汰过期条目，再按 `lastAccessedAt` 升序（近似 LRU）淘汰直到满足条目与字节上限。
+*/
+const selectUgoiraEvictionIds = (entries, limits) => {
+	const toDelete = [];
+	const liveEntries = [];
+	let totalCount = 0;
+	let totalSize = 0;
+	for (const entry of entries) {
+		if (isCacheExpired(entry.cacheDate, limits.maxAgeMs, limits.now)) {
+			toDelete.push(entry.id);
+			continue;
+		}
+		const size = entry.size ?? 0;
+		liveEntries.push({
+			id: entry.id,
+			size,
+			lastAccessedAt: entry.lastAccessedAt ?? entry.cacheDate
+		});
+		totalCount += 1;
+		totalSize += size;
+	}
+	liveEntries.sort((a, b) => a.lastAccessedAt - b.lastAccessedAt);
+	for (const entry of liveEntries) {
+		if (totalCount <= limits.maxEntries && totalSize <= limits.maxBytes) break;
+		toDelete.push(entry.id);
+		totalCount -= 1;
+		totalSize -= entry.size;
+	}
+	return toDelete;
+};
+const isValidUgoiraFrame = (frame) => {
+	if (!frame || typeof frame !== "object") return false;
+	const candidate = frame;
+	return typeof candidate.file === "string" && typeof candidate.delay === "number" && Number.isFinite(candidate.delay) && candidate.delay >= 0 && candidate.blob instanceof Blob;
+};
+const createIdleCoalescer = (getTimeoutMs, scheduleIdle = (callback, options) => requestIdleCallback(callback, options)) => {
+	const scheduled = /* @__PURE__ */ new Set();
+	return {
+		schedule(key, task) {
+			if (scheduled.has(key)) return;
+			scheduled.add(key);
+			scheduleIdle(() => {
+				scheduled.delete(key);
+				task();
+			}, { timeout: getTimeoutMs() });
+		},
+		clear(key) {
+			if (key === void 0) scheduled.clear();
+			else scheduled.delete(key);
+		}
+	};
+};
+
 // src/databases/connection.ts
 const INDEX_DB_NAME = "PIXIV_PREVIEWER_L";
-/** 3：为预览预渲染缓存作品分页的原始宽高 */
-const INDEX_DB_VERSION = 3;
+/** 4：为 IndexedDB 缓存表增加 lastAccessedAt 索引以支持近似 LRU 淘汰 */
+const INDEX_DB_VERSION = 4;
 const ILLUSTRATION_DETAILS_CACHE_TABLE_KEY = "illustrationDetailsCache";
 const ILLUST_PAGES_CACHE_TABLE_KEY = "illustPagesCache";
 const UGOIRA_FRAMES_CACHE_TABLE_KEY = "ugoiraFramesCache";
 const STATIC_DATE_INDEX = "staticDate";
 const CACHE_DATE_INDEX = "cacheDate";
+const LAST_ACCESSED_AT_INDEX = "lastAccessedAt";
 const CACHE_TABLE_KEYS = [
 	ILLUSTRATION_DETAILS_CACHE_TABLE_KEY,
 	ILLUST_PAGES_CACHE_TABLE_KEY,
@@ -6921,6 +7863,12 @@ const CACHE_TABLE_KEYS = [
 ];
 let dbPromise = null;
 let hasLoggedOpenError = false;
+const pendingAccessUpdates = /* @__PURE__ */ new Map();
+const accessFlushCoalescer = createIdleCoalescer(() => getSettings().cacheCleanupIdleTimeoutMs);
+const logTransactionFailure = (message, error, logLevel = "error") => {
+	if (logLevel === "warn") iLog.w(message, error);
+	else iLog.e(message, error);
+};
 const openDatabase = () => new Promise((resolve, reject) => {
 	if (typeof indexedDB === "undefined") {
 		reject(/* @__PURE__ */ new Error("IndexedDB is not available"));
@@ -6942,9 +7890,15 @@ const openDatabase = () => new Promise((resolve, reject) => {
 		CACHE_TABLE_KEYS.forEach((key) => {
 			if (db.objectStoreNames.contains(key)) db.deleteObjectStore(key);
 		});
-		db.createObjectStore(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, { keyPath: "id" }).createIndex(STATIC_DATE_INDEX, "staticDate");
-		db.createObjectStore(ILLUST_PAGES_CACHE_TABLE_KEY, { keyPath: "id" }).createIndex(CACHE_DATE_INDEX, "cacheDate");
-		db.createObjectStore(UGOIRA_FRAMES_CACHE_TABLE_KEY, { keyPath: "id" }).createIndex(CACHE_DATE_INDEX, "cacheDate");
+		const detailsStore = db.createObjectStore(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, { keyPath: "id" });
+		detailsStore.createIndex(STATIC_DATE_INDEX, "staticDate");
+		detailsStore.createIndex(LAST_ACCESSED_AT_INDEX, "lastAccessedAt");
+		const pagesStore = db.createObjectStore(ILLUST_PAGES_CACHE_TABLE_KEY, { keyPath: "id" });
+		pagesStore.createIndex(CACHE_DATE_INDEX, "cacheDate");
+		pagesStore.createIndex(LAST_ACCESSED_AT_INDEX, "lastAccessedAt");
+		const framesStore = db.createObjectStore(UGOIRA_FRAMES_CACHE_TABLE_KEY, { keyPath: "id" });
+		framesStore.createIndex(CACHE_DATE_INDEX, "cacheDate");
+		framesStore.createIndex(LAST_ACCESSED_AT_INDEX, "lastAccessedAt");
 	};
 	request.onsuccess = () => {
 		const db = request.result;
@@ -7001,72 +7955,161 @@ const runRequest = async (storeName, mode, createRequest) => {
 		}
 	});
 };
+/** 执行只读事务查询（如游标聚合），失败时返回 `fallback` */
+const runReadOnlyQuery = async (storeName, fallback, query) => {
+	const db = await getDatabase();
+	if (!db) return fallback;
+	return new Promise((resolve) => {
+		let settled = false;
+		const finish = (value) => {
+			if (settled) return;
+			settled = true;
+			resolve(value);
+		};
+		try {
+			const transaction = db.transaction(storeName, "readonly");
+			transaction.onerror = () => finish(fallback);
+			transaction.onabort = () => finish(fallback);
+			query(transaction.objectStore(storeName), finish);
+		} catch {
+			finish(fallback);
+		}
+	});
+};
 /** 在一个事务中执行多次写入，以事务完成作为成功标志 */
-const runTransaction = async (storeName, mutate) => {
+const runTransaction = async (storeName, mutate, options) => {
 	const db = await getDatabase();
 	if (!db) return false;
+	const logLevel = options?.logLevel ?? "error";
+	const actionLabel = options?.actionLabel ?? `IndexedDB transaction on \`${storeName}\``;
 	return new Promise((resolve) => {
 		try {
 			const transaction = db.transaction(storeName, "readwrite");
 			transaction.oncomplete = () => resolve(true);
 			transaction.onerror = () => {
-				iLog.e(`IndexedDB transaction on \`${storeName}\` failed`, transaction.error);
+				logTransactionFailure(`${actionLabel} failed`, transaction.error, logLevel);
 				resolve(false);
 			};
 			transaction.onabort = () => {
-				iLog.e(`IndexedDB transaction on \`${storeName}\` aborted`, transaction.error);
+				logTransactionFailure(`${actionLabel} aborted`, transaction.error, logLevel);
 				resolve(false);
 			};
 			mutate(transaction.objectStore(storeName));
 		} catch (error) {
-			iLog.e(`IndexedDB transaction on \`${storeName}\` failed`, error);
+			logTransactionFailure(`${actionLabel} failed`, error, logLevel);
 			resolve(false);
 		}
 	});
 };
+const flushAccessUpdatesForStore = async (storeName) => {
+	const updates = pendingAccessUpdates.get(storeName);
+	if (!updates?.size) return;
+	pendingAccessUpdates.delete(storeName);
+	await runTransaction(storeName, (store) => {
+		updates.forEach((accessedAt, id) => {
+			const request = store.get(id);
+			request.onsuccess = () => {
+				const record = request.result;
+				if (!record) return;
+				if (typeof record.lastAccessedAt === "number" && record.lastAccessedAt >= accessedAt) return;
+				store.put({
+					...record,
+					lastAccessedAt: accessedAt
+				});
+			};
+		});
+	});
+};
+/** 记录缓存命中时间并在空闲期批量回写，避免每次读取都触发写事务 */
+const touchCacheAccess = (storeName, id, now = Date.now()) => {
+	let updates = pendingAccessUpdates.get(storeName);
+	if (!updates) {
+		updates = /* @__PURE__ */ new Map();
+		pendingAccessUpdates.set(storeName, updates);
+	}
+	const prev = updates.get(id);
+	if (prev === void 0 || prev < now) updates.set(id, now);
+	accessFlushCoalescer.schedule(storeName, () => {
+		flushAccessUpdatesForStore(storeName);
+	});
+};
+/** 清理尚未落盘的访问时间记录，供删除或清空缓存时调用 */
+const clearPendingAccessUpdates = (storeName, ids) => {
+	if (!storeName) {
+		pendingAccessUpdates.clear();
+		return;
+	}
+	const updates = pendingAccessUpdates.get(storeName);
+	if (!updates) return;
+	if (!ids) {
+		pendingAccessUpdates.delete(storeName);
+		return;
+	}
+	for (const id of ids) updates.delete(id);
+	if (!updates.size) pendingAccessUpdates.delete(storeName);
+};
+/** 立即刷盘指定表的待回写访问时间 */
+const flushPendingAccessUpdates = async (storeName) => {
+	if (storeName) {
+		await flushAccessUpdatesForStore(storeName);
+		return;
+	}
+	await Promise.all(Array.from(pendingAccessUpdates.keys()).map((key) => flushAccessUpdatesForStore(key)));
+};
+/** 删除指定缓存表中的若干主键，并同步清理待回写访问记录 */
+const deleteCacheKeys = (storeName, ids, onDeleteError) => {
+	if (!ids.length) return Promise.resolve(true);
+	clearPendingAccessUpdates(storeName, ids);
+	return runTransaction(storeName, (store) => {
+		ids.forEach((id) => {
+			const request = store.delete(id);
+			if (onDeleteError) request.onerror = () => onDeleteError(id, request.error);
+		});
+	});
+};
 /**
-* 清理单个缓存表：在同一次游标遍历中删除过期与超出上限（按时间升序）的记录。
+* 清理单个缓存表：先按 TTL 索引删除过期记录，再按 `lastAccessedAt` 升序（近似 LRU）淘汰超限记录。
 */
-const pruneCacheTable = async (storeName, indexName, maxAge, maxEntries, onlyOverflow = false) => {
-	const db = await getDatabase();
-	if (!db) return;
+const pruneCacheTable = async (storeName, ttlIndexName, maxAge, maxEntries, onlyOverflow = false) => {
+	await flushPendingAccessUpdates(storeName);
 	const cutoff = Date.now() - maxAge;
-	await new Promise((resolve) => {
-		try {
-			const transaction = db.transaction(storeName, "readwrite");
-			const store = transaction.objectStore(storeName);
-			const index = store.index(indexName);
+	await runTransaction(storeName, (store) => {
+		const pruneOverflow = () => {
 			const countRequest = store.count();
 			countRequest.onsuccess = () => {
 				let overLimit = Math.max(0, countRequest.result - maxEntries);
-				if (onlyOverflow && overLimit === 0) return;
-				const cursorRequest = index.openKeyCursor();
-				cursorRequest.onsuccess = () => {
-					const cursor = cursorRequest.result;
-					if (!cursor) return;
-					if (!(Number(cursor.key) <= cutoff) && overLimit <= 0) return;
+				if (overLimit <= 0) return;
+				const lruCursorRequest = store.index(LAST_ACCESSED_AT_INDEX).openKeyCursor();
+				lruCursorRequest.onsuccess = () => {
+					const cursor = lruCursorRequest.result;
+					if (!cursor || overLimit <= 0) return;
 					overLimit -= 1;
 					store.delete(cursor.primaryKey);
 					cursor.continue();
 				};
 			};
-			transaction.oncomplete = () => resolve();
-			transaction.onerror = () => {
-				iLog.w(`Failed to prune \`${storeName}\`:`, transaction.error);
-				resolve();
+		};
+		if (onlyOverflow) pruneOverflow();
+		else {
+			const ttlCursorRequest = store.index(ttlIndexName).openKeyCursor(IDBKeyRange.upperBound(cutoff));
+			ttlCursorRequest.onsuccess = () => {
+				const cursor = ttlCursorRequest.result;
+				if (!cursor) {
+					pruneOverflow();
+					return;
+				}
+				store.delete(cursor.primaryKey);
+				cursor.continue();
 			};
-			transaction.onabort = () => {
-				iLog.w(`Pruning \`${storeName}\` was aborted:`, transaction.error);
-				resolve();
-			};
-		} catch (error) {
-			iLog.w(`Failed to prune \`${storeName}\`:`, error);
-			resolve();
 		}
+	}, {
+		logLevel: "warn",
+		actionLabel: `Pruning \`${storeName}\``
 	});
 };
 /** 清空指定缓存表 */
 const clearCacheTables = async (storeNames) => {
+	storeNames.forEach((storeName) => clearPendingAccessUpdates(storeName));
 	return (await Promise.all(storeNames.map((storeName) => runTransaction(storeName, (store) => {
 		store.clear();
 	})))).every(Boolean);
@@ -7078,34 +8121,79 @@ const countCacheTable = async (storeNames) => {
 };
 
 // src/databases/illustration-cache.ts
+const DETAIL_WRITE_BATCH_DELAY_MS = 200;
+const DETAIL_WRITE_BATCH_MAX_SIZE = 30;
+const pendingDetailsBatch = /* @__PURE__ */ new Map();
+let detailsBatchTimer = null;
+let detailsCacheGeneration = 0;
+let pagehideFlushRegistered$1 = false;
 const pruneIllustrationCache = (store, onlyOverflow = false) => {
 	const settings = getSettings();
 	if (store === "illustrationDetailsCache") return pruneCacheTable(store, STATIC_DATE_INDEX, settings.illustrationStaticCacheTtlMs, settings.illustrationCacheMaxEntries, onlyOverflow);
 	return pruneCacheTable(store, CACHE_DATE_INDEX, settings.illustPagesCacheTtlMs, settings.illustPagesCacheMaxEntries, onlyOverflow);
 };
-const pendingOverflowChecks = /* @__PURE__ */ new Set();
+const overflowCheckCoalescer = createIdleCoalescer(() => getSettings().cacheCleanupIdleTimeoutMs);
 const scheduleOverflowCheck = (store) => {
-	if (pendingOverflowChecks.has(store)) return;
-	pendingOverflowChecks.add(store);
-	requestIdleCallback(() => {
-		pendingOverflowChecks.delete(store);
+	overflowCheckCoalescer.schedule(store, () => {
 		pruneIllustrationCache(store, true);
-	}, { timeout: getSettings().cacheCleanupIdleTimeoutMs });
+	});
 };
-/** 缓存作品详情；发布不足免缓存窗口的作品跳过缓存 */
-const cacheIllustrationDetails = async (illustrations, now = Date.now()) => {
+const ensurePagehideFlushListener$1 = () => {
+	if (pagehideFlushRegistered$1 || typeof window === "undefined") return;
+	pagehideFlushRegistered$1 = true;
+	window.addEventListener("pagehide", () => {
+		flushIllustrationDetailsCache();
+	});
+};
+/** 立即把微批队列中的作品详情写入 IndexedDB */
+const flushIllustrationDetailsCache = async () => {
+	if (detailsBatchTimer !== null) {
+		clearTimeout(detailsBatchTimer);
+		detailsBatchTimer = null;
+	}
+	if (!pendingDetailsBatch.size) return true;
+	const batch = Array.from(pendingDetailsBatch.values());
+	pendingDetailsBatch.clear();
+	return writeIllustrationDetailsBatch(batch);
+};
+/** 丢弃尚未落盘的作品详情微批队列，供“清除缓存”使用 */
+const discardPendingIllustrationDetailsCache = () => {
+	detailsCacheGeneration += 1;
+	if (detailsBatchTimer !== null) {
+		clearTimeout(detailsBatchTimer);
+		detailsBatchTimer = null;
+	}
+	pendingDetailsBatch.clear();
+};
+/** 将作品详情加入微批队列，合并排序或连续预览时的多次单条写入 */
+const enqueueIllustrationDetailsCache = (illustration) => {
+	pendingDetailsBatch.set(illustration.id, { details: illustration });
+	if (pendingDetailsBatch.size >= DETAIL_WRITE_BATCH_MAX_SIZE) {
+		flushIllustrationDetailsCache();
+		return;
+	}
+	if (detailsBatchTimer !== null) return;
+	ensurePagehideFlushListener$1();
+	detailsBatchTimer = setTimeout(() => {
+		flushIllustrationDetailsCache();
+	}, DETAIL_WRITE_BATCH_DELAY_MS);
+};
+const writeIllustrationDetailsBatch = async (items, now = Date.now()) => {
 	const { newIllustrationNoCacheMs } = getSettings();
-	const cacheable = illustrations.filter((illustration) => now - illustration.uploadTimestamp * 1e3 > newIllustrationNoCacheMs);
+	const cacheable = items.filter(({ details }) => !isWithinNoCacheWindow(details.uploadTimestamp, newIllustrationNoCacheMs, now));
 	if (!cacheable.length) return true;
+	const generation = detailsCacheGeneration;
 	const saved = await runTransaction(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, (store) => {
-		cacheable.forEach((illustration) => {
+		if (generation !== detailsCacheGeneration) return;
+		cacheable.forEach(({ details: illustration, dirty }) => {
 			const request = store.get(illustration.id);
 			request.onsuccess = () => {
 				const existing = request.result;
 				const entry = {
 					...illustration,
 					staticDate: existing?.staticDate ?? now,
-					cacheDate: now
+					cacheDate: dirty ? 0 : now,
+					lastAccessedAt: now
 				};
 				const putRequest = store.put(entry);
 				putRequest.onerror = () => {
@@ -7117,22 +8205,27 @@ const cacheIllustrationDetails = async (illustrations, now = Date.now()) => {
 			};
 		});
 	});
-	if (saved) scheduleOverflowCheck(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY);
+	if (saved && generation === detailsCacheGeneration) scheduleOverflowCheck(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY);
 	return saved;
 };
 /** 读取作品详情缓存。静态字段超过有效期时删除缓存并返回 `null` */
 const getCachedIllustrationDetails = async (id, now = Date.now(), mutableMaxAge = getSettings().illustrationMutableCacheTtlMs) => {
+	const queued = pendingDetailsBatch.get(id);
+	if (queued) return {
+		details: { ...queued.details },
+		mutableFresh: !queued.dirty
+	};
 	const { illustrationStaticCacheTtlMs } = getSettings();
 	const entry = await runRequest(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, "readonly", (store) => store.get(id));
 	if (!entry) return null;
-	const cacheDate = entry.cacheDate;
-	if (now - entry.staticDate > illustrationStaticCacheTtlMs) {
+	if (isCacheExpired(entry.staticDate, illustrationStaticCacheTtlMs, now)) {
 		deleteCachedIllustrationDetails([id]);
 		return null;
 	}
+	touchCacheAccess(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, id, now);
 	return {
 		details: stripCacheMetadata(entry),
-		mutableFresh: now - cacheDate <= mutableMaxAge
+		mutableFresh: !isCacheExpired(entry.cacheDate, mutableMaxAge, now)
 	};
 };
 /** 移除只用于缓存管理的时间字段，避免泄露到业务数据中 */
@@ -7140,17 +8233,47 @@ const stripCacheMetadata = (entry) => {
 	const details = { ...entry };
 	delete details.staticDate;
 	delete details.cacheDate;
+	delete details.lastAccessedAt;
 	return details;
+};
+/**
+* 收藏状态变更后原地更新缓存中的 `bookmarkId` 并将 `cacheDate` 标脏，
+* 保留静态字段与 stale-if-error 兜底能力。
+*/
+const patchCachedIllustrationBookmark = async (id, bookmarkId) => {
+	const queued = pendingDetailsBatch.get(id);
+	if (queued) {
+		const next = { ...queued.details };
+		if (bookmarkId) next.bookmarkId = bookmarkId;
+		else delete next.bookmarkId;
+		pendingDetailsBatch.set(id, {
+			details: next,
+			dirty: true
+		});
+	}
+	return runTransaction(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, (store) => {
+		const request = store.get(id);
+		request.onsuccess = () => {
+			const existing = request.result;
+			if (!existing) return;
+			const next = {
+				...existing,
+				cacheDate: 0
+			};
+			if (bookmarkId) next.bookmarkId = bookmarkId;
+			else delete next.bookmarkId;
+			const putRequest = store.put(next);
+			putRequest.onerror = () => {
+				iLog.w(`An error occurred while patching cached bookmark of illustration ${id}`, putRequest.error);
+			};
+		};
+	});
 };
 const deleteCachedIllustrationDetails = (ids) => {
 	if (!ids.length) return Promise.resolve(true);
-	return runTransaction(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, (store) => {
-		ids.forEach((id) => {
-			const request = store.delete(id);
-			request.onerror = () => {
-				iLog.w(`An error occurred while deleting cached details of illustration ${id}`, request.error);
-			};
-		});
+	for (const id of ids) pendingDetailsBatch.delete(id);
+	return deleteCacheKeys(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, ids, (id, error) => {
+		iLog.w(`An error occurred while deleting cached details of illustration ${id}`, error);
 	});
 };
 /** 缓存作品分页信息（图片访问链接与原始尺寸） */
@@ -7159,7 +8282,8 @@ const cacheIllustPages = async (id, pages, now = Date.now()) => {
 		const entry = {
 			id,
 			...pages,
-			cacheDate: now
+			cacheDate: now,
+			lastAccessedAt: now
 		};
 		const request = store.put(entry);
 		request.onerror = () => {
@@ -7174,12 +8298,11 @@ const getCachedIllustPages = async (id, now = Date.now()) => {
 	const { illustPagesCacheTtlMs } = getSettings();
 	const entry = await runRequest(ILLUST_PAGES_CACHE_TABLE_KEY, "readonly", (store) => store.get(id));
 	if (!entry) return null;
-	if (now - entry.cacheDate > illustPagesCacheTtlMs) {
-		runTransaction(ILLUST_PAGES_CACHE_TABLE_KEY, (store) => {
-			store.delete(id);
-		});
+	if (isCacheExpired(entry.cacheDate, illustPagesCacheTtlMs, now)) {
+		deleteCacheKeys(ILLUST_PAGES_CACHE_TABLE_KEY, [id]);
 		return null;
 	}
+	touchCacheAccess(ILLUST_PAGES_CACHE_TABLE_KEY, id, now);
 	return {
 		regularUrls: entry.regularUrls,
 		originalUrls: entry.originalUrls,
@@ -7189,41 +8312,42 @@ const getCachedIllustPages = async (id, now = Date.now()) => {
 };
 /** 清理过期的作品详情与分页缓存 */
 const pruneIllustrationCaches = async () => {
+	await flushIllustrationDetailsCache();
 	await Promise.all([pruneIllustrationCache(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY), pruneIllustrationCache(ILLUST_PAGES_CACHE_TABLE_KEY)]);
 };
 
 // src/databases/ugoira-cache.ts
-/** 剩余可用空间比例低于该值时不再写入缓存，避免挤占 Pixiv 自身的存储 */
-const MIN_FREE_STORAGE_RATIO = .2;
+const ugoiraPruneCoalescer = createIdleCoalescer(() => getSettings().cacheCleanupIdleTimeoutMs);
+const scheduleUgoiraPrune = () => {
+	ugoiraPruneCoalescer.schedule(UGOIRA_FRAMES_CACHE_TABLE_KEY, () => {
+		pruneUgoiraFrameCache();
+	});
+};
 const sumFrameSize = (frames) => frames.reduce((total, frame) => total + frame.blob.size, 0);
 /** 存储空间是否足够写入新的动图帧缓存 */
 const hasEnoughStorage = async (size) => {
 	try {
 		const estimate = await navigator.storage?.estimate?.();
-		if (!estimate?.quota || estimate.usage === void 0) return true;
-		return estimate.quota - estimate.usage - size > estimate.quota * MIN_FREE_STORAGE_RATIO;
+		return hasEnoughStorageQuota(estimate?.quota, estimate?.usage, size);
 	} catch {
 		return true;
 	}
 };
-/** 读取缓存的动图帧，过期或超出有效期时返回 `null` */
+/** 读取缓存的动图帧，过期或损坏时返回 `null` */
 const getCachedUgoiraFrames = async (id, now = Date.now()) => {
 	const { ugoiraCacheTtlMs } = getSettings();
 	const entry = await runRequest(UGOIRA_FRAMES_CACHE_TABLE_KEY, "readonly", (store) => store.get(id));
 	if (!entry?.frames?.length) return null;
-	if (now - entry.cacheDate > ugoiraCacheTtlMs) {
-		runTransaction(UGOIRA_FRAMES_CACHE_TABLE_KEY, (store) => {
-			store.delete(id);
-		});
+	if (isCacheExpired(entry.cacheDate, ugoiraCacheTtlMs, now)) {
+		deleteCacheKeys(UGOIRA_FRAMES_CACHE_TABLE_KEY, [id]);
 		return null;
 	}
-	if (!entry.frames.every((frame) => frame && typeof frame.file === "string" && frame.blob instanceof Blob)) {
+	if (!entry.frames.every(isValidUgoiraFrame)) {
 		iLog.w(`Cached ugoira frames of ${id} are corrupted, dropping them.`);
-		runTransaction(UGOIRA_FRAMES_CACHE_TABLE_KEY, (store) => {
-			store.delete(id);
-		});
+		deleteCacheKeys(UGOIRA_FRAMES_CACHE_TABLE_KEY, [id]);
 		return null;
 	}
+	touchCacheAccess(UGOIRA_FRAMES_CACHE_TABLE_KEY, id, now);
 	return { frames: entry.frames };
 };
 /** 缓存动图帧。空间不足或数据超出容量上限时跳过缓存 */
@@ -7231,107 +8355,90 @@ const cacheUgoiraFrames = async (id, data) => {
 	const size = sumFrameSize(data);
 	if (!data.length || size > getSettings().ugoiraCacheMaxBytes) return false;
 	if (!await hasEnoughStorage(size)) return false;
+	const now = Date.now();
 	const cached = await runTransaction(UGOIRA_FRAMES_CACHE_TABLE_KEY, (store) => {
 		const entry = {
 			id,
 			frames: data,
 			size,
-			cacheDate: Date.now()
+			cacheDate: now,
+			lastAccessedAt: now
 		};
 		const request = store.put(entry);
 		request.onerror = () => {
 			iLog.w(`Failed to cache ugoira frames of ${id}:`, request.error);
 		};
 	});
-	if (cached) pruneUgoiraFrameCache();
+	if (cached) scheduleUgoiraPrune();
 	return cached;
 };
 /**
-* 清理动图帧缓存：删除过期条目，并按“最旧优先”删除直到满足条目与字节上限。
+* 清理动图帧缓存：先删除过期条目，再按 `lastAccessedAt` 升序（近似 LRU）删除直到满足条目与字节上限。
 * Blob 在 IndexedDB 中是惰性引用，读取时不会真正加载字节。
 */
 const pruneUgoiraFrameCache = async () => {
-	const db = await getDatabase();
-	if (!db) return;
+	await flushPendingAccessUpdates(UGOIRA_FRAMES_CACHE_TABLE_KEY);
 	const { ugoiraCacheTtlMs, ugoiraCacheMaxEntries, ugoiraCacheMaxBytes } = getSettings();
 	const now = Date.now();
-	await new Promise((resolve) => {
-		try {
-			const transaction = db.transaction(UGOIRA_FRAMES_CACHE_TABLE_KEY, "readwrite");
-			const store = transaction.objectStore(UGOIRA_FRAMES_CACHE_TABLE_KEY);
-			const request = store.index(CACHE_DATE_INDEX).openCursor();
-			let totalSize = 0;
-			let totalCount = 0;
-			const entries = [];
-			request.onsuccess = () => {
-				const cursor = request.result;
-				if (!cursor) {
-					entries.sort((a, b) => a.cacheDate - b.cacheDate);
-					for (const entry of entries) {
-						if (!(now - entry.cacheDate > ugoiraCacheTtlMs) && totalCount <= ugoiraCacheMaxEntries && totalSize <= ugoiraCacheMaxBytes) break;
-						store.delete(entry.id);
-						totalCount -= 1;
-						totalSize -= entry.size;
-					}
-					return;
-				}
-				const value = cursor.value;
-				entries.push({
-					id: value.id,
-					size: value.size ?? 0,
-					cacheDate: value.cacheDate
+	await runTransaction(UGOIRA_FRAMES_CACHE_TABLE_KEY, (store) => {
+		const request = store.index(CACHE_DATE_INDEX).openCursor();
+		const entries = [];
+		request.onsuccess = () => {
+			const cursor = request.result;
+			if (!cursor) {
+				const evictionIds = selectUgoiraEvictionIds(entries, {
+					maxAgeMs: ugoiraCacheTtlMs,
+					maxEntries: ugoiraCacheMaxEntries,
+					maxBytes: ugoiraCacheMaxBytes,
+					now
 				});
-				totalCount += 1;
-				totalSize += value.size ?? 0;
-				cursor.continue();
-			};
-			request.onerror = () => {
-				iLog.w("Failed to read ugoira frames cache:", request.error);
-			};
-			transaction.oncomplete = () => resolve();
-			transaction.onerror = () => {
-				iLog.w("Failed to prune ugoira frames cache:", transaction.error);
-				resolve();
-			};
-			transaction.onabort = () => {
-				iLog.w("Pruning ugoira frames cache was aborted:", transaction.error);
-				resolve();
-			};
-		} catch (error) {
-			iLog.w("Failed to prune ugoira frames cache:", error);
-			resolve();
-		}
+				for (const id of evictionIds) store.delete(id);
+				return;
+			}
+			const value = cursor.value;
+			entries.push({
+				id: value.id,
+				size: value.size ?? 0,
+				cacheDate: value.cacheDate,
+				lastAccessedAt: value.lastAccessedAt
+			});
+			cursor.continue();
+		};
+		request.onerror = () => {
+			iLog.w("Failed to read ugoira frames cache:", request.error);
+		};
+	}, {
+		logLevel: "warn",
+		actionLabel: "Pruning ugoira frames cache"
 	});
 };
 /** 统计动图帧缓存的条目数与占用字节数 */
-const getUgoiraFrameCacheStats = async () => {
-	const db = await getDatabase();
-	if (!db) return {
+const getUgoiraFrameCacheStats = async () => runReadOnlyQuery(UGOIRA_FRAMES_CACHE_TABLE_KEY, {
+	count: 0,
+	bytes: 0
+}, (store, finish) => {
+	const request = store.openCursor();
+	let count = 0;
+	let bytes = 0;
+	request.onsuccess = () => {
+		const cursor = request.result;
+		if (!cursor) {
+			finish({
+				count,
+				bytes
+			});
+			return;
+		}
+		const entry = cursor.value;
+		count += 1;
+		bytes += entry.size ?? 0;
+		cursor.continue();
+	};
+	request.onerror = () => finish({
 		count: 0,
 		bytes: 0
-	};
-	return new Promise((resolve) => {
-		try {
-			const request = db.transaction(UGOIRA_FRAMES_CACHE_TABLE_KEY, "readonly").objectStore(UGOIRA_FRAMES_CACHE_TABLE_KEY).getAll();
-			request.onsuccess = () => {
-				const entries = request.result;
-				resolve({
-					count: entries.length,
-					bytes: entries.reduce((total, entry) => total + (entry.size ?? 0), 0)
-				});
-			};
-			request.onerror = () => resolve({
-				count: 0,
-				bytes: 0
-			});
-		} catch {
-			resolve({
-				count: 0,
-				bytes: 0
-			});
-		}
 	});
-};
+});
 
 // src/features/apng.ts
 const PNG_SIGNATURE = new Uint8Array([
@@ -7490,6 +8597,7 @@ const emptyLocalTagState = () => ({
 });
 const emptyTagTranslationState = () => ({ translations: {} });
 const pendingEdits = [];
+const pendingTranslationEdits = [];
 const readLocalTagState = () => GM_getValues({ [LOCAL_TAGS_KEY]: emptyLocalTagState() })[LOCAL_TAGS_KEY];
 const readTagTranslationState = () => {
 	const raw = GM_getValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: emptyTagTranslationState() })[LOCAL_TAG_TRANSLATIONS_KEY];
@@ -7510,27 +8618,28 @@ const ensureTagTranslationGmListener = () => {
 };
 const tagTranslationState = createReadThroughCache(() => {
 	ensureTagTranslationGmListener();
-	return readTagTranslationState();
+	const state = readTagTranslationState();
+	for (const edit of pendingTranslationEdits) edit(state);
+	return state;
 });
-const updateTagTranslationState = async (mutate) => {
-	ensureTagTranslationGmListener();
-	try {
-		await navigator.locks.request(LOCAL_TAG_TRANSLATIONS_KEY, () => {
-			const state = readTagTranslationState();
-			if (mutate(state)) GM_setValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: state });
-			tagTranslationState.invalidate();
-		});
-	} catch (error) {
-		iLog.e("Failed to update tag translation cache:", error);
-	}
-};
 let persistTimer = null;
+let translationPersistTimer = null;
 let persistSettingsSubscribed = false;
+let pagehideFlushRegistered = false;
+const ensurePagehideFlushListener = () => {
+	if (pagehideFlushRegistered || typeof window === "undefined") return;
+	pagehideFlushRegistered = true;
+	window.addEventListener("pagehide", () => {
+		flushLocalTagState();
+		flushTagTranslationState();
+	});
+};
 const ensurePersistSettingsListener = () => {
 	if (persistSettingsSubscribed) return;
 	persistSettingsSubscribed = true;
 	subscribeSettings((next, prev) => {
-		if (next.localTagPersistDelayMs !== prev.localTagPersistDelayMs && persistTimer !== null) {
+		if (next.localTagPersistDelayMs === prev.localTagPersistDelayMs) return;
+		if (persistTimer !== null) {
 			if (next.localTagPersistDelayMs === 0) flushLocalTagState();
 			else {
 				clearTimeout(persistTimer);
@@ -7538,13 +8647,29 @@ const ensurePersistSettingsListener = () => {
 				schedulePersist();
 			}
 		}
+		if (translationPersistTimer !== null) {
+			if (next.localTagPersistDelayMs === 0) flushTagTranslationState();
+			else {
+				clearTimeout(translationPersistTimer);
+				translationPersistTimer = null;
+				scheduleTranslationPersist();
+			}
+		}
 	});
 };
 /** 延迟批量落盘，合并同一轮操作中的多次写入 */
 const schedulePersist = () => {
 	ensurePersistSettingsListener();
+	ensurePagehideFlushListener();
 	if (persistTimer !== null) return;
 	persistTimer = setTimeout(flushLocalTagState, getSettings().localTagPersistDelayMs);
+};
+/** 延迟批量落盘标签翻译，避免批量翻译时反复全量序列化写回 GM 存储 */
+const scheduleTranslationPersist = () => {
+	ensurePersistSettingsListener();
+	ensurePagehideFlushListener();
+	if (translationPersistTimer !== null) return;
+	translationPersistTimer = setTimeout(flushTagTranslationState, getSettings().localTagPersistDelayMs);
 };
 /** 在浏览器锁内把待提交操作应用到最新的存储状态。 */
 const flushLocalTagState = async () => {
@@ -7565,6 +8690,28 @@ const flushLocalTagState = async () => {
 		});
 	} catch (error) {
 		iLog.e("Failed to save local tags:", error);
+	}
+};
+/** 在浏览器锁内把待提交的标签翻译写入应用到最新的存储状态。 */
+const flushTagTranslationState = async () => {
+	ensureTagTranslationGmListener();
+	if (translationPersistTimer !== null) {
+		clearTimeout(translationPersistTimer);
+		translationPersistTimer = null;
+	}
+	if (!pendingTranslationEdits.length) return;
+	try {
+		await navigator.locks.request(LOCAL_TAG_TRANSLATIONS_KEY, () => {
+			if (!pendingTranslationEdits.length) return;
+			const state = readTagTranslationState();
+			let changed = false;
+			for (const edit of pendingTranslationEdits) if (edit(state)) changed = true;
+			if (changed) GM_setValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: state });
+			pendingTranslationEdits.length = 0;
+			tagTranslationState.invalidate();
+		});
+	} catch (error) {
+		iLog.e("Failed to update tag translation cache:", error);
 	}
 };
 const invalidateLocalTagState = () => localTagState.invalidate();
@@ -7611,6 +8758,24 @@ const cacheLocalTagDetails = (tag, details) => {
 		item.metadata = metadata;
 		return true;
 	});
+};
+/** 清理所有本地标签中已过期的详情缓存 */
+const pruneLocalTagMetadataCache = async () => {
+	const ttl = getSettings().localTagMetadataCacheTtlMs;
+	const now = Date.now();
+	editLocalTags(({ tags }) => {
+		let changed = false;
+		for (const item of tags) {
+			if (!item.metadata) continue;
+			const age = now - item.metadata.cachedAt;
+			if (age < 0 || age >= ttl) {
+				delete item.metadata;
+				changed = true;
+			}
+		}
+		return changed;
+	});
+	await flushLocalTagState();
 };
 const getSortedLocalTags = () => {
 	const { tags, autoSort } = getLocalTagState();
@@ -7680,6 +8845,11 @@ const getCachedTagTranslation = (tag) => {
 	}
 	return entry.translation;
 };
+/** 统计当前标签翻译缓存条目数（含尚未落盘的内存写入） */
+const getTagTranslationCount = () => {
+	ensureTagTranslationGmListener();
+	return Object.keys(tagTranslationState.get().translations).length;
+};
 const evictOverflowTagTranslations = (state, maxEntries) => {
 	const entries = Object.entries(state.translations);
 	if (entries.length <= maxEntries) return false;
@@ -7688,28 +8858,43 @@ const evictOverflowTagTranslations = (state, maxEntries) => {
 	state.translations = Object.fromEntries(kept);
 	return true;
 };
-/** 缓存标签中文翻译；条目数超限时按容量一半向下取整淘汰最旧条目 */
-const cacheTagTranslation = (tag, translation) => updateTagTranslationState((state) => {
-	state.translations[tag] = {
-		translation,
-		cachedAt: Date.now()
+/** 缓存标签中文翻译；先更新内存态并防抖批量落盘，条目数超限时按容量一半向下取整淘汰最旧条目 */
+const cacheTagTranslation = (tag, translation) => {
+	ensureTagTranslationGmListener();
+	const cachedAt = Date.now();
+	const maxEntries = getSettings().tagTranslationCacheMaxEntries;
+	const edit = (state) => {
+		state.translations[tag] = {
+			translation,
+			cachedAt
+		};
+		evictOverflowTagTranslations(state, maxEntries);
+		return true;
 	};
-	evictOverflowTagTranslations(state, getSettings().tagTranslationCacheMaxEntries);
-	return true;
-});
+	edit(tagTranslationState.get());
+	pendingTranslationEdits.push(edit);
+	scheduleTranslationPersist();
+};
 /** 按当前有效期与容量清理已保存的标签翻译缓存 */
-const pruneTagTranslationCache = () => {
+const pruneTagTranslationCache = async () => {
+	await flushTagTranslationState();
 	const { tagTranslationCacheTtlMs, tagTranslationCacheMaxEntries } = getSettings();
 	const now = Date.now();
-	return updateTagTranslationState((state) => {
-		let changed = false;
-		for (const [tag, entry] of Object.entries(state.translations)) if (now - entry.cachedAt > tagTranslationCacheTtlMs) {
-			delete state.translations[tag];
-			changed = true;
-		}
-		if (evictOverflowTagTranslations(state, tagTranslationCacheMaxEntries)) changed = true;
-		return changed;
-	});
+	try {
+		await navigator.locks.request(LOCAL_TAG_TRANSLATIONS_KEY, () => {
+			const state = readTagTranslationState();
+			let changed = false;
+			for (const [tag, entry] of Object.entries(state.translations)) if (now - entry.cachedAt > tagTranslationCacheTtlMs) {
+				delete state.translations[tag];
+				changed = true;
+			}
+			if (evictOverflowTagTranslations(state, tagTranslationCacheMaxEntries)) changed = true;
+			if (changed) GM_setValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: state });
+			tagTranslationState.invalidate();
+		});
+	} catch (error) {
+		iLog.e("Failed to prune tag translation cache:", error);
+	}
 };
 const getTagFromPath = (pathname) => {
 	const match = pathname.match(/^\/(?:en\/)?tags\/([^/]+)/);
@@ -7720,59 +8905,30 @@ const getTagFromPath = (pathname) => {
 		return null;
 	}
 };
-/** 供“清除缓存”使用：丢弃标签状态与翻译的内存缓存 */
+/** 供“清除缓存”使用：清除本地标签附带的详情缓存与全部标签翻译缓存（保留用户保存的本地标签列表） */
 const clearLocalTagCaches = async () => {
 	ensureTagTranslationGmListener();
-	localTagState.invalidate();
-	tagTranslationState.invalidate();
+	if (translationPersistTimer !== null) {
+		clearTimeout(translationPersistTimer);
+		translationPersistTimer = null;
+	}
+	pendingTranslationEdits.length = 0;
+	editLocalTags(({ tags }) => {
+		let changed = false;
+		for (const item of tags) if (item.metadata) {
+			delete item.metadata;
+			changed = true;
+		}
+		return changed;
+	});
 	await Promise.all([flushLocalTagState(), navigator.locks.request(LOCAL_TAG_TRANSLATIONS_KEY, () => {
 		GM_deleteValues([LOCAL_TAG_TRANSLATIONS_KEY]);
 		tagTranslationState.invalidate();
 	}).catch((error) => {
 		iLog.e("Failed to clear tag translation cache:", error);
 	})]);
-};
-
-// ../../packages/core/src/infra/async.ts
-const pause = (ms, signal) => new Promise((resolve, reject) => {
-	signal?.throwIfAborted();
-	const abort = () => {
-		clearTimeout(timer);
-		reject(signal?.reason);
-	};
-	const timer = setTimeout(() => {
-		signal?.removeEventListener("abort", abort);
-		resolve();
-	}, ms);
-	signal?.addEventListener("abort", abort, { once: true });
-});
-const execLimitConcurrentPromises = async (tasks, limit = 48) => {
-	const results = [];
-	const workerCount = Math.max(1, Math.floor(limit));
-	let index = 0;
-	const executeNext = async () => {
-		if (index >= tasks.length) return;
-		const currentIndex = index++;
-		results[currentIndex] = await tasks[currentIndex]();
-		await executeNext();
-	};
-	await Promise.all(Array.from({ length: Math.min(workerCount, tasks.length) }, executeNext));
-	return results;
-};
-/**
-* 合并同一 key 的并发请求：在 `task` 完成前重复调用会复用同一个 Promise。
-*/
-const createPendingPromiseCache = () => {
-	const pending = /* @__PURE__ */ new Map();
-	return { run(key, task) {
-		const existing = pending.get(key);
-		if (existing) return existing;
-		const promise = task().finally(() => {
-			if (pending.get(key) === promise) pending.delete(key);
-		});
-		pending.set(key, promise);
-		return promise;
-	} };
+	localTagState.invalidate();
+	tagTranslationState.invalidate();
 };
 
 // ../../packages/core/src/infra/object.ts
@@ -8321,7 +9477,7 @@ const syncNativeBookmark = (illustId, nextBookmarkId) => {
 		bookmarkId: next,
 		version: bookmarkVersion
 	});
-	deleteCachedIllustrationDetails([illustId]);
+	patchIllustrationBookmarkCache(illustId, next);
 	for (const listener of listeners.get(illustId) ?? []) listener(next);
 	return next;
 };
@@ -8336,7 +9492,82 @@ const toggleBookmark = async (illustId, bookmarkId) => {
 // src/services/illustration.ts
 const USER_ILLUSTRATIONS_CACHE_PREFIX = "PIXIV_PREVIEWER_CACHED_ARTWORKS_OF_USER_";
 const USER_ILLUSTRATIONS_CACHE_VERSION = 1;
+const NEW_ILLUSTRATION_CACHE_PREFIX = "PIXIV_PREVIEWER_CACHED_NEW_ILLUST_";
+const NEW_ILLUSTRATION_CACHE_VERSION = 1;
 const pendingIllustrationDetails = createPendingPromiseCache();
+const getNewIllustrationCacheKey = (id) => `${NEW_ILLUSTRATION_CACHE_PREFIX}${id}`;
+const listNewIllustrationCacheKeys = () => {
+	if (typeof sessionStorage === "undefined") return [];
+	const keys = [];
+	for (let i = 0; i < sessionStorage.length; i += 1) {
+		const key = sessionStorage.key(i);
+		if (key?.startsWith(NEW_ILLUSTRATION_CACHE_PREFIX)) keys.push(key);
+	}
+	return keys;
+};
+const readNewIllustrationCache = (id) => {
+	if (typeof sessionStorage === "undefined") return null;
+	try {
+		const raw = sessionStorage.getItem(getNewIllustrationCacheKey(id));
+		if (!raw) return null;
+		const entry = JSON.parse(raw);
+		if (entry.version !== NEW_ILLUSTRATION_CACHE_VERSION || typeof entry.cachedAt !== "number" || !entry.details || typeof entry.details !== "object") return null;
+		return entry;
+	} catch (error) {
+		iLog.i("Failed to read new illustration session cache:", error);
+		return null;
+	}
+};
+const writeNewIllustrationCache = (details, now = Date.now()) => {
+	if (typeof sessionStorage === "undefined") return;
+	const key = getNewIllustrationCacheKey(details.id);
+	const value = JSON.stringify({
+		version: NEW_ILLUSTRATION_CACHE_VERSION,
+		cachedAt: now,
+		details
+	});
+	try {
+		sessionStorage.setItem(key, value);
+		return;
+	} catch (error) {
+		iLog.w("Failed to write new illustration session cache, retrying:", error);
+	}
+	try {
+		listNewIllustrationCacheKeys().forEach((item) => sessionStorage.removeItem(item));
+		sessionStorage.setItem(key, value);
+	} catch (error) {
+		iLog.w("Failed to write new illustration session cache:", error);
+	}
+};
+const deleteNewIllustrationCache = (id) => {
+	if (typeof sessionStorage === "undefined") return;
+	try {
+		sessionStorage.removeItem(getNewIllustrationCacheKey(id));
+	} catch {}
+};
+const patchNewIllustrationBookmark = (id, bookmarkId) => {
+	const existing = readNewIllustrationCache(id);
+	if (!existing) return;
+	const nextDetails = { ...existing.details };
+	if (bookmarkId) nextDetails.bookmarkId = bookmarkId;
+	else delete nextDetails.bookmarkId;
+	writeNewIllustrationCache(nextDetails, 0);
+};
+/** 清理 Session Storage 中缓存的新作品详情，供“清除缓存”使用 */
+const clearNewIllustrationsCache = () => {
+	if (typeof sessionStorage === "undefined") return;
+	listNewIllustrationCacheKeys().forEach((item) => sessionStorage.removeItem(item));
+};
+/** 使指定作品在 IndexedDB 与 Session Storage 中的详情缓存同时失效 */
+const invalidateIllustrationDetailsCache = (id) => {
+	deleteNewIllustrationCache(id);
+	return deleteCachedIllustrationDetails([id]);
+};
+/** 收藏状态变更后原地更新 IndexedDB 与 Session Storage 中的缓存记录 */
+const patchIllustrationBookmarkCache = (id, bookmarkId) => {
+	patchNewIllustrationBookmark(id, bookmarkId);
+	return patchCachedIllustrationBookmark(id, bookmarkId);
+};
 /** 请求指定作品的详细信息 */
 const requestIllustrationDetails = async (id, retry) => {
 	const requestUrl = `/touch/ajax/illust/details?illust_id=${id}`;
@@ -8354,9 +9585,10 @@ const requestIllustrationDetails = async (id, retry) => {
 	return details;
 };
 /**
-* 从 IndexedDB 或接口获取指定作品的详细信息。
+* 从 IndexedDB / Session Storage 或接口获取指定作品的详细信息。
 * 静态字段与可变字段分别控制有效期：可变字段过期时会重新请求，
 * 请求失败则退回缓存数据，避免排序因单个作品请求失败而中断。
+* 发布未满 `newIllustrationNoCacheMs` 的新作品不写入 IndexedDB，而是缓存于 Session Storage 在同一会话内复用。
 *
 * @param maxStale 可变字段的额外容忍时长（毫秒）。预览等不要求收藏数实时的场景
 * 可以传入更大的值，减少重复请求。
@@ -8365,9 +9597,18 @@ const getIllustrationDetailsWithCache = (id, { maxStale = 0, retry } = {}) => {
 	const signal = retry?.signal;
 	const getDetails = async () => {
 		signal?.throwIfAborted();
-		const { illustrationMutableCacheTtlMs } = getSettings();
-		const cached = await getCachedIllustrationDetails(id, Date.now(), illustrationMutableCacheTtlMs + maxStale);
+		const { illustrationMutableCacheTtlMs, newIllustrationNoCacheMs } = getSettings();
+		const now = Date.now();
+		const mutableMaxAge = illustrationMutableCacheTtlMs + maxStale;
+		let cached = await getCachedIllustrationDetails(id, now, mutableMaxAge);
 		signal?.throwIfAborted();
+		if (!cached) {
+			const sessionEntry = readNewIllustrationCache(id);
+			if (sessionEntry) cached = {
+				details: sessionEntry.details,
+				mutableFresh: now - sessionEntry.cachedAt <= mutableMaxAge
+			};
+		}
 		if (cached?.mutableFresh) {
 			iLog.d(`Use cached details of illustration ${id}`, cached.details);
 			return cached.details;
@@ -8376,7 +9617,12 @@ const getIllustrationDetailsWithCache = (id, { maxStale = 0, retry } = {}) => {
 			const illustDetails = await requestIllustrationDetails(id, retry);
 			signal?.throwIfAborted();
 			if (illustDetails) {
-				cacheIllustrationDetails([illustDetails]);
+				const fetchedAt = Date.now();
+				if (fetchedAt - illustDetails.uploadTimestamp * 1e3 <= newIllustrationNoCacheMs) writeNewIllustrationCache(illustDetails, fetchedAt);
+				else {
+					deleteNewIllustrationCache(id);
+					enqueueIllustrationDetailsCache(illustDetails);
+				}
 				return illustDetails;
 			}
 		} catch (error) {
@@ -8423,6 +9669,7 @@ const readUserIllustrationsCache = (userId) => {
 };
 /** 列出 Session Storage 中本功能写入的 key（先在遍历中收集，避免边删边遍历） */
 const listUserIllustrationsCacheKeys = () => {
+	if (typeof sessionStorage === "undefined") return [];
 	const keys = [];
 	for (let i = 0; i < sessionStorage.length; i += 1) {
 		const key = sessionStorage.key(i);
@@ -8491,6 +9738,7 @@ const runCachePrune = () => {
 				await new Promise((resolve) => whenIdle(resolve));
 				try {
 					await Promise.all([
+						pruneLocalTagMetadataCache(),
 						pruneTagTranslationCache(),
 						pruneIllustrationCaches(),
 						pruneUgoiraFrameCache()
@@ -8527,10 +9775,6 @@ const pruneCachesOnStartup = async () => {
 * 在配置缩小缓存上限或有效期后安排一次持久化缓存清理，不受启动单次标记阻止。
 */
 const scheduleCachePrune = () => runCachePrune();
-const countTagTranslations = () => {
-	const state = GM_getValues({ [LOCAL_TAG_TRANSLATIONS_KEY]: { translations: {} } })[LOCAL_TAG_TRANSLATIONS_KEY];
-	return Object.keys(state?.translations ?? {}).length;
-};
 const getCacheUsage = async () => {
 	const [counts, ugoira] = await Promise.all([countCacheTable(CACHE_TABLE_KEYS), getUgoiraFrameCacheStats()]);
 	return {
@@ -8538,12 +9782,15 @@ const getCacheUsage = async () => {
 		illustPages: counts["illustPagesCache"] ?? 0,
 		ugoiraFrames: counts["ugoiraFramesCache"] ?? 0,
 		ugoiraBytes: ugoira.bytes,
-		tagTranslations: countTagTranslations()
+		tagTranslations: getTagTranslationCount()
 	};
 };
-/** 清空全部本地缓存（IndexedDB、会话存储、标签翻译） */
+/** 清空全部本地缓存（IndexedDB、会话存储、标签元数据与翻译） */
 const clearAllLocalCaches = async () => {
+	discardPendingIllustrationDetailsCache();
+	clearPendingAccessUpdates();
 	clearUserIllustrationsCache();
+	clearNewIllustrationsCache();
 	await clearLocalTagCaches();
 	const cleared = await clearCacheTables(CACHE_TABLE_KEYS);
 	if (!cleared) iLog.w("Failed to clear some IndexedDB caches.");
@@ -8604,7 +9851,7 @@ const getTagTranslation = (tag) => {
 	return pendingTranslations.run(tag, async () => {
 		const body = await requestTagTopBody(tag);
 		const translation = getBodyTranslation(tag, body);
-		await cacheTagTranslation(tag, translation);
+		cacheTagTranslation(tag, translation);
 		return translation;
 	});
 };
@@ -8838,22 +10085,38 @@ var ZipImagePlayer = class {
 
 // src/features/ugoira-renderer.ts
 const ugoiraMetaCache = createLru(100);
+const pendingUgoiraMeta = createPendingPromiseCache();
+function raceWithSignal(promise, signal) {
+	if (!signal) return promise;
+	if (signal.aborted) return Promise.reject(signal.reason);
+	return new Promise((resolve, reject) => {
+		const onAbort = () => reject(signal.reason);
+		signal.addEventListener("abort", onAbort, { once: true });
+		promise.then((value) => {
+			signal.removeEventListener("abort", onAbort);
+			resolve(value);
+		}, (error) => {
+			signal.removeEventListener("abort", onAbort);
+			reject(error);
+		});
+	});
+}
 function setUgoiraMetaCacheMaxEntries(maxEntries) {
 	ugoiraMetaCache.setMaxSize(maxEntries);
 }
 async function getUgoiraMetadata(galleryId, signal) {
 	const cached = ugoiraMetaCache.get(galleryId);
 	if (cached) return cached;
-	const response = await fetch(getUgoiraMetadataRequestUrl(galleryId), {
-		signal,
-		credentials: "same-origin"
-	});
-	if (!response.ok) throw new Error(`HTTP ${response.status}`);
-	const data = await response.json();
-	if (data.error || !data.body) throw new Error(data.message || "Invalid Ugoira metadata");
-	ugoiraMetaCache.setMaxSize(getSettings().previewCacheMaxEntries);
-	ugoiraMetaCache.set(galleryId, data.body);
-	return data.body;
+	if (signal?.aborted) return Promise.reject(signal.reason);
+	return raceWithSignal(pendingUgoiraMeta.run(galleryId, async () => {
+		const response = await fetch(getUgoiraMetadataRequestUrl(galleryId), { credentials: "same-origin" });
+		if (!response.ok) throw new Error(`HTTP ${response.status}`);
+		const data = await response.json();
+		if (data.error || !data.body) throw new Error(data.message || "Invalid Ugoira metadata");
+		ugoiraMetaCache.setMaxSize(getSettings().previewCacheMaxEntries);
+		ugoiraMetaCache.set(galleryId, data.body);
+		return data.body;
+	}), signal);
 }
 function renderPixivUgoira({ galleryId, container, signal, onReady, onError }) {
 	let disposed = false;
@@ -8877,15 +10140,37 @@ function renderPixivUgoira({ galleryId, container, signal, onReady, onError }) {
 		try {
 			const settings = getSettings();
 			ugoiraMetaCache.setMaxSize(settings.previewCacheMaxEntries);
-			const metadata = await getUgoiraMetadata(galleryId, signal);
-			if (disposed || signal.aborted) return;
 			const cached = await getCachedUgoiraFrames(galleryId).catch(() => null);
 			if (disposed || signal.aborted) return;
 			const canvas = container.ownerDocument.createElement("canvas");
+			const { ugoiraChunkBytes, ugoiraTrailerBytes } = getSettings();
+			if (cached?.frames.length) {
+				player = new ZipImagePlayer({
+					canvas,
+					chunkSize: ugoiraChunkBytes,
+					trailerBytes: ugoiraTrailerBytes,
+					onError: fail,
+					source: "",
+					metadata: {
+						mime_type: cached.frames[0]?.blob.type || "image/jpeg",
+						frames: cached.frames.map(({ file, delay }) => ({
+							file,
+							delay
+						}))
+					},
+					cachedFrames: cached.frames.map((frame) => frame.blob),
+					onFirstFrame: (width, height) => {
+						if (disposed || signal.aborted) return;
+						container.replaceChildren(canvas);
+						onReady(width, height);
+					}
+				});
+				return;
+			}
+			const metadata = await getUgoiraMetadata(galleryId, signal);
+			if (disposed || signal.aborted) return;
 			const decodedFrames = [];
 			let decodedFrameCount = 0;
-			const hasCachedFrames = cached?.frames.length === metadata.frames.length;
-			const { ugoiraChunkBytes, ugoiraTrailerBytes } = getSettings();
 			player = new ZipImagePlayer({
 				canvas,
 				chunkSize: ugoiraChunkBytes,
@@ -8896,7 +10181,6 @@ function renderPixivUgoira({ galleryId, container, signal, onReady, onError }) {
 					mime_type: metadata.mime_type,
 					frames: metadata.frames
 				},
-				cachedFrames: hasCachedFrames ? cached.frames.map((frame) => frame.blob) : void 0,
 				onFrameDecoded: ({ index, file, delay, blob }) => {
 					decodedFrames[index] = {
 						file,
@@ -9102,16 +10386,25 @@ async function encodeUgoiraApng({ metadata, source, onProgress, signal }) {
 	return new Blob([bytes], { type: "image/apng" });
 }
 async function createUgoiraAnimation({ tools, galleryId, format, onProgress, signal }) {
-	const metadata = await getUgoiraMetadata(galleryId, signal);
-	signal.throwIfAborted();
 	const cached = await getCachedUgoiraFrames(galleryId).catch(() => null);
+	signal.throwIfAborted();
+	const cachedFrames = cached?.frames.length ? cached.frames : void 0;
+	const metadata = cachedFrames ? {
+		src: "",
+		originalSrc: "",
+		mime_type: cachedFrames[0]?.blob.type || "image/jpeg",
+		frames: cachedFrames.map(({ file, delay }) => ({
+			file,
+			delay
+		}))
+	} : await getUgoiraMetadata(galleryId, signal);
 	signal.throwIfAborted();
 	const source = await loadFrameSource({
 		tools,
 		metadata,
 		onProgress,
 		signal,
-		cachedFrames: cached?.frames.length === metadata.frames.length && cached.frames.every((frame, index) => frame.file === metadata.frames[index].file) ? cached.frames : void 0
+		cachedFrames
 	});
 	return format === "apng" ? encodeUgoiraApng({
 		metadata,
@@ -9244,13 +10537,6 @@ function disableUgoiraPlayOverlay(target) {
 		icon.style.pointerEvents = "none";
 	});
 }
-function getBookmarkColor(count) {
-	if (count > 5e4) return "rgb(159, 18, 57)";
-	if (count > 1e4) return "rgb(220, 38, 38)";
-	if (count > 5e3) return "rgb(29, 78, 216)";
-	if (count > 1e3) return "rgb(21, 128, 61)";
-	return "rgb(71, 85, 105)";
-}
 /** 把收藏状态写回详情；重复应用同一状态不会再次改变收藏数。 */
 function applyBookmark(details, bookmarkId) {
 	const wasBookmarked = Boolean(details.bookmarkId);
@@ -9259,8 +10545,7 @@ function applyBookmark(details, bookmarkId) {
 	if (bookmarked !== wasBookmarked) details.bookmarkUserTotal = Math.max(0, details.bookmarkUserTotal + (bookmarked ? 1 : -1));
 	return {
 		count: details.bookmarkUserTotal,
-		favorited: bookmarked,
-		background: getBookmarkColor(details.bookmarkUserTotal)
+		favorited: bookmarked
 	};
 }
 function buildItems(illustId, pages) {
@@ -9306,8 +10591,7 @@ function buildMeta(details) {
 	return {
 		favorite: {
 			count: bookmarkUserTotal,
-			favorited: Boolean(bookmarkId),
-			background: getBookmarkColor(bookmarkUserTotal)
+			favorited: Boolean(bookmarkId)
 		},
 		badges
 	};
@@ -9322,34 +10606,50 @@ pixiv-icon[name="24/Play"] {
 }`, PREVIEW_STYLE_ID);
 	const initialCacheMax = getSettings().previewCacheMaxEntries;
 	const pagesCache = createLru(initialCacheMax);
+	const pendingIllustPages = createPendingPromiseCache();
 	setUgoiraMetaCacheMaxEntries(initialCacheMax);
+	function raceWithSignal(promise, signal) {
+		if (!signal) return promise;
+		if (signal.aborted) return Promise.reject(signal.reason);
+		return new Promise((resolve, reject) => {
+			const onAbort = () => reject(signal.reason);
+			signal.addEventListener("abort", onAbort, { once: true });
+			promise.then((value) => {
+				signal.removeEventListener("abort", onAbort);
+				resolve(value);
+			}, (error) => {
+				signal.removeEventListener("abort", onAbort);
+				reject(error);
+			});
+		});
+	}
 	async function loadIllustPages(illustId, signal) {
 		const memoryCached = pagesCache.get(illustId);
 		if (memoryCached) return memoryCached;
-		const persisted = await getCachedIllustPages(illustId).catch(() => null);
-		if (persisted) {
-			pagesCache.set(illustId, persisted);
-			return persisted;
-		}
-		const response = await fetch(getIllustPagesRequestUrl(illustId), {
-			signal,
-			credentials: "same-origin"
-		});
-		if (!response.ok) throw new Error(`HTTP ${response.status}`);
-		const data = await response.json();
-		if (data.error) {
-			iLog.e(`An error occurred while requesting preview urls of illust ${illustId}: ${data.message}`);
-			return null;
-		}
-		const pages = {
-			regularUrls: data.body.map((item) => item.urls.regular),
-			originalUrls: data.body.map((item) => item.urls.original),
-			widths: data.body.map((item) => item.width),
-			heights: data.body.map((item) => item.height)
-		};
-		pagesCache.set(illustId, pages);
-		cacheIllustPages(illustId, pages);
-		return pages;
+		if (signal?.aborted) return Promise.reject(signal.reason);
+		return raceWithSignal(pendingIllustPages.run(illustId, async () => {
+			const persisted = await getCachedIllustPages(illustId).catch(() => null);
+			if (persisted) {
+				pagesCache.set(illustId, persisted);
+				return persisted;
+			}
+			const response = await fetch(getIllustPagesRequestUrl(illustId), { credentials: "same-origin" });
+			if (!response.ok) throw new Error(`HTTP ${response.status}`);
+			const data = await response.json();
+			if (data.error) {
+				iLog.e(`An error occurred while requesting preview urls of illust ${illustId}: ${data.message}`);
+				return null;
+			}
+			const pages = {
+				regularUrls: data.body.map((item) => item.urls.regular),
+				originalUrls: data.body.map((item) => item.urls.original),
+				widths: data.body.map((item) => item.width),
+				heights: data.body.map((item) => item.height)
+			};
+			pagesCache.set(illustId, pages);
+			cacheIllustPages(illustId, pages);
+			return pages;
+		}), signal);
 	}
 	document.addEventListener("pointermove", (event) => {
 		if (event.ctrlKey || event.metaKey || event.target === host.root.host || !getSettings().linkBlank) return;
@@ -9546,6 +10846,56 @@ function debounce(func, delay = 100) {
 	return debounced;
 }
 
+// src/features/local-tags-store.ts
+let gmTagListenerRegistered = false;
+let onRemoteLocalTagsUpdate = null;
+let visitUrlWatcherRegistered = false;
+let lastRecordedVisitTag = null;
+/** 仅按路径变更重置已记录的访问标签，避免在同一标签页重复启停功能时重复计数 */
+const resetLocalTagVisitTrackingOnPath = (pathname) => {
+	if (getTagFromPath(pathname) !== lastRecordedVisitTag) lastRecordedVisitTag = null;
+};
+/** 同一路径下仅记录一次本地标签访问计数 */
+const syncLocalTagVisitForPath = (pathname) => {
+	const tag = getTagFromPath(pathname);
+	if (tag && tag !== lastRecordedVisitTag) {
+		lastRecordedVisitTag = tag;
+		recordLocalTagVisit(tag);
+		return true;
+	}
+	if (!tag) lastRecordedVisitTag = null;
+	return false;
+};
+const setRemoteLocalTagsUpdateHandler = (handler) => {
+	onRemoteLocalTagsUpdate = handler;
+};
+const ensureLocalTagGmListener = () => {
+	if (gmTagListenerRegistered) return;
+	gmTagListenerRegistered = true;
+	GM_addValueChangeListener(LOCAL_TAGS_KEY, (_key, _oldValue, _newValue, remote) => {
+		if (!remote) return;
+		invalidateLocalTagState();
+		onRemoteLocalTagsUpdate?.();
+	});
+};
+const ensureLocalTagVisitUrlWatcher = () => {
+	if (visitUrlWatcherRegistered) return;
+	visitUrlWatcherRegistered = true;
+	onUrlChange(() => resetLocalTagVisitTrackingOnPath(location.pathname));
+};
+const bindLocalTagFlushOnPageHide = () => {
+	const onPageHide = () => void flushLocalTagState();
+	const onVisibilityChange = () => {
+		if (document.visibilityState === "hidden") onPageHide();
+	};
+	window.addEventListener("pagehide", onPageHide);
+	document.addEventListener("visibilitychange", onVisibilityChange);
+	return () => {
+		window.removeEventListener("pagehide", onPageHide);
+		document.removeEventListener("visibilitychange", onVisibilityChange);
+	};
+};
+
 // src/icons/settings.svg
 var settings_default = "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n  aria-hidden=\"true\"\n  focusable=\"false\"\n>\n  <path\n    d=\"m9.2 4.6.8-2.6h4l.8 2.6 2.1 1.2 2.6-.6 2 3.5-1.8 2v2.5l1.8 2-2 3.5-2.6-.6-2.1 1.2L14 22h-4l-.8-2.6-2.1-1.2-2.6.6-2-3.5 1.8-2v-2.5l-1.8-2 2-3.5 2.6.6Z\"\n  />\n  <circle cx=\"12\" cy=\"12\" r=\"3\" />\n</svg>";
 
@@ -9689,7 +11039,7 @@ const getLocalTagColor = (tag) => {
 	return backgrounds[(first * 31 + last) % backgrounds.length];
 };
 
-// src/features/local-tags.ts
+// src/features/local-tags-ui.ts
 const TAG_LINK_SELECTOR = "a[href*=\"/tags/\"]:not(nav > a, .gtm-new-work-tag-event-click, .gtm-new-work-translate-tag-event-click, .gtm-new-work-tag-thumbnail-event-click, [data-ga4-label=\"tab_link\"], [data-ga4-label=\"suggest_chip\"], [data-ga4-label=\"delete_button\"], [data-ga4-label=\"submit_button\"])";
 const PIXIV_FAVORITE_TAG_BUTTON_LABELS = [
 	/^(?:编辑|編輯|(?:添加|新增)(?:进|到|至))(?:喜欢|喜爱|喜歡|喜愛)的(?:标签|標籤)$/,
@@ -9700,108 +11050,24 @@ const PIXIV_FAVORITE_TAG_BUTTON_LABELS = [
 const POPOVER_ID = "pp-local-tag-popover";
 const MANAGER_ID = "pp-local-tags-manager";
 const STRIP_CLASS = "pp-local-tags";
-const createButton = (label, onClick) => {
-	return $("<button>").attr("type", "button").text(label).css("height", "100%").on("click", onClick);
+const isFavoriteTagButtonLabel = (label) => {
+	const trimmed = label.trim();
+	return PIXIV_FAVORITE_TAG_BUTTON_LABELS.some((pattern) => pattern.test(trimmed));
 };
-const createIconButton = (label, icon, onClick) => createButton(label, onClick).addClass("pp-tag-icon").attr({
-	title: label,
-	"aria-label": label
-}).html(icon).css("height", "32px");
-const createTagLink = ({ tag, label }) => {
-	const background = getLocalTagColor(tag);
-	const link = $("<a>").attr({
-		href: `/tags/${encodeURIComponent(tag)}`,
-		title: tag
-	}).css({
-		backgroundColor: background,
-		color: "#fff"
-	}).append($("<span>").text(label || tag));
-	if (label) link.append($("<small>").text(tag));
-	return link;
+const isLocalTagStripHostPath = (pathname) => {
+	const normalized = pathname.replace(/^\/en(?=\/|$)/, "") || "/";
+	return /^\/(?:illustration\/?|manga\/?|cate_r18\.php)?$/.test(normalized);
 };
-const getTagFromSearchUrl = (url) => {
-	try {
-		const parsed = new URL(url, location.href);
-		if (parsed.origin !== location.origin) return null;
-		const match = parsed.pathname.match(/^\/ajax\/search\/top\/([^/]+)\/?$/);
-		if (!match) return null;
-		return decodeURIComponent(match[1]);
-	} catch {
-		return null;
-	}
+const extractArtworkIdFromThumbnail = (thumbnailUrl) => thumbnailUrl.match(/\/(\d+)(?:-[\da-zA-Z]+)?_p\d+/)?.[1] ?? null;
+const calculatePopoverPosition = ({ linkOffsetLeft, linkOffsetTop, linkHeight, scrollLeft, scrollTop, viewportWidth, viewportHeight, popoverWidth, popoverHeight }) => {
+	const linkTop = linkOffsetTop - scrollTop;
+	const linkBottom = linkTop + linkHeight;
+	return {
+		left: Math.max(12, Math.min(linkOffsetLeft - scrollLeft, viewportWidth - popoverWidth - 12)),
+		top: linkBottom + popoverHeight + 8 <= viewportHeight - 12 ? linkBottom + 8 : Math.max(12, linkTop - popoverHeight - 8)
+	};
 };
-const recordTagSearchTotal = (tag, data) => {
-	if (!getSettings().enableLocalTags) return;
-	const response = data;
-	if (!response || response.error) return;
-	recordTagTotal(tag, response.body);
-};
-let isSearchIntercepted = false;
-/** 拦截页面自身的标签 top 搜索请求，记录访问标签页时的作品总数（仅安装一次） */
-const interceptTagSearchRequests = () => {
-	if (isSearchIntercepted) return;
-	isSearchIntercepted = true;
-	try {
-		interceptNetwork(unsafeWindow, (url) => getSettings().enableLocalTags && getTagFromSearchUrl(url) !== null, (data, url) => {
-			const tag = getTagFromSearchUrl(url);
-			if (tag) recordTagSearchTotal(tag, data);
-		});
-	} catch (error) {
-		iLog.w("Failed to intercept requests for local tags:", error);
-	}
-};
-const getTagLink = (target) => {
-	if (!(target instanceof Element)) return null;
-	const link = $(target).closest(TAG_LINK_SELECTOR).get(0);
-	if (!link) return null;
-	const url = new URL($(link).prop("href"));
-	if (url.origin !== location.origin) return null;
-	return getTagFromPath(url.pathname) ? link : null;
-};
-let activeLocalTagsTeardown = null;
-let gmTagListenerRegistered = false;
-let onRemoteLocalTagsUpdate = null;
-let visitUrlWatcherRegistered = false;
-let lastRecordedVisitTag = null;
-/** 仅按路径变更重置已记录的访问标签，避免在同一标签页重复启停功能时重复计数 */
-const resetLocalTagVisitTrackingOnPath = (pathname) => {
-	if (getTagFromPath(pathname) !== lastRecordedVisitTag) lastRecordedVisitTag = null;
-};
-/** 同一路径下仅记录一次本地标签访问计数 */
-const syncLocalTagVisitForPath = (pathname) => {
-	const tag = getTagFromPath(pathname);
-	if (tag && tag !== lastRecordedVisitTag) {
-		lastRecordedVisitTag = tag;
-		recordLocalTagVisit(tag);
-		return true;
-	}
-	if (!tag) lastRecordedVisitTag = null;
-	return false;
-};
-const ensureLocalTagGmListener = () => {
-	if (gmTagListenerRegistered) return;
-	gmTagListenerRegistered = true;
-	GM_addValueChangeListener(LOCAL_TAGS_KEY, (_key, _oldValue, _newValue, remote) => {
-		if (!remote) return;
-		invalidateLocalTagState();
-		onRemoteLocalTagsUpdate?.();
-	});
-};
-const ensureLocalTagVisitUrlWatcher = () => {
-	if (visitUrlWatcherRegistered) return;
-	visitUrlWatcherRegistered = true;
-	onUrlChange(() => resetLocalTagVisitTrackingOnPath(location.pathname));
-};
-const unloadLocalTags = () => {
-	if (!activeLocalTagsTeardown) return;
-	activeLocalTagsTeardown();
-	activeLocalTagsTeardown = null;
-};
-const loadLocalTags = () => {
-	if (activeLocalTagsTeardown || $(`#${POPOVER_ID}`).length) return;
-	ensureLocalTagVisitUrlWatcher();
-	ensureLocalTagGmListener();
-	let disposed = false;
+const injectLocalTagsStyles = () => {
 	injectStyle(`
     #${POPOVER_ID}, #${MANAGER_ID}, .${STRIP_CLASS} {
       --pp-tag-bg: #fff; --pp-tag-fg: #333; --pp-tag-muted: #666;
@@ -9897,6 +11163,35 @@ const loadLocalTags = () => {
       }
     }
   `, LOCAL_TAGS_STYLE_ID);
+};
+const createButton = (label, onClick) => {
+	return $("<button>").attr("type", "button").text(label).css("height", "100%").on("click", onClick);
+};
+const createIconButton = (label, icon, onClick) => createButton(label, onClick).addClass("pp-tag-icon").attr({
+	title: label,
+	"aria-label": label
+}).html(icon).css("height", "32px");
+const createTagLink = ({ tag, label }) => {
+	const background = getLocalTagColor(tag);
+	const link = $("<a>").attr({
+		href: `/tags/${encodeURIComponent(tag)}`,
+		title: tag
+	}).css({
+		backgroundColor: background,
+		color: "#fff"
+	}).append($("<span>").text(label || tag));
+	if (label) link.append($("<small>").text(tag));
+	return link;
+};
+const getTagLink = (target) => {
+	if (!(target instanceof Element)) return null;
+	const link = $(target).closest(TAG_LINK_SELECTOR).get(0);
+	if (!link) return null;
+	const url = new URL($(link).prop("href"));
+	if (url.origin !== location.origin) return null;
+	return getTagFromPath(url.pathname) ? link : null;
+};
+const createLocalTagPopover = (deps) => {
 	const popover = $("<div>").attr({
 		id: POPOVER_ID,
 		role: "dialog",
@@ -9919,47 +11214,14 @@ const loadLocalTags = () => {
 	});
 	let activeLink = null;
 	let activeTag = null;
-	let addingTag = null;
-	let showTimer;
-	let hideTimer;
 	let scrollParents = $();
-	const addTagFromApi = (tag, button) => {
-		if (addingTag) return;
-		addingTag = tag;
-		button?.prop("disabled", true);
-		button?.text(Texts.tag_adding);
-		updateAction();
-		getTagTranslation(tag).then((label) => {
-			if (disposed || !getSettings().enableLocalTags) return;
-			addLocalTag(tag, label);
-			refresh();
-		}).finally(() => {
-			addingTag = null;
-			if (disposed) return;
-			button?.prop("disabled", false);
-			updateAction();
-		}).catch((error) => {
-			if (disposed) return;
-			if (button !== action || activeTag === tag) button?.text(Texts.tag_addFailed);
-			iLog.w("Failed to add local tag:", error);
-		});
-	};
 	const action = createButton(Texts.tag_add, () => {
-		if (activeTag) addTagFromApi(activeTag, action);
+		if (activeTag) deps.onAddTag(activeTag, action);
 	});
 	content.append(title, abstract, stats, action);
 	popover.append(preview, content);
 	popover.appendTo("body");
-	const manager = $("<dialog>").attr({
-		id: MANAGER_ID,
-		closedby: "any",
-		"aria-labelledby": "pp-local-tags-heading"
-	}).appendTo("body");
-	const hidePopover = () => {
-		clearTimeout(showTimer);
-		clearTimeout(hideTimer);
-		showTimer = void 0;
-		hideTimer = void 0;
+	const hide = () => {
 		popover.prop("hidden", true);
 		scrollParents.off("scroll.ppLocalTags");
 		scrollParents = $();
@@ -9967,24 +11229,26 @@ const loadLocalTags = () => {
 		activeTag = null;
 	};
 	const updateAction = () => {
-		const pending = !!activeTag && addingTag === activeTag;
+		const pending = !!activeTag && deps.getAddingTag() === activeTag;
 		action.prop("hidden", !activeTag || hasLocalTag(activeTag)).prop("disabled", pending).text(pending ? Texts.tag_adding : Texts.tag_add);
 	};
-	const positionPopover = () => {
+	const position = () => {
 		if (!activeLink || popover.prop("hidden")) return;
 		const link = $(activeLink);
 		const offset = link.offset();
 		const viewport = $(window);
-		const linkTop = offset.top - viewport.scrollTop();
-		const linkBottom = linkTop + link.outerHeight();
-		const width = popover.outerWidth();
-		const height = popover.outerHeight();
-		const left = Math.max(12, Math.min(offset.left - viewport.scrollLeft(), viewport.width() - width - 12));
-		const top = linkBottom + height + 8 <= viewport.height() - 12 ? linkBottom + 8 : Math.max(12, linkTop - height - 8);
-		popover.css({
-			left,
-			top
+		const coords = calculatePopoverPosition({
+			linkOffsetLeft: offset.left,
+			linkOffsetTop: offset.top,
+			linkHeight: link.outerHeight(),
+			scrollLeft: viewport.scrollLeft(),
+			scrollTop: viewport.scrollTop(),
+			viewportWidth: viewport.width(),
+			viewportHeight: viewport.height(),
+			popoverWidth: popover.outerWidth(),
+			popoverHeight: popover.outerHeight()
 		});
+		popover.css(coords);
 	};
 	const updateStats = async (tag, link) => {
 		if (!hasLocalTag(tag)) return;
@@ -9993,19 +11257,19 @@ const loadLocalTags = () => {
 		stats.prop("hidden", false);
 		try {
 			const total = await getTagCurrentTotal(tag);
-			if (disposed || total === void 0 || activeLink !== link || activeTag !== tag) return;
+			if (deps.isDisposed() || total === void 0 || activeLink !== link || activeTag !== tag) return;
 			if (lastTotal === void 0) stats.text(formatText(Texts.tag_total, total));
 			else {
 				const added = total - lastTotal;
 				stats.text(added >= 0 ? formatText(Texts.tag_totalAdded, total, added) : formatText(Texts.tag_totalRemoved, total, -added));
 			}
-			positionPopover();
+			position();
 		} catch {}
 	};
-	const showPopover = async (link) => {
-		if (disposed) return;
+	const show = async (link) => {
+		if (deps.isDisposed()) return;
 		const tag = getTagFromPath(new URL($(link).prop("href")).pathname);
-		if (!tag || !$.contains($("html").get(0), link) || manager.prop("open")) return;
+		if (!tag || !$.contains($("html").get(0), link) || deps.isManagerOpen()) return;
 		activeLink = link;
 		activeTag = tag;
 		title.text(tag);
@@ -10016,17 +11280,17 @@ const loadLocalTags = () => {
 		popover.prop("hidden", false);
 		scrollParents.off("scroll.ppLocalTags");
 		scrollParents = $(link).parents();
-		scrollParents.on("scroll.ppLocalTags", hidePopover);
+		scrollParents.on("scroll.ppLocalTags", deps.onScrollHide);
 		updateAction();
-		positionPopover();
+		position();
 		updateStats(tag, link);
 		try {
 			const details = await getTagDetails(tag);
-			if (disposed || activeLink !== link || activeTag !== tag) return;
+			if (deps.isDisposed() || activeLink !== link || activeTag !== tag) return;
 			title.text(details.tag || tag);
 			abstract.text(details.abstract || Texts.tag_noDescription);
 			if (details.thumbnail) {
-				const artworkId = details.thumbnail.match(/\/(\d+)(?:-[\da-zA-Z]+)?_p\d+/)?.[1];
+				const artworkId = extractArtworkIdFromThumbnail(details.thumbnail);
 				if (artworkId) preview.attr("href", `https://www.pixiv.net/artworks/${artworkId}`);
 				thumbnail.attr({
 					alt: formatText(Texts.tag_thumbnail, details.tag || tag),
@@ -10034,12 +11298,41 @@ const loadLocalTags = () => {
 				}).prop("hidden", false);
 			}
 		} catch {
-			if (disposed || activeLink !== link || activeTag !== tag) return;
+			if (deps.isDisposed() || activeLink !== link || activeTag !== tag) return;
 			abstract.text(Texts.tag_loadFailed);
 		}
-		if (!disposed) positionPopover();
+		if (!deps.isDisposed()) position();
 	};
-	const renderManager = () => {
+	const destroy = () => {
+		scrollParents.off("scroll.ppLocalTags");
+		scrollParents = $();
+		activeLink = null;
+		activeTag = null;
+		popover.remove();
+	};
+	return {
+		element: popover,
+		getActiveLink: () => activeLink,
+		getActiveTag: () => activeTag,
+		isActionButton: (button) => button === action,
+		show,
+		hide,
+		position,
+		updateAction,
+		destroy
+	};
+};
+const createLocalTagsManager = (deps) => {
+	const manager = $("<dialog>").attr({
+		id: MANAGER_ID,
+		closedby: "any",
+		"aria-labelledby": "pp-local-tags-heading"
+	}).appendTo("body");
+	const isOpen = () => Boolean(manager.prop("open"));
+	const close = () => {
+		if (isOpen()) manager.get(0).close();
+	};
+	const render = () => {
 		const focusKey = manager.find(":focus").attr("data-focus-key");
 		const drafts = new Map(manager.find("input[type=\"text\"]").toArray().filter((input) => $(input).val() !== $(input).prop("defaultValue")).map((input) => [$(input).attr("data-focus-key"), $(input).val()]));
 		manager.empty();
@@ -10053,7 +11346,7 @@ const loadLocalTags = () => {
 		}).prop("checked", getLocalTagState().autoSort);
 		autoSort.on("change", () => {
 			setLocalTagAutoSort(autoSort.prop("checked"));
-			refresh();
+			deps.onRefresh();
 		});
 		sortLabel.append(autoSort, Texts.tag_autoSort);
 		manager.append(header, sortLabel);
@@ -10066,7 +11359,7 @@ const loadLocalTags = () => {
 			event.preventDefault();
 			moveLocalTag(draggedRow.attr("data-tag"), list.children().index(draggedRow));
 			draggedRow = null;
-			refresh();
+			deps.onRefresh();
 		});
 		tags.forEach((item, index) => {
 			const row = $("<li>").attr("data-tag", item.tag);
@@ -10093,12 +11386,12 @@ const loadLocalTags = () => {
 				}).on("dragend", () => {
 					if (!draggedRow) return;
 					draggedRow = null;
-					refresh();
+					deps.onRefresh();
 				}).on("keydown", (event) => {
 					if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
 					event.preventDefault();
 					moveLocalTag(item.tag, index + (event.key === "ArrowUp" ? -1 : 1));
-					refresh();
+					deps.onRefresh();
 				});
 				rowHeading.append(handle);
 				row.on("dragover", (event) => {
@@ -10128,15 +11421,15 @@ const loadLocalTags = () => {
 				const label = input.val().trim();
 				renameLocalTag(item.tag, label);
 				input.val(label).prop("defaultValue", label);
-				refresh();
+				deps.onRefresh();
 			});
 			const up = createButton(Texts.tag_moveUp, () => {
 				moveLocalTag(item.tag, index - 1);
-				refresh();
+				deps.onRefresh();
 			});
 			const down = createButton(Texts.tag_moveDown, () => {
 				moveLocalTag(item.tag, index + 1);
-				refresh();
+				deps.onRefresh();
 			});
 			up.attr({
 				"data-focus-key": `up:${item.tag}`,
@@ -10154,7 +11447,7 @@ const loadLocalTags = () => {
 			});
 			const remove = createIconButton(formatText(Texts.tag_remove, item.label || item.tag), trashIcon, () => {
 				removeLocalTag(item.tag);
-				refresh();
+				deps.onRefresh();
 			}).addClass("pp-tag-danger");
 			form.append(input, save, up, down, remove);
 			row.append(rowHeading, form);
@@ -10163,59 +11456,61 @@ const loadLocalTags = () => {
 		manager.append(list);
 		if (focusKey) manager.find("[data-focus-key]").filter((_, element) => $(element).attr("data-focus-key") === focusKey).trigger("focus");
 	};
-	const openManager = () => {
-		hidePopover();
-		if (!manager.prop("open")) manager.empty();
-		renderManager();
-		if (!manager.prop("open")) manager.get(0).showModal();
+	const open = () => {
+		if (!isOpen()) manager.empty();
+		render();
+		if (!isOpen()) manager.get(0).showModal();
 	};
+	const destroy = () => {
+		close();
+		manager.remove();
+	};
+	return {
+		element: manager,
+		isOpen,
+		open,
+		close,
+		render,
+		destroy
+	};
+};
+const createLocalTagStripController = (deps) => {
 	const renderStrip = (strip) => {
 		strip.empty();
 		const tag = getTagFromPath(location.pathname);
 		if (tag) {
-			if (hasLocalTag(tag)) strip.append(createButton(Texts.tag_manage, openManager));
+			if (hasLocalTag(tag)) strip.append(createButton(Texts.tag_manage, deps.onOpenManager));
 			else {
-				const addButton = createButton(Texts.tag_add, () => addTagFromApi(tag, addButton));
+				const addButton = createButton(Texts.tag_add, () => deps.onAddTag(tag, addButton));
 				strip.append(addButton);
 			}
 			return;
 		}
 		const tags = getSortedLocalTags();
-		strip.append(tags.length >= 10 ? createIconButton(Texts.tag_manage, settings_default, openManager) : createButton(Texts.tag_manage, openManager));
+		strip.append(tags.length >= 10 ? createIconButton(Texts.tag_manage, settings_default, deps.onOpenManager) : createButton(Texts.tag_manage, deps.onOpenManager));
 		const links = $("<span>").attr("data-tag-links", "");
 		links.append(...tags.map(createTagLink));
 		strip.append(links);
 	};
-	function refresh() {
-		if (disposed) return;
-		$(`.${STRIP_CLASS}`).each((_, strip) => renderStrip($(strip)));
-		updateAction();
-		positionPopover();
-		if (manager.prop("open")) renderManager();
-	}
 	const mountStrip = (parent, before) => {
-		if (parent.children(`.${STRIP_CLASS}`).length) return;
+		if (parent.children(`.${"pp-local-tags"}`).length) return;
 		const strip = $(parent.is("ul") ? "<li>" : "<span>").addClass(STRIP_CLASS);
 		renderStrip(strip);
 		before.before(strip);
 	};
 	const mountEntries = () => {
-		if ($(`.${STRIP_CLASS}`).length) return;
-		const pathname = location.pathname.replace(/^\/en(?=\/|$)/, "") || "/";
-		if (getTagFromPath(pathname)) {
-			const edit = $("button").filter((_, button) => {
-				const label = $(button).text().trim();
-				return PIXIV_FAVORITE_TAG_BUTTON_LABELS.some((pattern) => pattern.test(label));
-			}).first();
+		if ($(`.${"pp-local-tags"}`).length) return;
+		if (getTagFromPath(location.pathname)) {
+			const edit = $("button").filter((_, button) => isFavoriteTagButtonLabel($(button).text())).first();
 			if (edit.length) mountStrip(edit.parent(), edit);
-		} else if (/^\/(?:illustration\/?|manga\/?|cate_r18\.php)?$/.test(pathname)) {
-			const firstTag = $(TAG_LINK_SELECTOR).filter((_, link) => !$(link).closest(`.${STRIP_CLASS}, header`).length && !!getTagLink(link)).first();
+		} else if (isLocalTagStripHostPath(location.pathname)) {
+			const firstTag = $(TAG_LINK_SELECTOR).filter((_, link) => !$(link).closest(`.${"pp-local-tags"}, header`).length && !!getTagLink(link)).first();
 			if (!firstTag.length) return;
 			let first = firstTag;
 			let parent = firstTag.parent();
 			while (parent.length && !parent.is("body")) {
 				if (parent.find("a[href*=\"/artworks/\"]").length) return;
-				if (parent.find(TAG_LINK_SELECTOR).length > 1 || parent.is("nav, ul, [role=tablist]") || ["flex", "inline-flex"].includes(parent.css("display"))) {
+				if (parent.find("a[href*=\"/tags/\"]:not(nav > a, .gtm-new-work-tag-event-click, .gtm-new-work-translate-tag-event-click, .gtm-new-work-tag-thumbnail-event-click, [data-ga4-label=\"tab_link\"], [data-ga4-label=\"suggest_chip\"], [data-ga4-label=\"delete_button\"], [data-ga4-label=\"submit_button\"])").length > 1 || parent.is("nav, ul, [role=tablist]") || ["flex", "inline-flex"].includes(parent.css("display"))) {
 					mountStrip(parent, first);
 					return;
 				}
@@ -10224,27 +11519,149 @@ const loadLocalTags = () => {
 			}
 		}
 	};
+	const refreshAll = () => {
+		$(`.${STRIP_CLASS}`).each((_, strip) => renderStrip($(strip)));
+	};
+	const removeAll = () => {
+		$(`.${STRIP_CLASS}`).remove();
+	};
+	return {
+		refreshAll,
+		mountEntries,
+		removeAll
+	};
+};
+
+// src/features/local-tags-interceptor.ts
+const getTagFromSearchUrl = (url, baseHref = location.href, expectedOrigin = location.origin) => {
+	try {
+		const parsed = new URL(url, baseHref);
+		if (parsed.origin !== expectedOrigin) return null;
+		const match = parsed.pathname.match(/^\/ajax\/search\/top\/([^/]+)\/?$/);
+		if (!match) return null;
+		return decodeURIComponent(match[1]);
+	} catch {
+		return null;
+	}
+};
+const extractTagSearchBody = (data) => {
+	const response = data;
+	if (!response || response.error) return void 0;
+	return response.body;
+};
+const recordTagSearchTotal = (tag, data) => {
+	if (!getSettings().enableLocalTags) return false;
+	const body = extractTagSearchBody(data);
+	if (body === void 0) return false;
+	recordTagTotal(tag, body);
+	return true;
+};
+let isSearchIntercepted = false;
+/** 拦截页面自身的标签 top 搜索请求，记录访问标签页时的作品总数（仅安装一次） */
+const interceptTagSearchRequests = () => {
+	if (isSearchIntercepted) return;
+	isSearchIntercepted = true;
+	try {
+		interceptNetwork(unsafeWindow, (url) => getSettings().enableLocalTags && getTagFromSearchUrl(url) !== null, (data, url) => {
+			const tag = getTagFromSearchUrl(url);
+			if (tag) recordTagSearchTotal(tag, data);
+		});
+	} catch (error) {
+		iLog.w("Failed to intercept requests for local tags:", error);
+	}
+};
+
+// src/features/local-tags.ts
+let activeLocalTagsTeardown = null;
+const unloadLocalTags = () => {
+	if (!activeLocalTagsTeardown) return;
+	activeLocalTagsTeardown();
+	activeLocalTagsTeardown = null;
+};
+const loadLocalTags = () => {
+	if (activeLocalTagsTeardown || $(`#${"pp-local-tag-popover"}`).length) return;
+	ensureLocalTagVisitUrlWatcher();
+	ensureLocalTagGmListener();
+	injectLocalTagsStyles();
+	let disposed = false;
+	let addingTag = null;
+	let showTimer;
+	let hideTimer;
+	const clearTimers = () => {
+		clearTimeout(showTimer);
+		clearTimeout(hideTimer);
+		showTimer = void 0;
+		hideTimer = void 0;
+	};
+	const manager = createLocalTagsManager({ onRefresh: () => refresh() });
+	const hidePopover = () => {
+		clearTimers();
+		popover.hide();
+	};
+	const addTagFromApi = (tag, button) => {
+		if (addingTag) return;
+		addingTag = tag;
+		button?.prop("disabled", true);
+		button?.text(Texts.tag_adding);
+		popover.updateAction();
+		getTagTranslation(tag).then((label) => {
+			if (disposed || !getSettings().enableLocalTags) return;
+			addLocalTag(tag, label);
+			refresh();
+		}).finally(() => {
+			addingTag = null;
+			if (disposed) return;
+			button?.prop("disabled", false);
+			popover.updateAction();
+		}).catch((error) => {
+			if (disposed) return;
+			if (!popover.isActionButton(button) || popover.getActiveTag() === tag) button?.text(Texts.tag_addFailed);
+			iLog.w("Failed to add local tag:", error);
+		});
+	};
+	const popover = createLocalTagPopover({
+		isDisposed: () => disposed,
+		isManagerOpen: () => manager.isOpen(),
+		getAddingTag: () => addingTag,
+		onAddTag: addTagFromApi,
+		onScrollHide: hidePopover
+	});
+	const openManager = () => {
+		hidePopover();
+		manager.open();
+	};
+	const strips = createLocalTagStripController({
+		onOpenManager: openManager,
+		onAddTag: addTagFromApi
+	});
+	function refresh() {
+		if (disposed) return;
+		strips.refreshAll();
+		popover.updateAction();
+		popover.position();
+		if (manager.isOpen()) manager.render();
+	}
 	const enter = (event) => {
 		const target = event.target;
-		if ($(target).closest(popover).length) {
+		if ($(target).closest(popover.element).length) {
 			clearTimeout(hideTimer);
 			hideTimer = void 0;
 			return;
 		}
 		const link = getTagLink(target);
-		if (!link || $(link).closest(manager).length) return;
+		if (!link || $(link).closest(manager.element).length) return;
 		clearTimeout(hideTimer);
 		hideTimer = void 0;
-		if (link === activeLink) return;
+		if (link === popover.getActiveLink()) return;
 		clearTimeout(showTimer);
-		showTimer = setTimeout(() => void showPopover(link), getSettings().localTagPopoverShowDelayMs);
+		showTimer = setTimeout(() => void popover.show(link), getSettings().localTagPopoverShowDelayMs);
 	};
 	const leave = (event) => {
 		const link = getTagLink(event.target);
 		const target = event.target;
-		if (!link && !$(target).closest(popover).length) return;
+		if (!link && !$(target).closest(popover.element).length) return;
 		const related = event.relatedTarget;
-		if (related instanceof Node && ($(related).closest(popover).length || link && $(related).closest(link).length)) return;
+		if (related instanceof Node && ($(related).closest(popover.element).length || link && $(related).closest(link).length)) return;
 		clearTimeout(showTimer);
 		showTimer = void 0;
 		clearTimeout(hideTimer);
@@ -10253,7 +11670,7 @@ const loadLocalTags = () => {
 	$(document).on("mouseover.ppLocalTags", enter).on("focusin.ppLocalTags", enter).on("mouseout.ppLocalTags", leave).on("focusout.ppLocalTags", leave).on("keydown.ppLocalTags", (event) => {
 		if (event.key === "Escape") hidePopover();
 	}).on("scroll.ppLocalTags", hidePopover);
-	$(window).on("resize.ppLocalTags", positionPopover);
+	$(window).on("resize.ppLocalTags", popover.position);
 	const visitPage = () => {
 		if (disposed) return;
 		if (syncLocalTagVisitForPath(location.pathname)) refresh();
@@ -10261,22 +11678,18 @@ const loadLocalTags = () => {
 	const stopUrlChange = onUrlChange(() => {
 		if (disposed) return;
 		hidePopover();
-		if (manager.prop("open")) manager.get(0).close();
-		$(`.${STRIP_CLASS}`).remove();
+		manager.close();
+		strips.removeAll();
 		visitPage();
-		mountEntries();
+		strips.mountEntries();
 	});
-	onRemoteLocalTagsUpdate = refresh;
-	const onPageHide = () => void flushLocalTagState();
-	const onVisibilityChange = () => {
-		if (document.visibilityState === "hidden") onPageHide();
-	};
-	window.addEventListener("pagehide", onPageHide);
-	document.addEventListener("visibilitychange", onVisibilityChange);
+	setRemoteLocalTagsUpdateHandler(refresh);
+	const unbindPageHide = bindLocalTagFlushOnPageHide();
 	const debouncedObserver = debounce(() => {
 		if (disposed) return;
+		const activeLink = popover.getActiveLink();
 		if (activeLink && !$.contains($("html").get(0), activeLink)) hidePopover();
-		mountEntries();
+		strips.mountEntries();
 	}, () => getSettings().localTagRenderDebounceMs);
 	const observer = new MutationObserver(debouncedObserver);
 	observer.observe($("body").get(0), {
@@ -10284,12 +11697,7 @@ const loadLocalTags = () => {
 		subtree: true
 	});
 	const unsubscribeSettings = subscribeSettings((next, prev) => {
-		if (next.localTagPopoverShowDelayMs !== prev.localTagPopoverShowDelayMs || next.localTagPopoverHideDelayMs !== prev.localTagPopoverHideDelayMs) {
-			clearTimeout(showTimer);
-			clearTimeout(hideTimer);
-			showTimer = void 0;
-			hideTimer = void 0;
-		}
+		if (next.localTagPopoverShowDelayMs !== prev.localTagPopoverShowDelayMs || next.localTagPopoverHideDelayMs !== prev.localTagPopoverHideDelayMs) clearTimers();
 		if (next.localTagRenderDebounceMs !== prev.localTagRenderDebounceMs && debouncedObserver.isPending()) {
 			debouncedObserver.cancel();
 			debouncedObserver();
@@ -10299,31 +11707,21 @@ const loadLocalTags = () => {
 		disposed = true;
 		unsubscribeSettings();
 		flushLocalTagState();
-		clearTimeout(showTimer);
-		clearTimeout(hideTimer);
-		showTimer = void 0;
-		hideTimer = void 0;
+		clearTimers();
 		debouncedObserver.cancel();
 		observer.disconnect();
-		scrollParents.off("scroll.ppLocalTags");
-		scrollParents = $();
+		popover.destroy();
 		$(document).off(".ppLocalTags");
 		$(window).off(".ppLocalTags");
 		stopUrlChange();
-		window.removeEventListener("pagehide", onPageHide);
-		document.removeEventListener("visibilitychange", onVisibilityChange);
-		onRemoteLocalTagsUpdate = null;
-		if (manager.prop("open")) manager.get(0).close();
-		popover.remove();
-		manager.remove();
-		$(`.${STRIP_CLASS}`).remove();
+		unbindPageHide();
+		setRemoteLocalTagsUpdateHandler(null);
+		manager.destroy();
+		strips.removeAll();
 	};
 	visitPage();
-	mountEntries();
+	strips.mountEntries();
 };
-
-// src/icons/play.svg
-var play_default = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg viewBox=\"0 0 24 24\"\n     style=\"width: 48px; height: 48px; stroke: none; line-height: 0; font-size: 0px; vertical-align: middle;\">\n    <circle cx=\"12\"\n            cy=\"12\"\n            r=\"10\"\n            style=\"fill: rgba(0, 0, 0, 0.32);\" />\n    <path d=\"M9,8.74841664 L9,15.2515834 C9,15.8038681 9.44771525,16.2515834 10,16.2515834&#xA;C10.1782928,16.2515834 10.3533435,16.2039156 10.5070201,16.1135176 L16.0347118,12.8619342&#xA;C16.510745,12.5819147 16.6696454,11.969013 16.3896259,11.4929799&#xA;C16.3034179,11.3464262 16.1812655,11.2242738 16.0347118,11.1380658 L10.5070201,7.88648243&#xA;C10.030987,7.60646294 9.41808527,7.76536339 9.13806578,8.24139652&#xA;C9.04766776,8.39507316 9,8.57012386 9,8.74841664 Z\"\n          style=\"fill: rgb(245, 245, 245);\" />\n</svg>";
 
 // src/utils/dom.ts
 /**
@@ -10364,6 +11762,9 @@ const waitFor = (probe, action, { interval, maxAttempts, onGiveUp } = {}) => {
 	step();
 	return () => clearTimeout(timer);
 };
+
+// src/icons/play.svg
+var play_default = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg viewBox=\"0 0 24 24\"\n     style=\"width: 48px; height: 48px; stroke: none; line-height: 0; font-size: 0px; vertical-align: middle;\">\n    <circle cx=\"12\"\n            cy=\"12\"\n            r=\"10\"\n            style=\"fill: rgba(0, 0, 0, 0.32);\" />\n    <path d=\"M9,8.74841664 L9,15.2515834 C9,15.8038681 9.44771525,16.2515834 10,16.2515834&#xA;C10.1782928,16.2515834 10.3533435,16.2039156 10.5070201,16.1135176 L16.0347118,12.8619342&#xA;C16.510745,12.5819147 16.6696454,11.969013 16.3896259,11.4929799&#xA;C16.3034179,11.3464262 16.1812655,11.2242738 16.0347118,11.1380658 L10.5070201,7.88648243&#xA;C10.030987,7.60646294 9.41808527,7.76536339 9.13806578,8.24139652&#xA;C9.04766776,8.39507316 9,8.57012386 9,8.74841664 Z\"\n          style=\"fill: rgb(245, 245, 245);\" />\n</svg>";
 
 // src/icons/heart.svg
 var heart_default = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg viewBox=\"0 0 32 32\"\n     width=\"32\"\n     height=\"32\">\n    <path d=\"&#xA;M21,5.5 C24.8659932,5.5 28,8.63400675 28,12.5 C28,18.2694439 24.2975093,23.1517313 17.2206059,27.1100183&#xA;C16.4622493,27.5342993 15.5379984,27.5343235 14.779626,27.110148 C7.70250208,23.1517462 4,18.2694529 4,12.5&#xA;C4,8.63400691 7.13400681,5.5 11,5.5 C12.829814,5.5 14.6210123,6.4144028 16,7.8282366&#xA;C17.3789877,6.4144028 19.170186,5.5 21,5.5 Z\" />\n    <path d=\"M16,11.3317089 C15.0857201,9.28334665 13.0491506,7.5 11,7.5&#xA;C8.23857625,7.5 6,9.73857647 6,12.5 C6,17.4386065 9.2519779,21.7268174 15.7559337,25.3646328&#xA;C15.9076021,25.4494645 16.092439,25.4494644 16.2441073,25.3646326 C22.7480325,21.7268037 26,17.4385986 26,12.5&#xA;C26,9.73857625 23.7614237,7.5 21,7.5 C18.9508494,7.5 16.9142799,9.28334665 16,11.3317089 Z\"\n          style=\"fill: #fafafa;\" />\n</svg>";
@@ -10501,26 +11902,88 @@ const createSortBookmarkButton = (illustId, initialBookmarkId, onToggle, signal)
 	return button;
 };
 
-// src/features/sort.ts
-const BOOKMARK_USER_PAGE_ILLUSTRATION_LIST_SELECTOR = "ul.sc-e967f3f1-1.cEOodl";
+// src/features/sort-pipeline.ts
 const USER_TYPE_ARTWORKS_PER_PAGE = 48;
-const ARTWORK_LINK_SELECTOR = "a[href*=\"/artworks/\"]";
-const NEXT_SORT_PAGE_STORAGE_KEY = "PIXIV_PREVIEWER_L_NEXT_SORT_PAGE";
+const SEARCH_RESULT_SORT_TYPES = /* @__PURE__ */ new Set([
+	0,
+	1,
+	2,
+	3,
+	4
+]);
+const USER_PROFILE_SORT_TYPES = /* @__PURE__ */ new Set([
+	7,
+	8,
+	9
+]);
+const GAP_LIST_SORT_TYPES = /* @__PURE__ */ new Set([
+	5,
+	6,
+	7,
+	8,
+	9,
+	10
+]);
+const isSearchResultSortType = (type) => SEARCH_RESULT_SORT_TYPES.has(type);
+const isUserProfileSortType = (type) => USER_PROFILE_SORT_TYPES.has(type);
+const isGapListSortType = (type) => GAP_LIST_SORT_TYPES.has(type);
 const getSortPathname = (url) => url.pathname.replace(/^\/en(?=\/)/, "");
 const getSortPageKey = (url) => {
 	const params = new URLSearchParams(url.search);
 	params.sort();
 	return `${getSortPathname(url)}?${params}`;
 };
-const takeNextSortPage = () => {
-	try {
-		const pageKey = sessionStorage.getItem(NEXT_SORT_PAGE_STORAGE_KEY);
-		if (pageKey !== null) sessionStorage.removeItem(NEXT_SORT_PAGE_STORAGE_KEY);
-		return pageKey;
-	} catch (error) {
-		iLog.w("Failed to read pending artwork sort page:", error);
-		return null;
+const mergeSortUrlSearchParams = (baseSearchParams, pageSearchParams) => {
+	const merged = new URLSearchParams(baseSearchParams);
+	pageSearchParams.forEach((value, key) => {
+		merged.set(key, value);
+	});
+	return merged;
+};
+const selectUserIllustrationIds = (type, collection) => {
+	if (type === 7) return collection.artworks;
+	if (type === 8) return collection.illusts;
+	return collection.manga;
+};
+const buildSortPageSearchParams = (type, baseSearchParams, page, userWorkIds) => {
+	const searchParams = new URLSearchParams(baseSearchParams);
+	searchParams.set("p", String(page));
+	if (isUserProfileSortType(type)) {
+		searchParams.set("is_first_page", page > 1 ? "0" : "1");
+		searchParams.delete("ids[]");
+		const ids = userWorkIds ?? [];
+		const lastPage = Math.ceil(ids.length / 48);
+		if (page > lastPage) throw new Error(formatText(Texts.sort_emptyWorksPage, page));
+		const fromIndex = (page - 1) * 48;
+		ids.slice(fromIndex, page * 48).forEach((id) => searchParams.append("ids[]", id));
+		return {
+			searchParams,
+			lastPage
+		};
 	}
+	if (type === 10) searchParams.set("offset", String((page - 1) * 48));
+	return { searchParams };
+};
+const shouldStopOnEmptyArtworkPage = ({ page, startPage, lastPage, responseLastPage }) => {
+	const expectedLastPage = lastPage ?? responseLastPage;
+	if (page === startPage || expectedLastPage !== void 0 && page <= expectedLastPage) return false;
+	return true;
+};
+const filterAndSortDetailedIllustrations = (detailedIllustrations, { favFilter, orderType }) => {
+	let missingBookmarkCounts = 0;
+	const filtered = [];
+	for (const illustration of detailedIllustrations) if (illustration.bookmarkCountUnknown) {
+		missingBookmarkCounts += 1;
+		if (favFilter <= 0) filtered.push(illustration);
+	} else if (illustration.bookmarkUserTotal >= favFilter) filtered.push(illustration);
+	return {
+		illustrations: orderType === "bookmark" ? [...filtered].sort((a, b) => b.bookmarkUserTotal - a.bookmarkUserTotal) : filtered,
+		missingBookmarkCounts
+	};
+};
+const resolveNextSortPageNumber = ({ currentUrlHref, trackedPageHref, currentPageNumber, nextSortPage, isListConnected }) => {
+	if (currentUrlHref === trackedPageHref && nextSortPage && isListConnected) return nextSortPage;
+	return currentPageNumber + 1;
 };
 const parseExcludedTags = (raw) => raw.split(",").map((tag) => tag.trim().toLowerCase()).filter(Boolean);
 /** 仅依据列表字段即可判定的过滤条件，在请求作品详情前先剔除。 */
@@ -10535,384 +11998,6 @@ const filterListIllustrations = (illustrations, { hideFavorite, hideByTag, hideB
 		return true;
 	});
 };
-let isInitialized = false;
-const loadIllustSort = (setButtonsVisible, sortButton) => {
-	if (isInitialized) return;
-	const setSortBusy = (busy) => {
-		if (!sortButton) return;
-		labelButton(sortButton, busy ? Texts.label_sorting : Texts.label_sort);
-		sortButton.setAttribute("aria-busy", String(busy));
-	};
-	class IllustSorter {
-		type;
-		illustrations = [];
-		nextSortPage;
-		listElement = $();
-		bookmarkChanges;
-		progressElement = $();
-		progressText = $();
-		reset(type) {
-			this.type = type;
-			this.illustrations = [];
-			this.nextSortPage = void 0;
-			this.listElement = getIllustrationsListDom(type);
-			this.progressElement.remove();
-			this.progressElement = $(document.createElement("div")).attr({ id: "pp-sort-progress" }).css({
-				width: "100%",
-				display: "flex",
-				"flex-direction": "column",
-				"align-items": "center",
-				"justify-content": "center",
-				gap: "6px"
-			}).append($(new Image(96, 96)).attr({
-				id: "sort-progress__loading",
-				src: g_loadingImage
-			}).css({ "border-radius": "50%" })).prependTo(this.listElement).hide();
-			this.progressText = $(document.createElement("div")).attr({ id: "pp-sort-progress__text" }).css({
-				"text-align": "center",
-				"font-size": "16px",
-				"font-weight": "bold",
-				color: "initial"
-			}).appendTo(this.progressElement);
-		}
-		async sort({ type, api, searchParams, settings, isCurrentPage, retryControls }) {
-			iLog.i("Start to sort illustrations.");
-			const { pageCount, favFilter, orderType } = settings;
-			try {
-				setSortBusy(true);
-				const illustrationsById = /* @__PURE__ */ new Map();
-				const startPage = Number(searchParams.get("p") ?? 1);
-				let nextPage = startPage;
-				let lastPage;
-				for (let page = startPage; page < startPage + pageCount && page <= (lastPage ?? 1e400); page += 1) {
-					searchParams.set("p", String(page));
-					if ([
-						7,
-						8,
-						9
-					].includes(type)) {
-						searchParams.set("is_first_page", page > 1 ? "0" : "1");
-						searchParams.delete("ids[]");
-						const userId = searchParams.get("user_id") || "";
-						const userIllustrations = await getUserIllustrationsWithCache(userId, {
-							...retryControls,
-							onRequesting: () => this.setProgress(Texts.sort_getUserWorks)
-						});
-						if (!isCurrentPage()) return;
-						const ids = type === 7 ? userIllustrations.artworks : type === 8 ? userIllustrations.illusts : userIllustrations.manga;
-						lastPage = Math.ceil(ids.length / USER_TYPE_ARTWORKS_PER_PAGE);
-						if (page > lastPage) throw new Error(formatText(Texts.sort_emptyWorksPage, page));
-						const fromIndex = (page - 1) * USER_TYPE_ARTWORKS_PER_PAGE;
-						ids.slice(fromIndex, page * USER_TYPE_ARTWORKS_PER_PAGE).forEach((id) => searchParams.append("ids[]", id));
-					} else if ([10].includes(type)) searchParams.set("offset", String((page - 1) * USER_TYPE_ARTWORKS_PER_PAGE));
-					this.setProgress(formatText(Texts.sort_getWorks, page));
-					const requestUrl = `${api}?${searchParams}`;
-					const getIllustRes = await requestWithRetry({
-						...retryControls,
-						url: requestUrl,
-						onRetry: (response, retryTimes) => {
-							iLog.w(`Get illustration list through \`${requestUrl}\` failed:`, response, `${retryTimes} times retrying...`);
-							this.setProgress(formatText(Texts.sort_retryWorks, page, retryTimes));
-						}
-					});
-					if (!isCurrentPage()) return;
-					const artworkPage = getArtworkPageFromResponse(type, getIllustRes.response);
-					if (artworkPage.illustrations.length === 0) {
-						const expectedLastPage = lastPage ?? artworkPage.lastPage;
-						if (page === startPage || expectedLastPage !== void 0 && page <= expectedLastPage) throw new Error(formatText(Texts.sort_emptyWorksPage, page));
-						break;
-					}
-					lastPage = artworkPage.lastPage ?? lastPage;
-					for (const illustration of artworkPage.illustrations) illustrationsById.set(illustration.id, illustration);
-					nextPage = page + 1;
-				}
-				const candidates = filterListIllustrations(Array.from(illustrationsById.values()), settings);
-				const getDetailedIllustrationPromises = candidates.map((illustration, index) => async () => {
-					retryControls.signal.throwIfAborted();
-					this.setProgress(formatText(Texts.sort_getDetails, index + 1, candidates.length));
-					const bookmarkUserTotal = (await getIllustrationDetailsWithCache(illustration.id, { retry: retryControls }))?.bookmarkUserTotal;
-					return {
-						...illustration,
-						bookmarkUserTotal: bookmarkUserTotal ?? 0,
-						bookmarkCountUnknown: bookmarkUserTotal === void 0
-					};
-				});
-				const detailedIllustrations = await execLimitConcurrentPromises(getDetailedIllustrationPromises);
-				if (!isCurrentPage()) return;
-				iLog.d("Queried detailed illustrations:", detailedIllustrations);
-				this.setProgress(Texts.sort_filtering);
-				const filteredIllustrations = detailedIllustrations.filter((illustration) => {
-					if (illustration.bookmarkCountUnknown) return favFilter <= 0;
-					return illustration.bookmarkUserTotal >= favFilter;
-				});
-				this.setProgress(Texts.sort_sorting);
-				const sortedIllustrations = orderType === "bookmark" ? filteredIllustrations.sort((a, b) => b.bookmarkUserTotal - a.bookmarkUserTotal) : filteredIllustrations;
-				iLog.d("Filtered and sorted illustrations:", sortedIllustrations);
-				if (!this.listElement.get(0)?.isConnected) throw new Error(Texts.sort_listMissing);
-				this.illustrations = sortedIllustrations;
-				this.showIllustrations();
-				this.nextSortPage = nextPage;
-				const missingBookmarkCounts = detailedIllustrations.filter((illustration) => illustration.bookmarkCountUnknown).length;
-				if (favFilter > 0 && missingBookmarkCounts) showSortPartial(missingBookmarkCounts);
-				iLog.i("Sort illustrations successfully.");
-			} finally {
-				this.hideProgress();
-				setSortBusy(false);
-			}
-		}
-		setProgress(text) {
-			this.progressText.text(text);
-			this.progressElement.show();
-		}
-		hideProgress() {
-			this.progressText.text("");
-			this.progressElement.hide();
-		}
-		showIllustrations() {
-			this.bookmarkChanges?.abort();
-			const bookmarkChanges = this.bookmarkChanges = new AbortController();
-			const fragment = document.createDocumentFragment();
-			for (const { aiType, alt, bookmarkData, bookmarkCountUnknown, bookmarkUserTotal, id, illustType, pageCount, profileImageUrl, tags, title, url, userId, userName } of this.illustrations) {
-				const isR18 = checkIsR18(tags);
-				const isR18G = checkIsR18G(tags);
-				const isUgoira = checkIsUgoira(illustType);
-				const isAi = checkIsAiGenerated(aiType);
-				const isAiAssisted = checkIsAiAssisted(tags);
-				const listItem = document.createElement("li");
-				listItem.className = "col-span-2";
-				const container = document.createElement("div");
-				container.style = "width: 184px;";
-				const illustrationAnchor = document.createElement("a");
-				illustrationAnchor.setAttribute("data-gtm-value", id);
-				illustrationAnchor.setAttribute("data-gtm-user-id", userId);
-				illustrationAnchor.href = `/artworks/${id}`;
-				const illustrationTitle = illustrationAnchor.cloneNode();
-				const linkBlank = getSettings().linkBlank;
-				markSortedArtworkLink(illustrationAnchor, linkBlank);
-				markSortedArtworkLink(illustrationTitle, linkBlank);
-				illustrationAnchor.style = "display: block; position: relative; width: 184px;";
-				const illustrationImageWrapper = document.createElement("div");
-				illustrationImageWrapper.style = "position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;";
-				const illustrationImage = document.createElement("img");
-				illustrationImage.src = url;
-				illustrationImage.alt = alt;
-				illustrationImage.style = "object-fit: cover; object-position: center center; width: 100%; height: 100%; border-radius: 4px; background-color: rgb(31, 31, 31);";
-				const ugoriaSvg = document.createElement("div");
-				ugoriaSvg.style = "position: absolute;";
-				ugoriaSvg.innerHTML = play_default;
-				const illustrationMeta = document.createElement("div");
-				illustrationMeta.style = "position: absolute; top: 0px; left: 0px; right: 0px; display: flex; align-items: flex-start; padding: 4px 4px 0; pointer-events: none; font-size: 10px;";
-				illustrationMeta.innerHTML = `
-          ${isR18G ? "<div style=\"padding: 0px 4px; border-radius: 4px; color: rgb(245, 245, 245); background: rgb(255, 64, 96); font-weight: bold; line-height: 16px; user-select: none;\">R-18G</div>" : isR18 ? "<div style=\"padding: 0px 4px; border-radius: 4px; color: rgb(245, 245, 245); background: rgb(255, 64, 96); font-weight: bold; line-height: 16px; user-select: none;\">R-18</div>" : ""}
-          ${isAi ? `<div style="padding: 0px 4px; border-radius: 4px; color: rgb(245, 245, 245); background: rgb(162, 28, 175); font-weight: bold; line-height: 16px; user-select: none;">${Texts.artwork_aiGenerated}</div>` : isAiAssisted ? `<div style="padding: 0px 4px; border-radius: 4px; color: rgb(245, 245, 245); background: rgb(109, 40, 217); font-weight: bold; line-height: 16px; user-select: none;">${Texts.artwork_aiAssisted}</div>` : ""}
-          ${pageCount > 1 ? `
-                <div style="margin-left: auto;">
-                  <div style="display: flex; justify-content: center; align-items: center; height: 20px; min-width: 20px; color: rgb(245, 245, 245); font-weight: bold; padding: 0px 6px; background: rgba(0, 0, 0, 0.32); border-radius: 10px; line-height: 10px;">
-                    ${pageIcon}
-                    <span>${pageCount}</span>
-                  </div>
-                </div>` : ""}
-        `;
-				const bookmarkCount = document.createElement("span");
-				bookmarkCount.style = `position: absolute; bottom: 4px; left: 4px; padding: 0 4px; border-radius: 4px; color: rgb(245, 245, 245); background: ${bookmarkUserTotal > 5e4 ? "rgb(159, 18, 57)" : bookmarkUserTotal > 1e4 ? "rgb(220, 38, 38)" : bookmarkUserTotal > 5e3 ? "rgb(29, 78, 216)" : bookmarkUserTotal > 1e3 ? "rgb(21, 128, 61)" : "rgb(71, 85, 105)"}; font-size: 12px; font-weight: bold; line-height: 16px; pointer-events: none; user-select: none;`;
-				let visibleBookmarkCount = bookmarkUserTotal;
-				bookmarkCount.textContent = bookmarkCountUnknown ? "❤ ?" : `❤ ${visibleBookmarkCount}`;
-				const bookmarkButton = createSortBookmarkButton(id, bookmarkData?.id, (bookmarked) => {
-					visibleBookmarkCount = Math.max(0, visibleBookmarkCount + (bookmarked ? 1 : -1));
-					bookmarkCount.textContent = `❤ ${visibleBookmarkCount}`;
-				}, bookmarkChanges.signal);
-				illustrationTitle.textContent = title;
-				illustrationTitle.style = "display: block; margin-top: 4px; max-width: 100%; overflow: hidden; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; line-height: 22px; font-size: 14px; font-weight: bold; color: rgb(245, 245, 245); transition: color 0.2s;";
-				const illustrationAuthor = document.createElement("a");
-				illustrationAuthor.setAttribute("data-gtm-value", userId);
-				illustrationAuthor.href = `/users/${userId}`;
-				illustrationAuthor.target = "_blank";
-				illustrationAuthor.rel = "external";
-				illustrationAuthor.style = "display: flex; align-items: center; margin-top: 4px;";
-				const avatar = document.createElement("img");
-				avatar.src = profileImageUrl;
-				avatar.alt = userName;
-				avatar.style.cssText = "object-fit: cover; object-position: center top; width: 24px; height: 24px; border-radius: 50%; margin-right: 4px;";
-				const authorName = document.createElement("span");
-				authorName.textContent = userName;
-				authorName.style.cssText = "min-width: 0px; line-height: 22px; font-size: 14px; color: rgb(214, 214, 214); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; overflow: hidden;";
-				illustrationAuthor.append(avatar, authorName);
-				illustrationImageWrapper.appendChild(illustrationImage);
-				if (isUgoira) illustrationImageWrapper.appendChild(ugoriaSvg);
-				illustrationAnchor.appendChild(illustrationImageWrapper);
-				illustrationAnchor.appendChild(illustrationMeta);
-				illustrationAnchor.appendChild(bookmarkCount);
-				const thumbnail = document.createElement("div");
-				thumbnail.style.position = "relative";
-				thumbnail.append(illustrationAnchor, bookmarkButton[0]);
-				container.append(thumbnail, illustrationTitle, illustrationAuthor);
-				listItem.appendChild(container);
-				fragment.appendChild(listItem);
-			}
-			if ([
-				5,
-				6,
-				7,
-				8,
-				9,
-				10
-			].includes(this.type)) this.listElement.css({ gap: "24px" });
-			this.listElement.children().remove();
-			this.listElement.append(fragment);
-		}
-	}
-	const illustSorter = new IllustSorter();
-	let currentPage;
-	let activeSort;
-	let cancelAutoSort;
-	const diagnoseSortPage = debounce((url, type) => {
-		if (url.href !== location.href) return;
-		try {
-			getIllustrationsListDom(type);
-		} catch (error) {
-			iLog.w("Artwork sorting page check failed:", url.href, IllustSortType[type], error);
-		}
-	}, () => {
-		const { domProbeIntervalMs, domProbeMaxAttempts } = getSettings();
-		return domProbeIntervalMs * (domProbeMaxAttempts - 1);
-	});
-	const refreshSortPage = () => {
-		const url = new URL(location.href);
-		if (url.href === currentPage?.href) return;
-		currentPage = url;
-		cancelAutoSort?.();
-		cancelAutoSort = void 0;
-		activeSort?.abort();
-		illustSorter.nextSortPage = void 0;
-		illustSorter.progressElement.remove();
-		$(`#${SORT_ERROR_PANEL_ID}, #${SORT_PARTIAL_PANEL_ID}, #${SORT_RATE_LIMIT_PANEL_ID}`).remove();
-		const options = getSortOptionsFromUrl(url);
-		setButtonsVisible(Boolean(options));
-		diagnoseSortPage.cancel();
-		const pendingNextPage = takeNextSortPage();
-		if (!options) return;
-		if (pendingNextPage !== getSortPageKey(url)) {
-			diagnoseSortPage(url, options.type);
-			return;
-		}
-		const isDestination = () => currentPage === url && location.href === url.href;
-		cancelAutoSort = waitFor(() => {
-			if (activeSort) return false;
-			const list = findIllustrationsListDom(options.type);
-			return list.length === 1 && list.find(ARTWORK_LINK_SELECTOR).length > 0;
-		}, () => {
-			if (isDestination()) sortCurrentPage();
-		}, { onGiveUp: () => {
-			cancelAutoSort = void 0;
-			if (!isDestination()) return;
-			const error = new Error(Texts.sort_nextPageNotReady);
-			iLog.e("Next artwork page did not render:", url.href, error);
-			showSortError(error, Texts.sort_failed, sortButton ?? null);
-		} });
-	};
-	const sortCurrentPage = async () => {
-		cancelAutoSort?.();
-		cancelAutoSort = void 0;
-		if (activeSort) {
-			iLog.w("Current is in sorting progress.");
-			return;
-		}
-		const url = new URL(location.href);
-		const page = currentPage;
-		const isCurrentPage = () => page === currentPage && url.href === location.href;
-		const controller = new AbortController();
-		let rateLimitPanel;
-		let highestRetry = 0;
-		const logRateLimit = debounce(() => {
-			iLog.w("Pixiv rate-limited artwork sorting (HTTP 429):", url.href);
-		}, 250);
-		const onRateLimit = (retryTimes) => {
-			logRateLimit();
-			rateLimitPanel ??= showSortRateLimit(() => controller.abort(), sortButton ?? null);
-			if (retryTimes <= highestRetry) return;
-			highestRetry = retryTimes;
-			rateLimitPanel.setRetryTimes(highestRetry);
-		};
-		activeSort = controller;
-		try {
-			const options = getSortOptionsFromUrl(url);
-			if (!options) return;
-			const { type, api, searchParams } = options;
-			url.searchParams.forEach((value, key) => {
-				searchParams.set(key, value);
-			});
-			$(`#${SORT_ERROR_PANEL_ID}, #${SORT_PARTIAL_PANEL_ID}`).remove();
-			illustSorter.reset(type);
-			await illustSorter.sort({
-				type,
-				api,
-				searchParams,
-				settings: getSettings(),
-				isCurrentPage,
-				retryControls: {
-					signal: controller.signal,
-					onRateLimit
-				}
-			});
-		} catch (error) {
-			if (controller.signal.aborted || !isCurrentPage()) return;
-			iLog.e("Sort illustrations failed:", url.href, error);
-			showSortError(error, Texts.sort_failed, sortButton ?? null);
-		} finally {
-			controller.abort();
-			rateLimitPanel?.remove();
-			activeSort = void 0;
-		}
-	};
-	window.addEventListener(SORT_EVENT_NAME, sortCurrentPage);
-	window.addEventListener(SORT_NEXT_PAGE_EVENT_NAME, () => {
-		const url = new URL(location.href);
-		if (!getSortOptionsFromUrl(url)) return;
-		const { searchParams } = url;
-		let nextPage = Number(searchParams.get("p") ?? 1) + 1;
-		if (url.href === currentPage?.href && illustSorter.nextSortPage && illustSorter.listElement.get(0)?.isConnected) {
-			iLog.i("Illustrations in current page are sorted, jump to next available page...");
-			nextPage = illustSorter.nextSortPage;
-		}
-		searchParams.set("p", String(nextPage));
-		url.hash = "";
-		try {
-			sessionStorage.setItem(NEXT_SORT_PAGE_STORAGE_KEY, getSortPageKey(url));
-			location.href = url.href;
-		} catch (error) {
-			iLog.e("Failed to open the next artwork sort page:", url.href, error);
-			showSortError(error);
-		}
-	});
-	onUrlChange(refreshSortPage);
-	refreshSortPage();
-	isInitialized = true;
-};
-/** 获取作品列表候选节点 */
-function findIllustrationsListDom(type) {
-	let dom = [
-		0,
-		1,
-		2,
-		3,
-		4
-	].includes(type) ? $("div[data-ga4-label=\"works_content\"]").children("div").last() : $(BOOKMARK_USER_PAGE_ILLUSTRATION_LIST_SELECTOR);
-	if (!dom.length) {
-		const selector = [
-			7,
-			8,
-			9
-		].includes(type) ? ".__top_side_menu_body ul" : "section ul";
-		dom = $(selector).has(ARTWORK_LINK_SELECTOR);
-	}
-	return dom;
-}
-function getIllustrationsListDom(type) {
-	const dom = findIllustrationsListDom(type);
-	if (!dom.length) throw new Error(Texts.sort_listMissing);
-	if (dom.length > 1) throw new Error(formatText(Texts.sort_listAmbiguous, dom.length));
-	return dom;
-}
 /** 根据当前路由获取接口参数 */
 function getSortOptionsFromUrl(url) {
 	const { searchParams } = url;
@@ -10964,7 +12049,7 @@ function getSortOptionsFromUrl(url) {
 		const userId = match[1];
 		type = 10;
 		api = `/ajax/user/${userId}/illusts/bookmarks`;
-		defaultSearchParams = `tag=&offset=0&limit=${USER_TYPE_ARTWORKS_PER_PAGE}&rest=show&lang=zh`;
+		defaultSearchParams = `tag=&offset=0&limit=${48}&rest=show&lang=zh`;
 	} else if (match = pathname.match(/^\/users\/(\d+)\/(artworks|illustrations|manga)$/)) {
 		const userId = match[1];
 		const filterType = match[2];
@@ -11017,7 +12102,7 @@ function getArtworkPageFromResponse(type, response) {
 		case 9:
 		case 10: if (body.works && typeof body.works === "object") {
 			page = { data: Object.values(body.works) };
-			if (type === 10 && typeof body.total === "number") page.lastPage = Math.ceil(body.total / USER_TYPE_ARTWORKS_PER_PAGE);
+			if (type === 10 && typeof body.total === "number") page.lastPage = Math.ceil(body.total / 48);
 		}
 	}
 	const { data, lastPage } = page ?? {};
@@ -11027,6 +12112,472 @@ function getArtworkPageFromResponse(type, response) {
 		lastPage: lastPage !== void 0 && Number.isSafeInteger(lastPage) && lastPage >= 0 ? lastPage : void 0
 	};
 }
+
+// src/features/sort-dom.ts
+const ARTWORK_LINK_SELECTOR = "a[href*=\"/artworks/\"]";
+const SEARCH_WORKS_CONTENT_SELECTOR = "div[data-ga4-label=\"works_content\"]";
+const EXCLUDED_LIST_ANCESTOR_SELECTOR = "nav, aside, header, footer";
+const querySearchWorksContent = (root) => {
+	const lastDiv = Array.from(root.querySelectorAll(SEARCH_WORKS_CONTENT_SELECTOR)).flatMap((container) => Array.from(container.children).filter((child) => child.tagName === "DIV")).at(-1);
+	return lastDiv ? [lastDiv] : [];
+};
+const queryArtworkListContainers = (root, selector) => {
+	const matched = Array.from(root.querySelectorAll(selector)).filter((element) => !element.closest(EXCLUDED_LIST_ANCESTOR_SELECTOR) && element.querySelector("a[href*=\"/artworks/\"]") !== null);
+	if (matched.length > 1) {
+		const insideMain = matched.filter((element) => element.closest("main") !== null);
+		if (insideMain.length === 1) return insideMain;
+	}
+	return matched;
+};
+const getListQueryStrategies = (type) => {
+	if (isSearchResultSortType(type)) return [
+		{
+			label: `${SEARCH_WORKS_CONTENT_SELECTOR} > div:last-child`,
+			query: querySearchWorksContent
+		},
+		{
+			label: "section ul",
+			query: (root) => queryArtworkListContainers(root, "section ul")
+		},
+		{
+			label: "main ul",
+			query: (root) => queryArtworkListContainers(root, "main ul")
+		}
+	];
+	if (isUserProfileSortType(type)) return [
+		{
+			label: ".__top_side_menu_body ul",
+			query: (root) => queryArtworkListContainers(root, ".__top_side_menu_body ul")
+		},
+		{
+			label: "section ul",
+			query: (root) => queryArtworkListContainers(root, "section ul")
+		},
+		{
+			label: "main ul",
+			query: (root) => queryArtworkListContainers(root, "main ul")
+		}
+	];
+	return [
+		{
+			label: "section ul",
+			query: (root) => queryArtworkListContainers(root, "section ul")
+		},
+		{
+			label: "main ul",
+			query: (root) => queryArtworkListContainers(root, "main ul")
+		},
+		{
+			label: "ul",
+			query: (root) => queryArtworkListContainers(root, "ul")
+		}
+	];
+};
+/** 按语义与结构优先级降级查找作品列表容器，避免依赖易失效的 hashed class。 */
+function resolveIllustrationsListCandidates(type, root = document) {
+	const strategies = getListQueryStrategies(type);
+	for (let index = 0; index < strategies.length; index += 1) {
+		const strategy = strategies[index];
+		const elements = strategy.query(root);
+		if (elements.length > 0) return {
+			elements,
+			matchedSelector: strategy.label,
+			usedFallback: index > 0
+		};
+	}
+	return {
+		elements: [],
+		matchedSelector: null,
+		usedFallback: false
+	};
+}
+/** 获取作品列表候选节点 */
+function findIllustrationsListDom(type) {
+	return $(resolveIllustrationsListCandidates(type).elements);
+}
+function getIllustrationsListDom(type) {
+	const { elements, matchedSelector, usedFallback } = resolveIllustrationsListCandidates(type);
+	if (!elements.length) throw new Error(Texts.sort_listMissing);
+	if (elements.length > 1) throw new Error(formatText(Texts.sort_listAmbiguous, elements.length));
+	if (usedFallback && matchedSelector) iLog.w("Primary artwork list selector missed; using fallback selector:", IllustSortType[type], matchedSelector);
+	return $(elements);
+}
+function createSortProgressController(listElement) {
+	const progressElement = $(document.createElement("div")).attr({ id: "pp-sort-progress" }).css({
+		width: "100%",
+		display: "flex",
+		"flex-direction": "column",
+		"align-items": "center",
+		"justify-content": "center",
+		gap: "6px"
+	}).append($(new Image(96, 96)).attr({
+		id: "sort-progress__loading",
+		src: g_loadingImage
+	}).css({ "border-radius": "50%" })).prependTo(listElement).hide();
+	const progressText = $(document.createElement("div")).attr({ id: "pp-sort-progress__text" }).css({
+		"text-align": "center",
+		"font-size": "16px",
+		"font-weight": "bold",
+		color: "initial"
+	}).appendTo(progressElement);
+	return {
+		setProgress(text) {
+			progressText.text(text);
+			progressElement.show();
+		},
+		hide() {
+			progressText.text("");
+			progressElement.hide();
+		},
+		remove() {
+			progressElement.remove();
+		}
+	};
+}
+const getBookmarkBadgeBackground = (bookmarkUserTotal) => {
+	if (bookmarkUserTotal > 5e4) return "rgb(159, 18, 57)";
+	if (bookmarkUserTotal > 1e4) return "rgb(220, 38, 38)";
+	if (bookmarkUserTotal > 5e3) return "rgb(29, 78, 216)";
+	if (bookmarkUserTotal > 1e3) return "rgb(21, 128, 61)";
+	return "rgb(71, 85, 105)";
+};
+function renderSortedIllustrations({ listElement, type, illustrations, linkBlank, signal }) {
+	const fragment = document.createDocumentFragment();
+	for (const { aiType, alt, bookmarkData, bookmarkCountUnknown, bookmarkUserTotal, id, illustType, pageCount, profileImageUrl, tags, title, url, userId, userName } of illustrations) {
+		const isR18 = checkIsR18(tags);
+		const isR18G = checkIsR18G(tags);
+		const isUgoira = checkIsUgoira(illustType);
+		const isAi = checkIsAiGenerated(aiType);
+		const isAiAssisted = checkIsAiAssisted(tags);
+		const listItem = document.createElement("li");
+		listItem.className = "col-span-2";
+		const container = document.createElement("div");
+		container.style = "width: 184px;";
+		const illustrationAnchor = document.createElement("a");
+		illustrationAnchor.setAttribute("data-gtm-value", id);
+		illustrationAnchor.setAttribute("data-gtm-user-id", userId);
+		illustrationAnchor.href = `/artworks/${id}`;
+		const illustrationTitle = illustrationAnchor.cloneNode();
+		markSortedArtworkLink(illustrationAnchor, linkBlank);
+		markSortedArtworkLink(illustrationTitle, linkBlank);
+		illustrationAnchor.style = "display: block; position: relative; width: 184px;";
+		const illustrationImageWrapper = document.createElement("div");
+		illustrationImageWrapper.style = "position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;";
+		const illustrationImage = document.createElement("img");
+		illustrationImage.src = url;
+		illustrationImage.alt = alt;
+		illustrationImage.style = "object-fit: cover; object-position: center center; width: 100%; height: 100%; border-radius: 4px; background-color: rgb(31, 31, 31);";
+		const ugoiraSvg = document.createElement("div");
+		ugoiraSvg.style = "position: absolute;";
+		ugoiraSvg.innerHTML = play_default;
+		const illustrationMeta = document.createElement("div");
+		illustrationMeta.style = "position: absolute; top: 0px; left: 0px; right: 0px; display: flex; align-items: flex-start; padding: 4px 4px 0; pointer-events: none; font-size: 10px;";
+		illustrationMeta.innerHTML = `
+          ${isR18G ? "<div style=\"padding: 0px 4px; border-radius: 4px; color: rgb(245, 245, 245); background: rgb(255, 64, 96); font-weight: bold; line-height: 16px; user-select: none;\">R-18G</div>" : isR18 ? "<div style=\"padding: 0px 4px; border-radius: 4px; color: rgb(245, 245, 245); background: rgb(255, 64, 96); font-weight: bold; line-height: 16px; user-select: none;\">R-18</div>" : ""}
+          ${isAi ? `<div style="padding: 0px 4px; border-radius: 4px; color: rgb(245, 245, 245); background: rgb(162, 28, 175); font-weight: bold; line-height: 16px; user-select: none;">${Texts.artwork_aiGenerated}</div>` : isAiAssisted ? `<div style="padding: 0px 4px; border-radius: 4px; color: rgb(245, 245, 245); background: rgb(109, 40, 217); font-weight: bold; line-height: 16px; user-select: none;">${Texts.artwork_aiAssisted}</div>` : ""}
+          ${pageCount > 1 ? `
+                <div style="margin-left: auto;">
+                  <div style="display: flex; justify-content: center; align-items: center; height: 20px; min-width: 20px; color: rgb(245, 245, 245); font-weight: bold; padding: 0px 6px; background: rgba(0, 0, 0, 0.32); border-radius: 10px; line-height: 10px;">
+                    ${pageIcon}
+                    <span>${pageCount}</span>
+                  </div>
+                </div>` : ""}
+        `;
+		const bookmarkCount = document.createElement("span");
+		bookmarkCount.style = `position: absolute; bottom: 4px; left: 4px; padding: 0 4px; border-radius: 4px; color: rgb(245, 245, 245); background: ${getBookmarkBadgeBackground(bookmarkUserTotal)}; font-size: 12px; font-weight: bold; line-height: 16px; pointer-events: none; user-select: none;`;
+		let visibleBookmarkCount = bookmarkUserTotal;
+		bookmarkCount.textContent = bookmarkCountUnknown ? "❤ ?" : `❤ ${visibleBookmarkCount}`;
+		const bookmarkButton = createSortBookmarkButton(id, bookmarkData?.id, (bookmarked) => {
+			visibleBookmarkCount = Math.max(0, visibleBookmarkCount + (bookmarked ? 1 : -1));
+			bookmarkCount.textContent = `❤ ${visibleBookmarkCount}`;
+		}, signal);
+		illustrationTitle.textContent = title;
+		illustrationTitle.style = "display: block; margin-top: 4px; max-width: 100%; overflow: hidden; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; line-height: 22px; font-size: 14px; font-weight: bold; color: rgb(245, 245, 245); transition: color 0.2s;";
+		const illustrationAuthor = document.createElement("a");
+		illustrationAuthor.setAttribute("data-gtm-value", userId);
+		illustrationAuthor.href = `/users/${userId}`;
+		illustrationAuthor.target = "_blank";
+		illustrationAuthor.rel = "external";
+		illustrationAuthor.style = "display: flex; align-items: center; margin-top: 4px;";
+		const avatar = document.createElement("img");
+		avatar.src = profileImageUrl;
+		avatar.alt = userName;
+		avatar.style.cssText = "object-fit: cover; object-position: center top; width: 24px; height: 24px; border-radius: 50%; margin-right: 4px;";
+		const authorName = document.createElement("span");
+		authorName.textContent = userName;
+		authorName.style.cssText = "min-width: 0px; line-height: 22px; font-size: 14px; color: rgb(214, 214, 214); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; overflow: hidden;";
+		illustrationAuthor.append(avatar, authorName);
+		illustrationImageWrapper.appendChild(illustrationImage);
+		if (isUgoira) illustrationImageWrapper.appendChild(ugoiraSvg);
+		illustrationAnchor.appendChild(illustrationImageWrapper);
+		illustrationAnchor.appendChild(illustrationMeta);
+		illustrationAnchor.appendChild(bookmarkCount);
+		const thumbnail = document.createElement("div");
+		thumbnail.style.position = "relative";
+		thumbnail.append(illustrationAnchor, bookmarkButton[0]);
+		container.append(thumbnail, illustrationTitle, illustrationAuthor);
+		listItem.appendChild(container);
+		fragment.appendChild(listItem);
+	}
+	if (type !== void 0 && isGapListSortType(type)) listElement.css({ gap: "24px" });
+	listElement.children().remove();
+	listElement.append(fragment);
+}
+
+// src/features/sort.ts
+const NEXT_SORT_PAGE_STORAGE_KEY = "PIXIV_PREVIEWER_L_NEXT_SORT_PAGE";
+const takeNextSortPage = () => {
+	try {
+		const pageKey = sessionStorage.getItem(NEXT_SORT_PAGE_STORAGE_KEY);
+		if (pageKey !== null) sessionStorage.removeItem(NEXT_SORT_PAGE_STORAGE_KEY);
+		return pageKey;
+	} catch (error) {
+		iLog.w("Failed to read pending artwork sort page:", error);
+		return null;
+	}
+};
+let isInitialized = false;
+const loadIllustSort = (setButtonsVisible, sortButton) => {
+	if (isInitialized) return;
+	const setSortBusy = (busy) => {
+		if (!sortButton) return;
+		labelButton(sortButton, busy ? Texts.label_sorting : Texts.label_sort);
+		sortButton.setAttribute("aria-busy", String(busy));
+	};
+	class IllustSorter {
+		type;
+		illustrations = [];
+		nextSortPage;
+		listElement = $();
+		bookmarkChanges;
+		progress;
+		reset(type) {
+			this.type = type;
+			this.illustrations = [];
+			this.nextSortPage = void 0;
+			this.listElement = getIllustrationsListDom(type);
+			this.progress?.remove();
+			this.progress = createSortProgressController(this.listElement);
+		}
+		async sort({ type, api, searchParams, settings, isCurrentPage, retryControls }) {
+			iLog.i("Start to sort illustrations.");
+			const { pageCount, favFilter, orderType } = settings;
+			try {
+				setSortBusy(true);
+				const illustrationsById = /* @__PURE__ */ new Map();
+				const startPage = Number(searchParams.get("p") ?? 1);
+				let nextPage = startPage;
+				let lastPage;
+				for (let page = startPage; page < startPage + pageCount && page <= (lastPage ?? 1e400); page += 1) {
+					let userWorkIds;
+					if (isUserProfileSortType(type)) {
+						const userId = searchParams.get("user_id") || "";
+						const userIllustrations = await getUserIllustrationsWithCache(userId, {
+							...retryControls,
+							onRequesting: () => this.progress?.setProgress(Texts.sort_getUserWorks)
+						});
+						if (!isCurrentPage()) return;
+						userWorkIds = selectUserIllustrationIds(type, userIllustrations);
+					}
+					const pageRequest = buildSortPageSearchParams(type, searchParams, page, userWorkIds);
+					lastPage = pageRequest.lastPage ?? lastPage;
+					this.progress?.setProgress(formatText(Texts.sort_getWorks, page));
+					const requestUrl = `${api}?${pageRequest.searchParams}`;
+					const getIllustRes = await requestWithRetry({
+						...retryControls,
+						url: requestUrl,
+						onRetry: (response, retryTimes) => {
+							iLog.w(`Get illustration list through \`${requestUrl}\` failed:`, response, `${retryTimes} times retrying...`);
+							this.progress?.setProgress(formatText(Texts.sort_retryWorks, page, retryTimes));
+						}
+					});
+					if (!isCurrentPage()) return;
+					const artworkPage = getArtworkPageFromResponse(type, getIllustRes.response);
+					if (artworkPage.illustrations.length === 0) {
+						if (!shouldStopOnEmptyArtworkPage({
+							page,
+							startPage,
+							lastPage,
+							responseLastPage: artworkPage.lastPage
+						})) throw new Error(formatText(Texts.sort_emptyWorksPage, page));
+						break;
+					}
+					lastPage = artworkPage.lastPage ?? lastPage;
+					for (const illustration of artworkPage.illustrations) illustrationsById.set(illustration.id, illustration);
+					nextPage = page + 1;
+				}
+				const candidates = filterListIllustrations(Array.from(illustrationsById.values()), settings);
+				const getDetailedIllustrationPromises = candidates.map((illustration, index) => async () => {
+					retryControls.signal.throwIfAborted();
+					this.progress?.setProgress(formatText(Texts.sort_getDetails, index + 1, candidates.length));
+					const bookmarkUserTotal = (await getIllustrationDetailsWithCache(illustration.id, { retry: retryControls }))?.bookmarkUserTotal;
+					return {
+						...illustration,
+						bookmarkUserTotal: bookmarkUserTotal ?? 0,
+						bookmarkCountUnknown: bookmarkUserTotal === void 0
+					};
+				});
+				const detailedIllustrations = await execLimitConcurrentPromises(getDetailedIllustrationPromises);
+				if (!isCurrentPage()) return;
+				iLog.d("Queried detailed illustrations:", detailedIllustrations);
+				this.progress?.setProgress(Texts.sort_sorting);
+				const { illustrations: sortedIllustrations, missingBookmarkCounts } = filterAndSortDetailedIllustrations(detailedIllustrations, {
+					favFilter,
+					orderType
+				});
+				iLog.d("Filtered and sorted illustrations:", sortedIllustrations);
+				if (!this.listElement.get(0)?.isConnected) throw new Error(Texts.sort_listMissing);
+				this.illustrations = sortedIllustrations;
+				this.showIllustrations();
+				this.nextSortPage = nextPage;
+				if (favFilter > 0 && missingBookmarkCounts) showSortPartial(missingBookmarkCounts);
+				iLog.i("Sort illustrations successfully.");
+			} finally {
+				this.progress?.hide();
+				setSortBusy(false);
+			}
+		}
+		showIllustrations() {
+			this.bookmarkChanges?.abort();
+			const bookmarkChanges = this.bookmarkChanges = new AbortController();
+			renderSortedIllustrations({
+				listElement: this.listElement,
+				type: this.type,
+				illustrations: this.illustrations,
+				linkBlank: getSettings().linkBlank,
+				signal: bookmarkChanges.signal
+			});
+		}
+	}
+	const illustSorter = new IllustSorter();
+	let currentPage;
+	let activeSort;
+	let cancelAutoSort;
+	const diagnoseSortPage = debounce((url, type) => {
+		if (url.href !== location.href) return;
+		try {
+			getIllustrationsListDom(type);
+		} catch (error) {
+			iLog.w("Artwork sorting page check failed:", url.href, IllustSortType[type], error);
+		}
+	}, () => {
+		const { domProbeIntervalMs, domProbeMaxAttempts } = getSettings();
+		return domProbeIntervalMs * (domProbeMaxAttempts - 1);
+	});
+	const refreshSortPage = () => {
+		const url = new URL(location.href);
+		if (url.href === currentPage?.href) return;
+		currentPage = url;
+		cancelAutoSort?.();
+		cancelAutoSort = void 0;
+		activeSort?.abort();
+		illustSorter.nextSortPage = void 0;
+		illustSorter.progress?.remove();
+		$(`#${SORT_ERROR_PANEL_ID}, #${SORT_PARTIAL_PANEL_ID}, #${SORT_RATE_LIMIT_PANEL_ID}`).remove();
+		const options = getSortOptionsFromUrl(url);
+		setButtonsVisible(Boolean(options));
+		diagnoseSortPage.cancel();
+		const pendingNextPage = takeNextSortPage();
+		if (!options) return;
+		if (pendingNextPage !== getSortPageKey(url)) {
+			diagnoseSortPage(url, options.type);
+			return;
+		}
+		const isDestination = () => currentPage === url && location.href === url.href;
+		cancelAutoSort = waitFor(() => {
+			if (activeSort) return false;
+			const list = findIllustrationsListDom(options.type);
+			return list.length === 1 && list.find("a[href*=\"/artworks/\"]").length > 0;
+		}, () => {
+			if (isDestination()) sortCurrentPage();
+		}, { onGiveUp: () => {
+			cancelAutoSort = void 0;
+			if (!isDestination()) return;
+			const error = new Error(Texts.sort_nextPageNotReady);
+			iLog.e("Next artwork page did not render:", url.href, error);
+			showSortError(error, Texts.sort_failed, sortButton ?? null);
+		} });
+	};
+	const sortCurrentPage = async () => {
+		cancelAutoSort?.();
+		cancelAutoSort = void 0;
+		if (activeSort) {
+			iLog.w("Current is in sorting progress.");
+			return;
+		}
+		const url = new URL(location.href);
+		const page = currentPage;
+		const isCurrentPage = () => page === currentPage && url.href === location.href;
+		const controller = new AbortController();
+		let rateLimitPanel;
+		let highestRetry = 0;
+		const logRateLimit = debounce(() => {
+			iLog.w("Pixiv rate-limited artwork sorting (HTTP 429):", url.href);
+		}, 250);
+		const onRateLimit = (retryTimes) => {
+			logRateLimit();
+			rateLimitPanel ??= showSortRateLimit(() => controller.abort(), sortButton ?? null);
+			if (retryTimes <= highestRetry) return;
+			highestRetry = retryTimes;
+			rateLimitPanel.setRetryTimes(highestRetry);
+		};
+		activeSort = controller;
+		try {
+			const options = getSortOptionsFromUrl(url);
+			if (!options) return;
+			const { type, api, searchParams } = options;
+			const mergedSearchParams = mergeSortUrlSearchParams(searchParams, url.searchParams);
+			$(`#${SORT_ERROR_PANEL_ID}, #${SORT_PARTIAL_PANEL_ID}`).remove();
+			illustSorter.reset(type);
+			await illustSorter.sort({
+				type,
+				api,
+				searchParams: mergedSearchParams,
+				settings: getSettings(),
+				isCurrentPage,
+				retryControls: {
+					signal: controller.signal,
+					onRateLimit
+				}
+			});
+		} catch (error) {
+			if (controller.signal.aborted || !isCurrentPage()) return;
+			iLog.e("Sort illustrations failed:", url.href, error);
+			showSortError(error, Texts.sort_failed, sortButton ?? null);
+		} finally {
+			controller.abort();
+			rateLimitPanel?.remove();
+			activeSort = void 0;
+		}
+	};
+	window.addEventListener(SORT_EVENT_NAME, sortCurrentPage);
+	window.addEventListener(SORT_NEXT_PAGE_EVENT_NAME, () => {
+		const url = new URL(location.href);
+		if (!getSortOptionsFromUrl(url)) return;
+		const { searchParams } = url;
+		const currentPageNumber = Number(searchParams.get("p") ?? 1);
+		const nextPage = resolveNextSortPageNumber({
+			currentUrlHref: url.href,
+			trackedPageHref: currentPage?.href,
+			currentPageNumber,
+			nextSortPage: illustSorter.nextSortPage,
+			isListConnected: Boolean(illustSorter.listElement.get(0)?.isConnected)
+		});
+		if (nextPage !== currentPageNumber + 1) iLog.i("Illustrations in current page are sorted, jump to next available page...");
+		searchParams.set("p", String(nextPage));
+		url.hash = "";
+		try {
+			sessionStorage.setItem(NEXT_SORT_PAGE_STORAGE_KEY, getSortPageKey(url));
+			location.href = url.href;
+		} catch (error) {
+			iLog.e("Failed to open the next artwork sort page:", url.href, error);
+			showSortError(error);
+		}
+	});
+	onUrlChange(refreshSortPage);
+	refreshSortPage();
+	isInitialized = true;
+};
 
 // src/features/upgrade-notice.ts
 const UPGRADE_STYLE = `
@@ -11277,7 +12828,7 @@ const invalidateArtworkDetails = () => {
 	const artworkId = location.pathname.match(/^\/(?:en\/)?artworks\/(\d+)\/?$/)?.[1];
 	if (artworkId) {
 		clearKnownBookmark(artworkId);
-		deleteCachedIllustrationDetails([artworkId]);
+		invalidateIllustrationDetailsCache(artworkId);
 	}
 };
 /**
@@ -11292,7 +12843,7 @@ const initializeEarly = () => {
 		pruneCachesOnStartup();
 		subscribeSettings((next, prev, source) => {
 			if (source !== "local") return;
-			if (next.illustrationCacheMaxEntries < prev.illustrationCacheMaxEntries || next.illustPagesCacheMaxEntries < prev.illustPagesCacheMaxEntries || next.ugoiraCacheMaxEntries < prev.ugoiraCacheMaxEntries || next.ugoiraCacheMaxBytes < prev.ugoiraCacheMaxBytes || next.tagTranslationCacheMaxEntries < prev.tagTranslationCacheMaxEntries || next.illustrationStaticCacheTtlMs < prev.illustrationStaticCacheTtlMs || next.illustPagesCacheTtlMs < prev.illustPagesCacheTtlMs || next.ugoiraCacheTtlMs < prev.ugoiraCacheTtlMs || next.tagTranslationCacheTtlMs < prev.tagTranslationCacheTtlMs) scheduleCachePrune();
+			if (next.illustrationCacheMaxEntries < prev.illustrationCacheMaxEntries || next.illustPagesCacheMaxEntries < prev.illustPagesCacheMaxEntries || next.ugoiraCacheMaxEntries < prev.ugoiraCacheMaxEntries || next.ugoiraCacheMaxBytes < prev.ugoiraCacheMaxBytes || next.tagTranslationCacheMaxEntries < prev.tagTranslationCacheMaxEntries || next.illustrationStaticCacheTtlMs < prev.illustrationStaticCacheTtlMs || next.illustPagesCacheTtlMs < prev.illustPagesCacheTtlMs || next.ugoiraCacheTtlMs < prev.ugoiraCacheTtlMs || next.tagTranslationCacheTtlMs < prev.tagTranslationCacheTtlMs || next.localTagMetadataCacheTtlMs < prev.localTagMetadataCacheTtlMs) scheduleCachePrune();
 		});
 		invalidateArtworkDetails();
 		onUrlChange(invalidateArtworkDetails);
@@ -11341,7 +12892,7 @@ const initializeDom = () => {
 			if (next.enableLocalTags) loadLocalTags();
 			else unloadLocalTags();
 		});
-		if (getStoredVersion() !== "2026.1207.0") showUpgradeNotice(host, pixivI18n, g_version, () => setStoredVersion(g_version));
+		if (getStoredVersion() !== "2026.1209.0") showUpgradeNotice(host, pixivI18n, g_version, () => setStoredVersion(g_version));
 		let cancelDeletedArtworkProbe;
 		const refreshDeletedArtworkLinks = () => {
 			cancelDeletedArtworkProbe?.();

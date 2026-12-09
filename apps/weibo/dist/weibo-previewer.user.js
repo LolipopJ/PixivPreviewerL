@@ -8,7 +8,7 @@
 // @name:de             Weibo Previewer
 // @name:fr             Weibo Previewer
 // @namespace           https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/weibo
-// @version             2026.1207.0
+// @version             2026.1209.0
 // @description         Hover to preview and download original photos on Weibo.
 // @description:zh-CN   悬浮预览并下载微博原图。
 // @description:zh-TW   懸浮預覽並下載微博原圖。
@@ -71,13 +71,7 @@ function requestBlob(url, policy, onProgress) {
 	};
 }
 
-// ../../packages/core/src/downloads/manager.ts
-function readNumber(value, fallback) {
-	const resolved = typeof value === "function" ? value() : value;
-	return typeof resolved === "number" && Number.isFinite(resolved) ? resolved : fallback;
-}
-const downloadConcurrency = 5;
-const lockPollMs = 1e3;
+// ../../packages/core/src/downloads/store.ts
 function isFinished(status) {
 	return status === "completed" || status === "sent";
 }
@@ -87,6 +81,97 @@ function isRetryable(record) {
 function canRetry(record) {
 	return !record.generated && (isRetryable(record) || record.status === "sent");
 }
+function resolveRecordStatus(record, locked = false) {
+	return record.status === "downloading" && !locked ? {
+		...record,
+		status: "interrupted"
+	} : record;
+}
+const defaultLockPollMs = 1e3;
+function createDownloadStore(options) {
+	const scope = options.namespace + "." + (options.origin ?? location.origin);
+	const prefix = scope + ".download.";
+	const changed = scope + ".downloads.changed";
+	const lockPollMs = options.lockPollMs ?? defaultLockPollMs;
+	const isLocalPending = options.isLocalPending ?? (() => false);
+	const listeners = /* @__PURE__ */ new Set();
+	let expiry;
+	let updateId = 0;
+	const recordKey = (id) => prefix + id;
+	const read = (id) => {
+		const key = recordKey(id);
+		return GM_getValues([key])[key];
+	};
+	async function records() {
+		const keys = GM_listValues().filter((key) => key.startsWith(prefix));
+		if (!keys.length) return [];
+		const snapshot = Object.values(GM_getValues(keys)).filter((record) => record !== void 0);
+		const held = snapshot.some((record) => record.status === "downloading") ? new Set((await navigator.locks.query()).held?.map(({ name }) => name)) : void 0;
+		return snapshot.map((record) => resolveRecordStatus(record, held?.has(recordKey(record.id)))).sort((a, b) => b.createdAt - a.createdAt);
+	}
+	async function refresh() {
+		const id = ++updateId;
+		clearTimeout(expiry);
+		if (!listeners.size) return;
+		const snapshot = await records();
+		if (id !== updateId || !listeners.size) return;
+		if (snapshot.some((record) => record.status === "downloading" && !isLocalPending(record.id))) expiry = setTimeout(refresh, lockPollMs);
+		for (const listener of listeners) listener(snapshot);
+	}
+	function write(record) {
+		GM_setValues({
+			[recordKey(record.id)]: { ...record },
+			[changed]: crypto.randomUUID()
+		});
+		refresh();
+	}
+	function withRecordLock(id, run) {
+		return navigator.locks.request(recordKey(id), { ifAvailable: true }, (lock) => {
+			if (!lock) return void 0;
+			return run(read(id));
+		});
+	}
+	async function forget(snapshot) {
+		if ((await Promise.all(snapshot.map((record) => navigator.locks.request(recordKey(record.id), { ifAvailable: true }, (lock) => {
+			if (!lock) return false;
+			const stored = read(record.id);
+			if (!stored || stored.attempt !== record.attempt || resolveRecordStatus(stored).status !== record.status) return false;
+			GM_deleteValues([recordKey(record.id)]);
+			return true;
+		})))).includes(true)) {
+			GM_setValues({ [changed]: crypto.randomUUID() });
+			refresh();
+		}
+	}
+	async function trimHistory(completedLimit, retryableLimit) {
+		const snapshot = await records();
+		const excess = [...snapshot.filter((record) => !isLocalPending(record.id)).filter((record) => isFinished(record.status)).slice(completedLimit), ...snapshot.filter((record) => !isLocalPending(record.id)).filter((record) => record.status !== "downloading" && !isFinished(record.status)).slice(retryableLimit)];
+		if (excess.length) await forget(excess);
+	}
+	GM_addValueChangeListener(changed, (_key, _old, _new, remote) => {
+		if (remote) refresh();
+	});
+	return {
+		recordKey,
+		read,
+		records,
+		refresh,
+		write,
+		withRecordLock,
+		forget,
+		trimHistory,
+		subscribe(listener) {
+			listeners.add(listener);
+			refresh();
+			return () => {
+				listeners.delete(listener);
+				if (!listeners.size) clearTimeout(expiry);
+			};
+		}
+	};
+}
+
+// ../../packages/core/src/downloads/transport.ts
 function isImageBlob(blob) {
 	return blob instanceof Blob && (!blob.type || blob.type.startsWith("image/") || blob.type === "application/octet-stream");
 }
@@ -184,6 +269,13 @@ async function saveDownloadBlob({ blob, filename, directory, signal, onDirectory
 	}
 	return "sent";
 }
+
+// ../../packages/core/src/downloads/manager.ts
+function readNumber(value, fallback) {
+	const resolved = typeof value === "function" ? value() : value;
+	return typeof resolved === "number" && Number.isFinite(resolved) ? resolved : fallback;
+}
+const downloadConcurrency = 5;
 async function saveOriginal(blob, record, signal, onDirectoryFallback) {
 	return saveDownloadBlob({
 		blob,
@@ -194,60 +286,24 @@ async function saveOriginal(blob, record, signal, onDirectoryFallback) {
 	});
 }
 function createDownloadManager(options) {
-	const scope = options.namespace + "." + location.origin;
-	const prefix = scope + ".download.";
-	const changed = scope + ".downloads.changed";
 	const getStallTimeoutMs = () => Math.max(1, readNumber(options.stallTimeoutMs, 3e4));
 	const getProgressPersistMs = () => Math.max(0, readNumber(options.progressPersistMs, 250));
 	const getCompletedLimit = () => Math.max(0, Math.floor(readNumber(options.completedLimit, 200)));
 	const getRetryableLimit = () => Math.max(0, Math.floor(readNumber(options.retryableLimit, 200)));
 	const active = /* @__PURE__ */ new Map();
-	const listeners = /* @__PURE__ */ new Set();
-	let expiry;
-	let updateId = 0;
 	let running = 0;
 	const waiting = [];
 	const pending = /* @__PURE__ */ new Set();
+	const store = createDownloadStore({
+		namespace: options.namespace,
+		isLocalPending: (id) => pending.has(id)
+	});
+	const trimHistory = () => store.trimHistory(getCompletedLimit(), getRetryableLimit());
 	function releaseSlot() {
 		const next = waiting.shift();
 		if (next) next.grant(releaseSlot);
 		else running -= 1;
 	}
-	const recordKey = (id) => prefix + id;
-	const read = (id) => {
-		const key = recordKey(id);
-		return GM_getValues([key])[key];
-	};
-	const withStatus = (record, locked = false) => record.status === "downloading" && !locked ? {
-		...record,
-		status: "interrupted"
-	} : record;
-	async function records() {
-		const keys = GM_listValues().filter((key) => key.startsWith(prefix));
-		if (!keys.length) return [];
-		const snapshot = Object.values(GM_getValues(keys)).filter((record) => record !== void 0);
-		const held = snapshot.some((record) => record.status === "downloading") ? new Set((await navigator.locks.query()).held?.map(({ name }) => name)) : void 0;
-		return snapshot.map((record) => withStatus(record, held?.has(recordKey(record.id)))).sort((a, b) => b.createdAt - a.createdAt);
-	}
-	async function update() {
-		const id = ++updateId;
-		clearTimeout(expiry);
-		if (!listeners.size) return;
-		const snapshot = await records();
-		if (id !== updateId || !listeners.size) return;
-		if (snapshot.some((record) => record.status === "downloading" && !pending.has(record.id))) expiry = setTimeout(update, lockPollMs);
-		for (const listener of listeners) listener(snapshot);
-	}
-	function write(record) {
-		GM_setValues({
-			[recordKey(record.id)]: { ...record },
-			[changed]: crypto.randomUUID()
-		});
-		update();
-	}
-	GM_addValueChangeListener(changed, (_key, _old, _new, remote) => {
-		if (remote) update();
-	});
 	async function transfer(record, resolveDirectory, progress, load) {
 		let release;
 		try {
@@ -270,21 +326,21 @@ function createDownloadManager(options) {
 					active.delete(record.id);
 					const index = waiting.indexOf(waiter);
 					if (index >= 0) waiting.splice(index, 1);
-					const owned = read(record.id)?.attempt === record.attempt;
+					const owned = store.read(record.id)?.attempt === record.attempt;
 					if (owned) {
 						const result = {
 							...record,
 							status,
 							error
 						};
-						write(result);
+						store.write(result);
 						progress?.(result);
 					}
 					queuedResult = owned ? status : "interrupted";
 					resolveWait();
 				};
 				active.set(record.id, stopQueued);
-				write(record);
+				store.write(record);
 				progress?.({ ...record });
 				trimHistory();
 				await wait;
@@ -303,7 +359,7 @@ function createDownloadManager(options) {
 			let persisted = Date.now();
 			const loadSignal = new AbortController();
 			const saveSignal = new AbortController();
-			const owns = () => active.get(record.id) === stop && read(record.id)?.attempt === record.attempt;
+			const owns = () => active.get(record.id) === stop && store.read(record.id)?.attempt === record.attempt;
 			function finish(status, error) {
 				if (active.get(record.id) !== stop) return;
 				clearTimeout(timer);
@@ -318,7 +374,7 @@ function createDownloadManager(options) {
 							completedAt: isFinished(status) ? Date.now() : record.completedAt
 						};
 						if (isFinished(status)) delete result.progress;
-						write(result);
+						store.write(result);
 						progress?.(result);
 					}
 				} finally {
@@ -344,7 +400,7 @@ function createDownloadManager(options) {
 					record.total = null;
 					resetTimer();
 					persisted = Date.now();
-					write(record);
+					store.write(record);
 					progress?.({ ...record });
 					return;
 				}
@@ -358,13 +414,13 @@ function createDownloadManager(options) {
 				resetTimer();
 				if (now - persisted >= getProgressPersistMs()) {
 					persisted = now;
-					write(record);
+					store.write(record);
 				}
 				progress?.({ ...record });
 			}
 			active.set(record.id, stop);
 			try {
-				write(record);
+				store.write(record);
 				progress?.({ ...record });
 				trimHistory();
 				resetTimer();
@@ -380,7 +436,7 @@ function createDownloadManager(options) {
 					const directory = record.directory ?? resolveDirectory?.();
 					if (directory) {
 						record.directory = directory;
-						write(record);
+						store.write(record);
 					}
 					finish(await saveOriginal(blob, record, saveSignal.signal, options.onDirectoryFallback));
 				}).catch((error) => finish("failed", error instanceof TampermonkeyDownloadError && error.reason === "timeout" ? "timeout" : "request"));
@@ -388,23 +444,6 @@ function createDownloadManager(options) {
 				finish("failed", "request");
 			}
 		});
-	}
-	async function forget(snapshot) {
-		if ((await Promise.all(snapshot.map((record) => navigator.locks.request(recordKey(record.id), { ifAvailable: true }, (lock) => {
-			if (!lock) return false;
-			const stored = read(record.id);
-			if (!stored || stored.attempt !== record.attempt || withStatus(stored).status !== record.status) return false;
-			GM_deleteValues([recordKey(record.id)]);
-			return true;
-		})))).includes(true)) {
-			GM_setValues({ [changed]: crypto.randomUUID() });
-			update();
-		}
-	}
-	async function trimHistory() {
-		const snapshot = await records();
-		const excess = [...snapshot.filter((record) => !pending.has(record.id)).filter((record) => isFinished(record.status)).slice(getCompletedLimit()), ...snapshot.filter((record) => !pending.has(record.id)).filter((record) => record.status !== "downloading" && !isFinished(record.status)).slice(getRetryableLimit())];
-		if (excess.length) await forget(excess);
 	}
 	/** 依次尝试原始地址，成功后改用实际成功的地址与文件名。 */
 	async function loadOriginal(record, report, signal) {
@@ -439,10 +478,8 @@ function createDownloadManager(options) {
 		throw new Error("No download sources available");
 	}
 	async function start(id, input, progress) {
-		const result = await navigator.locks.request(recordKey(id), { ifAvailable: true }, (lock) => {
-			if (!lock) return;
-			const stored = read(id);
-			const previous = stored && withStatus(stored);
+		const result = await store.withRecordLock(id, (stored) => {
+			const previous = stored && resolveRecordStatus(stored);
 			if (previous?.status === "downloading" || !input && (!previous || !canRetry(previous))) return;
 			const photo = input ?? previous;
 			const resolveDirectory = input?.resolveDirectory;
@@ -471,10 +508,8 @@ function createDownloadManager(options) {
 	}
 	async function startGenerated(input, onProgress) {
 		const id = JSON.stringify(["generated", input.filename]);
-		const result = await navigator.locks.request(recordKey(id), { ifAvailable: true }, (lock) => {
-			if (!lock) return;
-			const stored = read(id);
-			if (stored && withStatus(stored).status === "downloading") return;
+		const result = await store.withRecordLock(id, (stored) => {
+			if (stored && resolveRecordStatus(stored).status === "downloading") return;
 			const now = Date.now();
 			pending.add(id);
 			return transfer({
@@ -504,9 +539,9 @@ function createDownloadManager(options) {
 	window.addEventListener("pagehide", (event) => {
 		if (!event.persisted) for (const stop of [...active.values()]) stop("interrupted");
 	});
-	window.addEventListener("pageshow", update);
+	window.addEventListener("pageshow", store.refresh);
 	return {
-		records,
+		records: store.records,
 		start(input, progress) {
 			return start(JSON.stringify([
 				input.url,
@@ -521,20 +556,13 @@ function createDownloadManager(options) {
 		isLocal: (id) => active.has(id),
 		cancel: (id) => active.get(id)?.("cancelled"),
 		async remove(group, id) {
-			return forget((await records()).filter((record) => (!id || record.id === id) && (group === "completed" ? isFinished(record.status) : isRetryable(record))));
+			return store.forget((await store.records()).filter((record) => (!id || record.id === id) && (group === "completed" ? isFinished(record.status) : isRetryable(record))));
 		},
 		async removeRecord(id) {
-			return forget((await records()).filter((record) => record.id === id));
+			return store.forget((await store.records()).filter((record) => record.id === id));
 		},
 		resolveRecordLink: options.resolveRecordLink,
-		subscribe(listener) {
-			listeners.add(listener);
-			update();
-			return () => {
-				listeners.delete(listener);
-				if (!listeners.size) clearTimeout(expiry);
-			};
-		}
+		subscribe: store.subscribe
 	};
 }
 
@@ -732,6 +760,26 @@ const trashIcon = `<svg
   focusable="false"
 >
   <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" />
+</svg>`;
+const fullscreenIcon = `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"
+     width="12"
+     height="12"
+     fill="none"
+     stroke="currentColor"
+     stroke-width="2"
+     stroke-linecap="round"
+     stroke-linejoin="round">
+    <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+</svg>`;
+const exitFullscreenIcon = `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"
+     width="12"
+     height="12"
+     fill="none"
+     stroke="currentColor"
+     stroke-width="2"
+     stroke-linecap="round"
+     stroke-linejoin="round">
+    <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
 </svg>`;
 const undoIcon = `<svg
   xmlns="http://www.w3.org/2000/svg"
@@ -1207,14 +1255,25 @@ var de_default$1 = {
 	downloadNoticeMs: "Anzeigedauer der Download-Meldung",
 	favorite: "Favorit",
 	showFavoriteCount: "Favoritenzahl anzeigen",
+	favoriteColorTiers: "Badge-Farbstufen (%1)",
+	favoriteColorTiersDesc: "Abgleich vom kleinsten zum größten Schwellenwert (≤); darüber gilt die Farbe für höhere Werte.",
+	favoriteColorAddTier: "Stufe hinzufügen",
+	favoriteColorRemoveTier: "Stufe entfernen",
+	favoriteColorOverflow: "Über allen Schwellenwerten",
+	favoriteColorThreshold: "Schwellenwert (≤)",
+	favoriteColorPicker: "Badge-Farbe",
+	autoFavoriteOnDownload: "Beim Original-Download automatisch favorisieren",
 	tags: "Tags",
 	hideFavorited: "Favoriten ausblenden",
 	downloads: "Downloads",
 	download: "Original herunterladen",
+	downloadTooltip: "Original herunterladen (Strg+D, angeheftet D)",
 	backToTop: "Nach oben",
 	previous: "Vorheriges Bild",
 	next: "Nächstes Bild",
 	close: "Schließen",
+	fullscreen: "Vollbild (Umschalten mit Shift)",
+	exitFullscreen: "Vollbild beenden (Umschalten mit Shift)",
 	save: "Speichern",
 	saved: "Einstellungen gespeichert.",
 	restore: "Standard",
@@ -1229,6 +1288,8 @@ var de_default$1 = {
 	errNonNegative: "Muss mindestens 0 sein.",
 	errMin: "Muss mindestens %1 betragen.",
 	errMax: "Darf höchstens %1 betragen.",
+	errColor: "Bitte eine gültige Farbe wählen.",
+	errThresholdOrder: "Muss größer als der vorherige Schwellenwert sein.",
 	errOption: "Gültige Option wählen.",
 	saveFailed: "Einstellungen konnten nicht gespeichert werden.",
 	loading: "Wird geladen…",
@@ -1284,14 +1345,25 @@ var en_default$1 = {
 	downloadNoticeMs: "Download message duration",
 	favorite: "Favorite",
 	showFavoriteCount: "Show favorite count",
+	favoriteColorTiers: "%1 badge colors",
+	favoriteColorTiersDesc: "Match counts from lowest to highest threshold (≤); higher counts use the overflow color.",
+	favoriteColorAddTier: "Add tier",
+	favoriteColorRemoveTier: "Remove tier",
+	favoriteColorOverflow: "Above all thresholds",
+	favoriteColorThreshold: "Threshold (≤)",
+	favoriteColorPicker: "Badge color",
+	autoFavoriteOnDownload: "Auto-favorite on original download",
 	tags: "Tags",
 	hideFavorited: "Hide favorites",
 	downloads: "Downloads",
 	download: "Download original",
+	downloadTooltip: "Download original (Ctrl+D, or D when pinned)",
 	backToTop: "Back to top",
 	previous: "Previous image",
 	next: "Next image",
 	close: "Close",
+	fullscreen: "Fullscreen (Shift to toggle)",
+	exitFullscreen: "Exit fullscreen (Shift to toggle)",
 	save: "Save",
 	saved: "Settings saved.",
 	restore: "Restore default",
@@ -1306,6 +1378,8 @@ var en_default$1 = {
 	errNonNegative: "Must be 0 or greater.",
 	errMin: "Must be at least %1.",
 	errMax: "Must be at most %1.",
+	errColor: "Choose a valid hex color.",
+	errThresholdOrder: "Must be greater than the previous threshold.",
 	errOption: "Choose a valid option.",
 	saveFailed: "Settings could not be saved.",
 	loading: "Loading…",
@@ -1361,14 +1435,25 @@ var fr_default$1 = {
 	downloadNoticeMs: "Durée du message de téléchargement",
 	favorite: "Favori",
 	showFavoriteCount: "Afficher le nombre de favoris",
+	favoriteColorTiers: "Couleurs du badge (%1)",
+	favoriteColorTiersDesc: "Applique la couleur du plus petit au plus grand seuil (≤) ; au-delà, utilise la couleur supérieure.",
+	favoriteColorAddTier: "Ajouter un niveau",
+	favoriteColorRemoveTier: "Supprimer le niveau",
+	favoriteColorOverflow: "Au-dessus de tous les seuils",
+	favoriteColorThreshold: "Seuil (≤)",
+	favoriteColorPicker: "Couleur du badge",
+	autoFavoriteOnDownload: "Ajouter aux favoris lors du téléchargement de l'original",
 	tags: "Tags",
 	hideFavorited: "Masquer les favoris",
 	downloads: "Téléchargements",
 	download: "Télécharger l'original",
+	downloadTooltip: "Télécharger l'original (Ctrl+D, ou D si épinglé)",
 	backToTop: "Haut de page",
 	previous: "Image précédente",
 	next: "Image suivante",
 	close: "Fermer",
+	fullscreen: "Plein écran (Shift pour basculer)",
+	exitFullscreen: "Quitter le plein écran (Shift pour basculer)",
 	save: "Enregistrer",
 	saved: "Paramètres enregistrés.",
 	restore: "Par défaut",
@@ -1383,6 +1468,8 @@ var fr_default$1 = {
 	errNonNegative: "Doit être supérieur ou égal à 0.",
 	errMin: "Doit être d'au moins %1.",
 	errMax: "Doit être d'au plus %1.",
+	errColor: "Choisissez une couleur valide.",
+	errThresholdOrder: "Doit être supérieur au seuil précédent.",
 	errOption: "Choisissez une option valide.",
 	saveFailed: "Impossible d'enregistrer les paramètres.",
 	loading: "Chargement…",
@@ -1438,14 +1525,25 @@ var ja_default$1 = {
 	downloadNoticeMs: "ダウンロード通知の表示時間",
 	favorite: "お気に入り",
 	showFavoriteCount: "お気に入り数を表示",
+	favoriteColorTiers: "%1バッジの色設定",
+	favoriteColorTiersDesc: "しきい値が低い順に一致（≤）し、すべての上限を超えると超過時の色を使います。",
+	favoriteColorAddTier: "段階を追加",
+	favoriteColorRemoveTier: "段階を削除",
+	favoriteColorOverflow: "すべてのしきい値超",
+	favoriteColorThreshold: "しきい値（≤）",
+	favoriteColorPicker: "バッジの色",
+	autoFavoriteOnDownload: "オリジナル保存時に自動でお気に入り",
 	tags: "タグ",
 	hideFavorited: "お気に入りを非表示",
 	downloads: "ダウンロード",
 	download: "オリジナルをダウンロード",
+	downloadTooltip: "オリジナルをダウンロード（Ctrl+D、ピン留め時は D）",
 	backToTop: "トップへ戻る",
 	previous: "前の画像",
 	next: "次の画像",
 	close: "閉じる",
+	fullscreen: "全画面表示（Shift で切替）",
+	exitFullscreen: "全画面表示を終了（Shift で切替）",
 	save: "保存",
 	saved: "設定を保存しました。",
 	restore: "初期値に戻す",
@@ -1460,6 +1558,8 @@ var ja_default$1 = {
 	errNonNegative: "0 以上の値を入力してください。",
 	errMin: "%1 以上にしてください。",
 	errMax: "%1 以下にしてください。",
+	errColor: "有効な色を選択してください。",
+	errThresholdOrder: "前の段階のしきい値より大きくしてください。",
 	errOption: "有効な項目を選択してください。",
 	saveFailed: "設定を保存できませんでした。",
 	loading: "読み込み中…",
@@ -1515,14 +1615,25 @@ var ko_default$1 = {
 	downloadNoticeMs: "다운로드 알림 표시 시간",
 	favorite: "즐겨찾기",
 	showFavoriteCount: "즐겨찾기 수 표시",
+	favoriteColorTiers: "%1 배지 색상 단계",
+	favoriteColorTiersDesc: "낮은 기준값부터 차례로 일치(≤)하며 모든 기준을 초과하면 초과 색상을 사용합니다.",
+	favoriteColorAddTier: "단계 추가",
+	favoriteColorRemoveTier: "단계 삭제",
+	favoriteColorOverflow: "모든 기준 초과",
+	favoriteColorThreshold: "기준값 (≤)",
+	favoriteColorPicker: "배지 색상",
+	autoFavoriteOnDownload: "원본 다운로드 시 자동 즐겨찾기",
 	tags: "태그",
 	hideFavorited: "즐겨찾기 숨기기",
 	downloads: "다운로드",
 	download: "원본 다운로드",
+	downloadTooltip: "원본 다운로드 (Ctrl+D, 고정 시 D)",
 	backToTop: "맨 위로",
 	previous: "이전 이미지",
 	next: "다음 이미지",
 	close: "닫기",
+	fullscreen: "전체 화면 (Shift로 전환)",
+	exitFullscreen: "전체 화면 종료 (Shift로 전환)",
 	save: "저장",
 	saved: "설정을 저장했습니다.",
 	restore: "기본값으로 되돌리기",
@@ -1537,6 +1648,8 @@ var ko_default$1 = {
 	errNonNegative: "0 이상이어야 합니다.",
 	errMin: "%1 이상이어야 합니다.",
 	errMax: "%1 이하여야 합니다.",
+	errColor: "올바른 색상을 선택하세요.",
+	errThresholdOrder: "이전 단계 기준값보다 커야 합니다.",
 	errOption: "올바른 옵션을 선택해 주세요.",
 	saveFailed: "설정을 저장하지 못했습니다.",
 	loading: "불러오는 중…",
@@ -1592,14 +1705,25 @@ var ru_default$1 = {
 	downloadNoticeMs: "Длительность уведомления о загрузке",
 	favorite: "Избранное",
 	showFavoriteCount: "Показывать число добавлений в избранное",
+	favoriteColorTiers: "Цвета значка (%1)",
+	favoriteColorTiersDesc: "Сравнение по порогам по возрастанию (≤); выше всех порогов используется отдельный цвет.",
+	favoriteColorAddTier: "Добавить уровень",
+	favoriteColorRemoveTier: "Удалить уровень",
+	favoriteColorOverflow: "Выше всех порогов",
+	favoriteColorThreshold: "Порог (≤)",
+	favoriteColorPicker: "Цвет значка",
+	autoFavoriteOnDownload: "Автоматически добавлять в избранное при скачивании оригинала",
 	tags: "Теги",
 	hideFavorited: "Скрыть избранное",
 	downloads: "Загрузки",
 	download: "Скачать оригинал",
+	downloadTooltip: "Скачать оригинал (Ctrl+D или D при закреплении)",
 	backToTop: "Наверх",
 	previous: "Предыдущее изображение",
 	next: "Следующее изображение",
 	close: "Закрыть",
+	fullscreen: "Полноэкранный режим (Shift для переключения)",
+	exitFullscreen: "Выйти из полноэкранного режима (Shift для переключения)",
 	save: "Сохранить",
 	saved: "Настройки сохранены.",
 	restore: "По умолчанию",
@@ -1614,6 +1738,8 @@ var ru_default$1 = {
 	errNonNegative: "Не может быть меньше 0.",
 	errMin: "Не может быть меньше %1.",
 	errMax: "Не может быть больше %1.",
+	errColor: "Выберите корректный цвет.",
+	errThresholdOrder: "Значение должно быть больше предыдущего порога.",
 	errOption: "Выберите допустимый вариант.",
 	saveFailed: "Не удалось сохранить настройки.",
 	loading: "Загрузка…",
@@ -1669,14 +1795,25 @@ var zh_cn_default$1 = {
 	downloadNoticeMs: "下载提示时长",
 	favorite: "收藏",
 	showFavoriteCount: "显示收藏数",
+	favoriteColorTiers: "%1徽章颜色层级",
+	favoriteColorTiersDesc: "按阈值从小到大匹配（≤）；高于所有阈值时使用最高档颜色。",
+	favoriteColorAddTier: "添加层级",
+	favoriteColorRemoveTier: "删除层级",
+	favoriteColorOverflow: "高于所有阈值",
+	favoriteColorThreshold: "阈值（≤）",
+	favoriteColorPicker: "徽章颜色",
+	autoFavoriteOnDownload: "下载原图时自动收藏",
 	tags: "标签",
 	hideFavorited: "过滤已收藏",
 	downloads: "下载管理",
 	download: "原图",
+	downloadTooltip: "下载原图（Ctrl+D，单手模式按 D）",
 	backToTop: "回到顶部",
 	previous: "上一张",
 	next: "下一张",
 	close: "关闭",
+	fullscreen: "全屏（按 Shift 切换）",
+	exitFullscreen: "退出全屏（按 Shift 切换）",
 	save: "保存",
 	saved: "设置已保存。",
 	restore: "恢复默认",
@@ -1691,6 +1828,8 @@ var zh_cn_default$1 = {
 	errNonNegative: "不能小于 0。",
 	errMin: "不能小于 %1。",
 	errMax: "不能大于 %1。",
+	errColor: "请选择有效的颜色。",
+	errThresholdOrder: "必须大于上一档阈值。",
 	errOption: "请选择有效的选项。",
 	saveFailed: "设置保存失败。",
 	loading: "正在加载…",
@@ -1746,14 +1885,25 @@ var zh_tw_default$1 = {
 	downloadNoticeMs: "下載提示時長",
 	favorite: "收藏",
 	showFavoriteCount: "顯示收藏數",
+	favoriteColorTiers: "%1徽章顏色層級",
+	favoriteColorTiersDesc: "按閾值由小到大比對（≤）；高於所有閾值時使用最高檔顏色。",
+	favoriteColorAddTier: "新增層級",
+	favoriteColorRemoveTier: "刪除層級",
+	favoriteColorOverflow: "高於所有閾值",
+	favoriteColorThreshold: "閾值（≤）",
+	favoriteColorPicker: "徽章顏色",
+	autoFavoriteOnDownload: "下載原圖時自動收藏",
 	tags: "標籤",
 	hideFavorited: "隱藏已收藏",
 	downloads: "下載",
 	download: "下載原圖",
+	downloadTooltip: "下載原圖（Ctrl+D，單手模式按 D）",
 	backToTop: "回到頂部",
 	previous: "上一張",
 	next: "下一張",
 	close: "關閉",
+	fullscreen: "全螢幕（按 Shift 切換）",
+	exitFullscreen: "退出全螢幕（按 Shift 切換）",
 	save: "儲存",
 	saved: "設定已儲存。",
 	restore: "還原預設值",
@@ -1768,6 +1918,8 @@ var zh_tw_default$1 = {
 	errNonNegative: "不能小於 0。",
 	errMin: "不能小於 %1。",
 	errMax: "不能大於 %1。",
+	errColor: "請選擇有效的顏色。",
+	errThresholdOrder: "必須大於上一檔閾值。",
 	errOption: "請選擇有效的選項。",
 	saveFailed: "設定儲存失敗。",
 	loading: "正在載入…",
@@ -1988,6 +2140,112 @@ function createLru(capacity) {
 	};
 }
 
+// ../../packages/core/src/preview/favorite-color.ts
+/** 收藏数徽章默认四档阈值与五档背景色（含高于所有阈值时的颜色）。 */
+const DEFAULT_FAVORITE_COLOR_CONFIG = Object.freeze({
+	tiers: Object.freeze([
+		Object.freeze({
+			max: 1e3,
+			color: "#475569"
+		}),
+		Object.freeze({
+			max: 5e3,
+			color: "#15803d"
+		}),
+		Object.freeze({
+			max: 1e4,
+			color: "#1d4ed8"
+		}),
+		Object.freeze({
+			max: 5e4,
+			color: "#dc2626"
+		})
+	]),
+	overflowColor: "#9f1239"
+});
+function getFavoriteBadgeColor(count, config = DEFAULT_FAVORITE_COLOR_CONFIG) {
+	for (const tier of config.tiers) if (count <= tier.max) return tier.color;
+	return config.overflowColor;
+}
+
+// ../../packages/core/src/preview/layout.ts
+const previewGap = 20;
+function readTargetImageSize(target) {
+	const image = target.tagName === "IMG" ? target : typeof target.querySelector === "function" ? target.querySelector("img") : null;
+	if (!image) return;
+	const width = image.naturalWidth;
+	const height = image.naturalHeight;
+	return width > 0 && height > 0 ? {
+		width,
+		height
+	} : void 0;
+}
+function selectPreviewSide(x, y, width, height, vw, vh) {
+	const usableWidth = Math.max(0, vw);
+	const usableHeight = Math.max(0, vh);
+	const candidates = [
+		{
+			side: "left",
+			width: Math.max(0, x - 20),
+			height: usableHeight
+		},
+		{
+			side: "right",
+			width: Math.max(0, vw - x - 20),
+			height: usableHeight
+		},
+		{
+			side: "top",
+			width: usableWidth,
+			height: Math.max(0, y - 20)
+		},
+		{
+			side: "bottom",
+			width: usableWidth,
+			height: Math.max(0, vh - y - 20)
+		}
+	];
+	let best = {
+		side: candidates[0].side,
+		width: 0,
+		height: 0
+	};
+	for (const candidate of candidates) {
+		const scale = Math.min(candidate.width / width, candidate.height / height);
+		const fitWidth = Math.min(candidate.width, Math.round(width * scale));
+		const fitHeight = Math.min(candidate.height, Math.round(height * scale));
+		if (fitWidth * fitHeight > best.width * best.height) best = {
+			side: candidate.side,
+			width: fitWidth,
+			height: fitHeight
+		};
+	}
+	return best;
+}
+function calculatePosition(x, y, width, height, vw, vh) {
+	const best = selectPreviewSide(x, y, width, height, vw, vh);
+	const horizontal = best.side === "left" || best.side === "right";
+	const left = horizontal ? best.side === "right" ? x + 20 : x - 20 - best.width : Math.floor(x - best.width / 2);
+	const top = horizontal ? Math.floor(y - best.height / 2) : best.side === "bottom" ? y + 20 : y - 20 - best.height;
+	return {
+		left: Math.max(0, Math.min(left, vw - best.width)),
+		top: Math.max(0, Math.min(top, vh - best.height)),
+		width: best.width,
+		height: best.height
+	};
+}
+const previewLoadingSize = 52;
+function calculateLoadingPosition(x, y, vw, vh, width = 1, height = 1) {
+	const { side } = selectPreviewSide(x, y, Math.max(1, width), Math.max(1, height), vw, vh);
+	const horizontal = side === "left" || side === "right";
+	const left = horizontal ? side === "right" ? x + 20 : x - 20 - previewLoadingSize : x - previewLoadingSize / 2;
+	const top = horizontal ? y - previewLoadingSize / 2 : side === "bottom" ? y + 20 : y - 20 - previewLoadingSize;
+	return {
+		left: Math.max(0, Math.min(left, Math.max(0, vw - previewLoadingSize))),
+		top: Math.max(0, Math.min(top, Math.max(0, vh - previewLoadingSize)))
+	};
+}
+
 // ../../packages/core/src/preview/styles.ts
 const previewStyle = `
   .hover-preview {
@@ -2001,12 +2259,45 @@ const previewStyle = `
     pointer-events: none;
   }
   .hover-preview.interactive { pointer-events: auto; }
+  .hover-preview.fullscreen {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    background: #000;
+    box-sizing: border-box;
+    pointer-events: auto;
+  }
   .preview-stage, .preview-custom { width: 100%; height: 100%; }
+  .preview-stage[hidden], .preview-custom[hidden] { display: none; }
+  .hover-preview.fullscreen .preview-stage,
+  .hover-preview.fullscreen .preview-custom {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .hover-preview.fullscreen .preview-stage[hidden],
+  .hover-preview.fullscreen .preview-custom[hidden] {
+    display: none;
+  }
   .preview-stage > img, .preview-custom > canvas, .preview-custom > video {
     display: block;
     width: 100%;
     height: 100%;
     border-radius: 8px;
+  }
+  .hover-preview.fullscreen .preview-stage > img,
+  .hover-preview.fullscreen .preview-custom > canvas,
+  .hover-preview.fullscreen .preview-custom > video {
+    width: var(--fullscreen-w, auto);
+    height: var(--fullscreen-h, auto);
+    max-width: 100%;
+    max-height: 100%;
+    border-radius: 0;
+  }
+  .hover-preview.fullscreen .preview-loading[data-overlay="true"] {
+    border-radius: 0;
   }
   .preview-spinner > svg {
     display: block;
@@ -2183,6 +2474,22 @@ function createPreviewSettings(overrides = {}) {
 			defaultValue: true,
 			group: "preview",
 			...overrides.showFavoriteCount
+		},
+		{
+			key: "favoriteColorTiers",
+			kind: "color-tiers",
+			labelArgs: ["favorite"],
+			description: "favoriteColorTiersDesc",
+			defaultValue: DEFAULT_FAVORITE_COLOR_CONFIG,
+			group: "preview",
+			...overrides.favoriteColorTiers
+		},
+		{
+			key: "autoFavoriteOnDownload",
+			kind: "boolean",
+			defaultValue: false,
+			group: "preview",
+			...overrides.autoFavoriteOnDownload
 		}
 	];
 }
@@ -2190,84 +2497,8 @@ const previewSettings = createPreviewSettings();
 function getDecodedCacheCapacity(preloadCount) {
 	return Math.max(1, Math.floor(preloadCount)) * 2;
 }
-const previewGap = 20;
 /** 进度环最晚在按住这么久后出现，较长按时间时按一半时长提前显示。 */
 const pressRevealLimit = 200;
-function readTargetImageSize(target) {
-	const image = target.tagName === "IMG" ? target : typeof target.querySelector === "function" ? target.querySelector("img") : null;
-	if (!image) return;
-	const width = image.naturalWidth;
-	const height = image.naturalHeight;
-	return width > 0 && height > 0 ? {
-		width,
-		height
-	} : void 0;
-}
-function selectPreviewSide(x, y, width, height, vw, vh) {
-	const usableWidth = Math.max(0, vw);
-	const usableHeight = Math.max(0, vh);
-	const candidates = [
-		{
-			side: "left",
-			width: Math.max(0, x - previewGap),
-			height: usableHeight
-		},
-		{
-			side: "right",
-			width: Math.max(0, vw - x - previewGap),
-			height: usableHeight
-		},
-		{
-			side: "top",
-			width: usableWidth,
-			height: Math.max(0, y - previewGap)
-		},
-		{
-			side: "bottom",
-			width: usableWidth,
-			height: Math.max(0, vh - y - previewGap)
-		}
-	];
-	let best = {
-		side: candidates[0].side,
-		width: 0,
-		height: 0
-	};
-	for (const candidate of candidates) {
-		const scale = Number(Math.min(candidate.width / width, candidate.height / height).toFixed(3));
-		const fitWidth = Math.floor(width * scale);
-		const fitHeight = Math.floor(height * scale);
-		if (fitWidth * fitHeight > best.width * best.height) best = {
-			side: candidate.side,
-			width: fitWidth,
-			height: fitHeight
-		};
-	}
-	return best;
-}
-function calculatePosition(x, y, width, height, vw, vh) {
-	const best = selectPreviewSide(x, y, width, height, vw, vh);
-	const horizontal = best.side === "left" || best.side === "right";
-	const left = horizontal ? best.side === "right" ? x + previewGap : x - previewGap - best.width : Math.floor(x - best.width / 2);
-	const top = horizontal ? Math.floor(y - best.height / 2) : best.side === "bottom" ? y + previewGap : y - previewGap - best.height;
-	return {
-		left: Math.max(0, Math.min(left, vw - best.width)),
-		top: Math.max(0, Math.min(top, vh - best.height)),
-		width: best.width,
-		height: best.height
-	};
-}
-const previewLoadingSize = 52;
-function calculateLoadingPosition(x, y, vw, vh, width = 1, height = 1) {
-	const { side } = selectPreviewSide(x, y, Math.max(1, width), Math.max(1, height), vw, vh);
-	const horizontal = side === "left" || side === "right";
-	const left = horizontal ? side === "right" ? x + previewGap : x - previewGap - previewLoadingSize : x - previewLoadingSize / 2;
-	const top = horizontal ? y - previewLoadingSize / 2 : side === "bottom" ? y + previewGap : y - previewGap - previewLoadingSize;
-	return {
-		left: Math.max(0, Math.min(left, Math.max(0, vw - previewLoadingSize))),
-		top: Math.max(0, Math.min(top, Math.max(0, vh - previewLoadingSize)))
-	};
-}
 function createPreviewEngine(host, adapter, i18n, options) {
 	addShadowStyle(host.root, previewStyle);
 	const doc = host.root.ownerDocument;
@@ -2275,6 +2506,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	const getPreloadCount = () => Math.max(1, Math.floor(options.preloadCount?.() ?? 2));
 	const decoded = createLru(getDecodedCacheCapacity(getPreloadCount()));
 	const visitedPages = createLru(300);
+	const autoFavoriteInFlight = /* @__PURE__ */ new Set();
 	const panel = doc.createElement("section");
 	panel.className = "hover-preview";
 	panel.hidden = true;
@@ -2310,11 +2542,19 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	progress.hidden = true;
 	const header = layer("preview-header");
 	const meta = layer("preview-meta");
+	const enterFullscreen = doc.createElement("button");
+	enterFullscreen.type = "button";
+	enterFullscreen.className = "preview-badge";
+	enterFullscreen.innerHTML = fullscreenIcon;
 	const pageNumber = doc.createElement("span");
 	const counter = button(pageIcon, pageNumber);
 	const downloadText = doc.createElement("span");
 	const download = button(downloadIcon, downloadText);
-	header.append(meta, counter, download);
+	const exitFullscreen = doc.createElement("button");
+	exitFullscreen.type = "button";
+	exitFullscreen.className = "preview-badge";
+	exitFullscreen.innerHTML = exitFullscreenIcon;
+	header.append(meta, enterFullscreen, counter, download);
 	panel.append(stage, custom, loading, header, progress);
 	const press = layer("preview-press-ring");
 	press.innerHTML = `<svg viewBox="0 0 32 32" aria-hidden="true">
@@ -2348,6 +2588,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	let hintHeight = 1;
 	let modifier = false;
 	let pinned = false;
+	let fullscreen = false;
 	let suppressClick = false;
 	let displayed;
 	let imageLoading = false;
@@ -2368,6 +2609,23 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		panel.style.setProperty(name, value);
 	}
 	function position() {
+		if (fullscreen) {
+			applyLayout("left", "");
+			applyLayout("top", "");
+			applyLayout("width", "");
+			applyLayout("height", "");
+			if (width && height && viewportWidth > 0 && viewportHeight > 0) {
+				const scale = Math.min(viewportWidth / width, viewportHeight / height);
+				panel.style.setProperty("--fullscreen-w", Math.max(1, Math.round(width * scale)) + "px");
+				panel.style.setProperty("--fullscreen-h", Math.max(1, Math.round(height * scale)) + "px");
+			} else {
+				panel.style.setProperty("--fullscreen-w", "");
+				panel.style.setProperty("--fullscreen-h", "");
+			}
+			return;
+		}
+		panel.style.setProperty("--fullscreen-w", "");
+		panel.style.setProperty("--fullscreen-h", "");
 		if (!width || !height) {
 			const bounds = calculateLoadingPosition(originX, originY, viewportWidth, viewportHeight, hintWidth, hintHeight);
 			applyLayout("left", bounds.left + "px");
@@ -2445,12 +2703,14 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		setMediaActionText(item);
 		control.addEventListener("click", async () => {
 			if (item.phase === "running") return;
+			const current = session;
 			win.clearTimeout(item.resetTimer);
 			item.phase = "running";
 			control.disabled = true;
 			control.dataset.downloading = "true";
 			control.style.setProperty("background-size", "0% 100%");
 			setMediaActionText(item);
+			if (current) triggerAutoFavorite(current);
 			let outcome = false;
 			try {
 				outcome = await action.run((percent) => {
@@ -2531,6 +2791,12 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		stage.replaceChildren();
 		meta.replaceChildren();
 		pinned = false;
+		fullscreen = false;
+		panel.classList.toggle("fullscreen", false);
+		panel.style.setProperty("--fullscreen-w", "");
+		panel.style.setProperty("--fullscreen-h", "");
+		enterFullscreen.hidden = false;
+		exitFullscreen.remove();
 		width = height = 0;
 		hintWidth = hintHeight = 1;
 		header.hidden = true;
@@ -2538,7 +2804,25 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		updateInteractive();
 	}
 	function updateInteractive() {
-		panel.classList.toggle("interactive", modifier || pinned);
+		panel.classList.toggle("interactive", modifier || pinned || fullscreen);
+	}
+	function setFullscreen(next) {
+		if (fullscreen === next) return;
+		fullscreen = next;
+		if (fullscreen) {
+			resetHold();
+			pinned = true;
+		}
+		panel.classList.toggle("fullscreen", fullscreen);
+		if (fullscreen) {
+			enterFullscreen.hidden = true;
+			header.append(exitFullscreen);
+		} else {
+			enterFullscreen.hidden = false;
+			exitFullscreen.remove();
+		}
+		updateInteractive();
+		position();
 	}
 	function updateMediaControls() {
 		const customVisible = !custom.hidden;
@@ -2560,18 +2844,26 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			meta.append(badge);
 		}
 		for (const badge of data?.badges ?? []) add(i18n.t(badge.text), badge.background);
-		if (data?.favorite && options.settings().showFavoriteCount) {
+		const currentSettings = options.settings();
+		if (data?.favorite && currentSettings.showFavoriteCount) {
 			const favorite = data.favorite;
-			const text = (favorite.favorited ? "❤️ " : "❤ ") + favorite.count;
+			const icon = options.favoriteIcon ? favorite.favorited ? options.favoriteIcon.active : options.favoriteIcon.inactive : void 0;
+			const text = icon ? String(favorite.count) : (favorite.favorited ? "❤️ " : "❤ ") + favorite.count;
 			const label = i18n.t("favorite") + " " + favorite.count;
+			const background = favorite.background ?? getFavoriteBadgeColor(favorite.count, currentSettings.favoriteColorTiers);
 			if (adapter.toggleFavorite && session) {
 				const current = session;
 				const pending = current.favoritePending;
 				const control = doc.createElement("button");
 				control.type = "button";
 				control.className = "preview-badge preview-favorite";
-				control.textContent = text;
-				if (favorite.background) control.style.background = favorite.background;
+				if (icon) {
+					control.innerHTML = icon;
+					const countEl = doc.createElement("span");
+					countEl.textContent = text;
+					control.append(countEl);
+				} else control.textContent = text;
+				control.style.background = background;
 				control.title = label;
 				control.setAttribute("aria-label", label);
 				control.setAttribute("aria-pressed", String(favorite.favorited));
@@ -2581,7 +2873,17 @@ function createPreviewEngine(host, adapter, i18n, options) {
 					toggleFavorite(current, favorite);
 				});
 				meta.append(control);
-			} else add(text, favorite.background, label);
+			} else if (icon) {
+				const badge = doc.createElement("span");
+				badge.className = "preview-badge";
+				badge.innerHTML = icon;
+				const countEl = doc.createElement("span");
+				countEl.textContent = text;
+				badge.append(countEl);
+				badge.style.background = background;
+				badge.setAttribute("aria-label", label);
+				meta.append(badge);
+			} else add(text, background, label);
 		}
 	}
 	async function toggleFavorite(current, favorite) {
@@ -2595,11 +2897,57 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				favorite,
 				signal: current.signal
 			});
-			if (next && session === current && !current.signal.aborted && current.meta) current.meta = {
-				...current.meta,
-				favorite: next
-			};
+			if (next) {
+				current.favorite = next;
+				if (session === current && !current.signal.aborted && current.meta) current.meta = {
+					...current.meta,
+					favorite: next
+				};
+			}
 		} catch {} finally {
+			current.favoritePending = false;
+			if (session === current) updateMeta();
+		}
+	}
+	async function triggerAutoFavorite(current) {
+		const galleryId = current.gallery.id;
+		if (!options.settings().autoFavoriteOnDownload || !adapter.toggleFavorite || current.favoritePending || autoFavoriteInFlight.has(galleryId)) return;
+		let favorite = current.meta?.favorite ?? current.favorite;
+		if (!favorite && current.metaPromise) {
+			const loaded = await current.metaPromise;
+			favorite = current.meta?.favorite ?? current.favorite ?? loaded?.favorite;
+		}
+		if (!favorite || favorite.favorited || current.favoritePending || autoFavoriteInFlight.has(galleryId) || session !== current || current.signal.aborted) return;
+		autoFavoriteInFlight.add(galleryId);
+		current.favoritePending = true;
+		updateMeta();
+		const request = new AbortController();
+		try {
+			const next = await adapter.toggleFavorite({
+				gallery: current.gallery,
+				context: current.gallery.context,
+				favorite,
+				signal: request.signal
+			});
+			if (next) {
+				current.favorite = next;
+				if (session === current && !current.signal.aborted && current.meta) current.meta = {
+					...current.meta,
+					favorite: next
+				};
+				else if (session && session.gallery.id === galleryId && !session.signal.aborted) {
+					session.favorite = next;
+					if (session.meta) {
+						session.meta = {
+							...session.meta,
+							favorite: next
+						};
+						updateMeta();
+					}
+				}
+			}
+		} catch {} finally {
+			autoFavoriteInFlight.delete(galleryId);
 			current.favoritePending = false;
 			if (session === current) updateMeta();
 		}
@@ -2793,7 +3141,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			panel.hidden = false;
 			position();
 			showPage();
-			Promise.resolve().then(() => adapter.loadMeta?.(candidate, gallery.id, current.signal, gallery.context)).then((data) => {
+			opened.metaPromise = Promise.resolve().then(() => adapter.loadMeta?.(candidate, gallery.id, current.signal, gallery.context)).then((data) => {
 				if (!current.signal.aborted && session === opened) {
 					opened.meta = data && opened.favorite ? {
 						...data,
@@ -2802,7 +3150,8 @@ function createPreviewEngine(host, adapter, i18n, options) {
 					updateMeta();
 					if (page && !page.signal.aborted) tryCustomMedia(opened, page.signal);
 				}
-			}).catch(() => {});
+				return data;
+			}).catch(() => null);
 		} catch {
 			if (!current.signal.aborted) dismiss();
 		}
@@ -2831,7 +3180,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			if (adapter.findTarget(pointed) !== target) dismiss();
 		}
 	}
-	download.addEventListener("click", async () => {
+	async function startDownload() {
 		const current = session;
 		if (!page || !current || !options.download || download.hidden || download.disabled) return;
 		const signal = page.signal;
@@ -2864,6 +3213,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		download.style.setProperty("background-size", "0% 100%");
 		downloadState = "downloading";
 		downloadText.textContent = i18n.t(downloadState);
+		triggerAutoFavorite(current);
 		try {
 			const status = await options.download(file, (record) => {
 				if (signal.aborted || record.status !== "downloading") return;
@@ -2881,11 +3231,23 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			}
 		} catch {}
 		if (!signal.aborted) resetNotice();
+	}
+	download.addEventListener("click", () => {
+		startDownload();
 	});
 	retry.addEventListener("click", showPage);
+	enterFullscreen.addEventListener("click", () => setFullscreen(true));
 	counter.addEventListener("click", () => turn(1));
+	exitFullscreen.addEventListener("click", () => setFullscreen(false));
 	stage.addEventListener("click", (event) => {
 		if (event.target === stage.firstElementChild) turn(1);
+		else if (fullscreen && event.target === stage) dismiss();
+	});
+	custom.addEventListener("click", (event) => {
+		if (fullscreen && event.target === custom) dismiss();
+	});
+	panel.addEventListener("click", (event) => {
+		if (fullscreen && event.target === panel) dismiss();
 	});
 	function resolveEventTarget(event) {
 		if (event.target === host.root.host) return event.composedPath()[0] ?? event.target;
@@ -2896,7 +3258,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		pointerX = event.clientX;
 		pointerY = event.clientY;
 		if (holdTimer !== void 0) movePress();
-		setModifier(event.ctrlKey || event.metaKey);
+		setModifier(Boolean(event.ctrlKey || event.metaKey));
 		if (pinned || modifier) return;
 		originX = pointerX;
 		originY = pointerY;
@@ -2933,21 +3295,36 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	doc.addEventListener("keydown", (event) => {
 		if (event.key === "Control" || event.key === "Meta") setModifier(true);
 		if (event.defaultPrevented || panel.hidden) return;
-		if (event.key === "Escape" && pinned) {
+		if (event.key === "Escape" && (pinned || fullscreen)) {
 			event.preventDefault();
 			dismiss();
 			return;
 		}
-		if (!pinned && !event.ctrlKey && !event.metaKey) return;
 		const focused = event.composedPath()[0];
 		if (focused instanceof Element && focused.closest("[role=\"dialog\"], input, textarea, select, [contenteditable]")) return;
+		if (event.key === "Shift" && !event.repeat) {
+			if (fullscreen) {
+				event.preventDefault();
+				setFullscreen(false);
+			} else if (pinned || event.ctrlKey || event.metaKey || modifier) {
+				event.preventDefault();
+				setFullscreen(true);
+			}
+			return;
+		}
+		if ((event.key === "d" || event.key === "D") && !event.repeat && !event.altKey && (pinned || event.ctrlKey || event.metaKey || modifier)) {
+			event.preventDefault();
+			startDownload();
+			return;
+		}
+		if (!pinned && !event.ctrlKey && !event.metaKey) return;
 		if (event.key === "ArrowUp" || event.key === "ArrowRight") turn(1);
 		else if (event.key === "ArrowDown" || event.key === "ArrowLeft") turn(-1);
 		else return;
 		event.preventDefault();
 	});
 	doc.addEventListener("keyup", (event) => {
-		if (event.key === "Control" || event.key === "Meta") setModifier(event.ctrlKey || event.metaKey);
+		if (event.key === "Control" || event.key === "Meta") setModifier(Boolean(event.ctrlKey || event.metaKey));
 	});
 	doc.addEventListener("wheel", (event) => {
 		if (panel.hidden || !pinned && !event.ctrlKey && !event.metaKey) return;
@@ -2968,7 +3345,9 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	});
 	function translate() {
 		labelButton(counter, i18n.t("next"));
-		labelButton(download, i18n.t("download"));
+		labelButton(enterFullscreen, i18n.t("fullscreen"));
+		labelButton(download, i18n.t("downloadTooltip"));
+		labelButton(exitFullscreen, i18n.t("exitFullscreen"));
 		spinner.setAttribute("aria-label", i18n.t("loading"));
 		progress.setAttribute("aria-label", i18n.t("loading"));
 		labelButton(retry, i18n.t("retry"));
@@ -3023,7 +3402,108 @@ function createLogger(name) {
 }
 
 // ../../packages/core/src/settings/store.ts
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+function isColorTiersValue(value) {
+	return typeof value === "object" && value !== null && "tiers" in value && "overflowColor" in value && Array.isArray(value.tiers) && typeof value.overflowColor === "string";
+}
+function valuesEqual(a, b) {
+	if (Object.is(a, b)) return true;
+	if (!isColorTiersValue(a) || !isColorTiersValue(b)) return false;
+	if (a.overflowColor !== b.overflowColor) return false;
+	if (a.tiers.length !== b.tiers.length) return false;
+	return a.tiers.every((tier, index) => tier.max === b.tiers[index].max && tier.color === b.tiers[index].color);
+}
+function parseHexColor(value) {
+	if (typeof value !== "string") return null;
+	const trimmed = value.trim();
+	return HEX_COLOR_RE.test(trimmed) ? trimmed.toLowerCase() : null;
+}
+function parseTierMax(value) {
+	let numberValue;
+	if (typeof value === "string") {
+		const trimmed = value.trim();
+		if (!trimmed) return {
+			ok: false,
+			error: "errRequired"
+		};
+		numberValue = Number(trimmed);
+		if (!Number.isFinite(numberValue)) return {
+			ok: false,
+			error: "errNumber"
+		};
+	} else if (typeof value === "number") {
+		if (!Number.isFinite(value)) return {
+			ok: false,
+			error: "errNumber"
+		};
+		numberValue = value;
+	} else return {
+		ok: false,
+		error: "errNumber"
+	};
+	if (!Number.isInteger(numberValue)) return {
+		ok: false,
+		error: "errInteger"
+	};
+	if (numberValue < 0) return {
+		ok: false,
+		error: "errNonNegative"
+	};
+	return {
+		ok: true,
+		value: numberValue
+	};
+}
+function parseColorTiers(value) {
+	if (typeof value !== "object" || value === null) return {
+		ok: false,
+		error: "errRequired"
+	};
+	const candidate = value;
+	const overflowColor = parseHexColor(candidate.overflowColor);
+	if (!overflowColor) return {
+		ok: false,
+		error: "errColor"
+	};
+	if (!Array.isArray(candidate.tiers)) return {
+		ok: false,
+		error: "errRequired"
+	};
+	const tiers = [];
+	let prevMax;
+	for (const item of candidate.tiers) {
+		if (typeof item !== "object" || item === null) return {
+			ok: false,
+			error: "errRequired"
+		};
+		const raw = item;
+		const color = parseHexColor(raw.color);
+		if (!color) return {
+			ok: false,
+			error: "errColor"
+		};
+		const parsedMax = parseTierMax(raw.max);
+		if (!parsedMax.ok) return parsedMax;
+		if (prevMax !== void 0 && parsedMax.value <= prevMax) return {
+			ok: false,
+			error: "errThresholdOrder"
+		};
+		prevMax = parsedMax.value;
+		tiers.push(Object.freeze({
+			max: parsedMax.value,
+			color
+		}));
+	}
+	return {
+		ok: true,
+		value: Object.freeze({
+			tiers: Object.freeze(tiers),
+			overflowColor
+		})
+	};
+}
 function parseField(field, value, isUnlimited) {
+	if (field.kind === "color-tiers") return parseColorTiers(value);
 	if (field.kind === "boolean") return typeof value === "boolean" ? {
 		ok: true,
 		value
@@ -3164,7 +3644,7 @@ function createSettingsStore(namespace, schema) {
 	let lastChangeId;
 	function refresh(source) {
 		const next = read();
-		if (schema.fields.every(({ key }) => Object.is(at(current, key), at(next, key)))) return;
+		if (schema.fields.every(({ key }) => valuesEqual(at(current, key), at(next, key)))) return;
 		const prev = current;
 		current = next;
 		for (const listener of listeners) listener(next, prev, source);
@@ -3182,7 +3662,7 @@ function createSettingsStore(namespace, schema) {
 				const field = fieldsByKey.get(key);
 				if (!field) return;
 				const parsedValue = parseField(field, value, schema.isUnlimited);
-				if (parsedValue.ok && Object.is(parsedValue.value, at(current, key))) edits.delete(key);
+				if (parsedValue.ok && valuesEqual(parsedValue.value, at(current, key))) edits.delete(key);
 				else edits.set(key, value);
 			},
 			dirty(key) {
@@ -3190,13 +3670,13 @@ function createSettingsStore(namespace, schema) {
 				const field = fieldsByKey.get(key);
 				if (!field) return false;
 				const parsedValue = parseField(field, edits.get(key), schema.isUnlimited);
-				return !parsedValue.ok || !Object.is(parsedValue.value, at(current, key));
+				return !parsedValue.ok || !valuesEqual(parsedValue.value, at(current, key));
 			},
 			isDefault(key) {
 				const field = fieldsByKey.get(key);
 				if (!field) return false;
 				const parsedValue = parseField(field, edits.has(key) ? edits.get(key) : at(current, key), schema.isUnlimited);
-				return parsedValue.ok && Object.is(parsedValue.value, at(schema.defaults, key));
+				return parsedValue.ok && valuesEqual(parsedValue.value, at(schema.defaults, key));
 			},
 			restore(key) {
 				if (Object.hasOwn(schema.defaults, key)) edits.set(key, at(schema.defaults, key));
@@ -3221,7 +3701,7 @@ function createSettingsStore(namespace, schema) {
 							[changed]: lastChangeId
 						});
 					}
-					for (const [key, value] of patch) if (Object.is(edits.get(key), value)) edits.delete(key);
+					for (const [key, value] of patch) if (valuesEqual(edits.get(key), value)) edits.delete(key);
 					refresh("local");
 					return { ok: true };
 				});
@@ -3243,8 +3723,382 @@ function createSettingsStore(namespace, schema) {
 	};
 }
 
-// ../../packages/core/src/settings/panel.ts
-const css = `
+// ../../packages/core/src/settings/controls.ts
+function formatFieldLabel(field, i18n) {
+	const key = field.label ?? field.key;
+	if (!field.labelArgs?.length) return i18n.t(key);
+	return i18n.format(key, ...field.labelArgs.map((arg) => i18n.t(arg)));
+}
+function formatFieldError(field, code, i18n) {
+	if (field.kind === "number" && (code === "errMin" || code === "errMax")) {
+		const bound = code === "errMin" ? field.min ?? field.exclusiveMin : field.max;
+		if (bound !== void 0) {
+			const displayBound = field.scale ? Number((bound / field.scale).toPrecision(12)) : bound;
+			const formatted = field.unit ? `${displayBound} ${i18n.t(field.unit)}` : displayBound;
+			return i18n.format(code, formatted);
+		}
+	}
+	return i18n.t(code);
+}
+function readControlValue(field, input, i18n) {
+	if (field.kind === "boolean") return "checked" in input ? input.checked : Boolean(input.value);
+	if (field.kind === "number" && field.allowNullUnlimited) return input.value.trim().toLowerCase() === i18n.t("unlimited").toLowerCase() ? null : input.value;
+	return input.value;
+}
+function writeControlValue(field, input, value) {
+	if (field.kind === "boolean" && "checked" in input) {
+		input.checked = value === true;
+		return;
+	}
+	input.value = String(formatSettingInput(field, value));
+}
+function createSelectControl(doc, field, translate) {
+	const select = doc.createElement("select");
+	for (const choice of field.options) {
+		const option = doc.createElement("option");
+		option.value = choice.value;
+		translate(option, choice.label);
+		select.append(option);
+	}
+	return select;
+}
+function createBooleanControl(doc) {
+	const input = doc.createElement("input");
+	input.type = "checkbox";
+	return input;
+}
+function createTextControl(doc, field, registerTranslation, i18n) {
+	const input = doc.createElement("input");
+	input.type = "text";
+	if (field.placeholder) {
+		const placeholderKey = field.placeholder;
+		registerTranslation(() => {
+			input.placeholder = i18n.t(placeholderKey);
+		});
+	}
+	return input;
+}
+function createNumberControl(doc, field, registerTranslation, i18n) {
+	const input = doc.createElement("input");
+	input.type = "text";
+	input.inputMode = field.integer ? "numeric" : "decimal";
+	if (field.placeholder) {
+		const placeholderKey = field.placeholder;
+		registerTranslation(() => {
+			input.placeholder = i18n.t(placeholderKey);
+		});
+	}
+	return input;
+}
+const NEW_TIER_COLORS = [
+	"#475569",
+	"#15803d",
+	"#1d4ed8",
+	"#dc2626",
+	"#9333ea",
+	"#0284c7",
+	"#d97706"
+];
+function normalizeDraftColorTiers(value, fallback) {
+	if (typeof value === "object" && value !== null) {
+		const candidate = value;
+		if (Array.isArray(candidate.tiers)) return {
+			tiers: candidate.tiers.map((item) => {
+				const raw = item ?? {};
+				return {
+					max: typeof raw.max === "number" || typeof raw.max === "string" ? raw.max : "",
+					color: typeof raw.color === "string" && /^#[0-9a-f]{6}$/i.test(raw.color) ? raw.color.toLowerCase() : NEW_TIER_COLORS[0]
+				};
+			}),
+			overflowColor: typeof candidate.overflowColor === "string" && /^#[0-9a-f]{6}$/i.test(candidate.overflowColor) ? candidate.overflowColor.toLowerCase() : fallback.overflowColor
+		};
+	}
+	return {
+		tiers: fallback.tiers.map((tier) => ({ ...tier })),
+		overflowColor: fallback.overflowColor
+	};
+}
+function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit) {
+	const container = doc.createElement("div");
+	container.className = "pp-color-tiers";
+	container.tabIndex = -1;
+	const list = doc.createElement("div");
+	list.className = "pp-color-tiers-list";
+	const overflowRow = doc.createElement("div");
+	overflowRow.className = "pp-color-tier-row pp-color-tier-overflow";
+	const overflowColorInput = doc.createElement("input");
+	overflowColorInput.type = "color";
+	overflowColorInput.className = "pp-color-input";
+	const overflowLabel = doc.createElement("span");
+	overflowLabel.className = "pp-color-tier-overflow-label";
+	overflowRow.append(overflowColorInput, overflowLabel);
+	const addButton = doc.createElement("button");
+	addButton.type = "button";
+	addButton.className = "pp-color-tier-add";
+	container.append(list, overflowRow, addButton);
+	let state = {
+		tiers: field.defaultValue.tiers.map((tier) => ({ ...tier })),
+		overflowColor: field.defaultValue.overflowColor
+	};
+	function emit() {
+		onCommit({
+			tiers: state.tiers.map((tier) => ({ ...tier })),
+			overflowColor: state.overflowColor
+		});
+	}
+	function updateRowTranslations() {
+		const pickerLabel = i18n.t("favoriteColorPicker");
+		const thresholdLabel = i18n.t("favoriteColorThreshold");
+		const removeLabel = i18n.t("favoriteColorRemoveTier");
+		const unitText = field.unit ? i18n.t(field.unit) : void 0;
+		for (const row of list.children) {
+			const colorEl = row.querySelector(".pp-color-input");
+			if (colorEl) colorEl.setAttribute("aria-label", pickerLabel);
+			const maxEl = row.querySelector(".pp-color-tier-max");
+			if (maxEl) maxEl.setAttribute("aria-label", thresholdLabel);
+			const unitEl = row.querySelector(".pp-settings-unit");
+			if (unitEl && unitText !== void 0) unitEl.textContent = unitText;
+			const removeEl = row.querySelector(".pp-color-tier-remove");
+			if (removeEl) {
+				removeEl.title = removeLabel;
+				removeEl.setAttribute("aria-label", removeLabel);
+			}
+		}
+		const overflowText = i18n.t("favoriteColorOverflow");
+		overflowColorInput.setAttribute("aria-label", overflowText);
+		overflowLabel.textContent = overflowText;
+		addButton.textContent = "+ " + i18n.t("favoriteColorAddTier");
+	}
+	function appendTierRow(tier, focusMax = false) {
+		const tierRow = doc.createElement("div");
+		tierRow.className = "pp-color-tier-row";
+		const colorInput = doc.createElement("input");
+		colorInput.type = "color";
+		colorInput.className = "pp-color-input";
+		colorInput.value = tier.color;
+		colorInput.setAttribute("aria-label", i18n.t("favoriteColorPicker"));
+		colorInput.addEventListener("input", () => {
+			tier.color = colorInput.value.toLowerCase();
+			emit();
+		});
+		const op = doc.createElement("span");
+		op.className = "pp-color-tier-op";
+		op.textContent = "≤";
+		op.setAttribute("aria-hidden", "true");
+		const maxInput = doc.createElement("input");
+		maxInput.type = "text";
+		maxInput.inputMode = "numeric";
+		maxInput.className = "pp-color-tier-max";
+		maxInput.value = String(tier.max);
+		maxInput.setAttribute("aria-label", i18n.t("favoriteColorThreshold"));
+		maxInput.addEventListener("input", () => {
+			tier.max = maxInput.value;
+			emit();
+		});
+		const removeButton = doc.createElement("button");
+		removeButton.type = "button";
+		removeButton.className = "pp-color-tier-remove";
+		removeButton.textContent = "×";
+		const removeLabel = i18n.t("favoriteColorRemoveTier");
+		removeButton.title = removeLabel;
+		removeButton.setAttribute("aria-label", removeLabel);
+		removeButton.addEventListener("click", () => {
+			const index = state.tiers.indexOf(tier);
+			if (index !== -1) state.tiers.splice(index, 1);
+			tierRow.remove();
+			emit();
+		});
+		tierRow.append(colorInput, op, maxInput);
+		if (field.unit) {
+			const unitEl = doc.createElement("span");
+			unitEl.className = "pp-settings-unit";
+			unitEl.textContent = i18n.t(field.unit);
+			tierRow.append(unitEl);
+		}
+		tierRow.append(removeButton);
+		list.append(tierRow);
+		if (focusMax) maxInput.focus();
+	}
+	overflowColorInput.addEventListener("input", () => {
+		state.overflowColor = overflowColorInput.value.toLowerCase();
+		emit();
+	});
+	addButton.addEventListener("click", () => {
+		const last = state.tiers[state.tiers.length - 1];
+		const lastNum = last !== void 0 ? Number(String(last.max).trim()) : NaN;
+		const tier = {
+			max: Number.isInteger(lastNum) && lastNum >= 0 ? lastNum > 0 ? lastNum * 2 : 100 : 1e3,
+			color: NEW_TIER_COLORS[state.tiers.length % NEW_TIER_COLORS.length]
+		};
+		state.tiers.push(tier);
+		appendTierRow(tier, true);
+		emit();
+	});
+	registerTranslation(updateRowTranslations);
+	return {
+		element: container,
+		write(value) {
+			state = normalizeDraftColorTiers(value, field.defaultValue);
+			list.replaceChildren();
+			for (const tier of state.tiers) appendTierRow(tier);
+			overflowColorInput.value = state.overflowColor;
+		}
+	};
+}
+function createScalarFieldInput(doc, field, translate, registerTranslation, i18n) {
+	switch (field.kind) {
+		case "select": return createSelectControl(doc, field, translate);
+		case "boolean": return createBooleanControl(doc);
+		case "text": return createTextControl(doc, field, registerTranslation, i18n);
+		case "number": return createNumberControl(doc, field, registerTranslation, i18n);
+	}
+}
+function renderSettingFieldRow({ doc, root, field, i18n, translate, registerTranslation, getSession, onClearStatus, onSyncAdvancedState }) {
+	const row = doc.createElement("div");
+	row.className = "pp-settings-field";
+	row.dataset.control = field.kind;
+	row.dataset.settingKey = field.key;
+	const mainRow = doc.createElement("div");
+	mainRow.className = "pp-settings-row";
+	const label = doc.createElement("label");
+	label.className = "pp-settings-label";
+	registerTranslation(() => {
+		label.textContent = formatFieldLabel(field, i18n);
+	});
+	let colorTiersEditor;
+	let input;
+	if (field.kind === "color-tiers") {
+		colorTiersEditor = createColorTiersEditor(doc, field, registerTranslation, i18n, (next) => {
+			getSession()?.set(field.key, next);
+			clearError();
+			onClearStatus();
+			syncRowState();
+		});
+		input = colorTiersEditor.element;
+	} else input = createScalarFieldInput(doc, field, translate, registerTranslation, i18n);
+	input.id = "pp-setting-" + field.key;
+	if (field.kind !== "color-tiers") label.htmlFor = input.id;
+	const control = doc.createElement("div");
+	control.className = "pp-settings-control";
+	if (field.kind !== "color-tiers") {
+		control.append(input);
+		if (field.kind === "number" && field.unit) {
+			const unitEl = doc.createElement("span");
+			unitEl.className = "pp-settings-unit";
+			translate(unitEl, field.unit);
+			control.append(unitEl);
+		}
+	}
+	let descEl;
+	if (field.description) {
+		descEl = doc.createElement("div");
+		descEl.id = input.id + "-desc";
+		descEl.className = "pp-settings-desc";
+		translate(descEl, field.description);
+	}
+	const error = doc.createElement("div");
+	error.id = input.id + "-error";
+	error.className = "pp-settings-error";
+	error.hidden = true;
+	const baseDescribedBy = descEl?.id;
+	if (baseDescribedBy) input.setAttribute("aria-describedby", baseDescribedBy);
+	const entry = {
+		field,
+		input,
+		error,
+		errorCode: void 0,
+		syncInput,
+		refreshError() {
+			if (!entry.errorCode) return;
+			error.textContent = formatFieldError(field, entry.errorCode, i18n);
+		}
+	};
+	function clearError() {
+		entry.errorCode = void 0;
+		error.hidden = true;
+		error.textContent = "";
+		input.removeAttribute("aria-invalid");
+		if (baseDescribedBy) input.setAttribute("aria-describedby", baseDescribedBy);
+		else input.removeAttribute("aria-describedby");
+	}
+	function syncRowState() {
+		const session = getSession();
+		if (!session) return;
+		const dirty = session.dirty(field.key);
+		const isDefault = session.isDefault(field.key);
+		if (dirty) row.dataset.modified = "true";
+		else row.removeAttribute("data-modified");
+		restore.hidden = isDefault;
+		undo.hidden = !dirty;
+		undo.disabled = !dirty;
+		onSyncAdvancedState();
+	}
+	function syncInput() {
+		const session = getSession();
+		if (!session) return;
+		if (colorTiersEditor) colorTiersEditor.write(session.get(field.key));
+		else writeControlValue(field, input, session.get(field.key));
+		syncRowState();
+	}
+	function iconButton(key, ariaLabelKey, icon, action) {
+		const node = doc.createElement("button");
+		node.type = "button";
+		node.className = "pp-settings-icon-btn";
+		node.innerHTML = icon;
+		registerTranslation(() => {
+			node.title = i18n.t(key);
+			node.setAttribute("aria-label", i18n.format(ariaLabelKey, formatFieldLabel(field, i18n)));
+		});
+		node.addEventListener("click", action);
+		return node;
+	}
+	const restore = iconButton("restore", "restoreField", restoreDefaultIcon, () => {
+		const wasFocused = root.activeElement === restore;
+		getSession()?.restore(field.key);
+		clearError();
+		onClearStatus();
+		syncInput();
+		if (wasFocused && restore.hidden) input.focus();
+	});
+	const undo = iconButton("undo", "undoField", undoIcon, () => {
+		const wasFocused = root.activeElement === undo;
+		getSession()?.undo(field.key);
+		clearError();
+		onClearStatus();
+		syncInput();
+		if (wasFocused && undo.hidden) input.focus();
+	});
+	undo.classList.add("pp-settings-revert-one");
+	control.prepend(restore, undo);
+	if (field.kind !== "color-tiers") {
+		const scalarInput = input;
+		const onChange = () => {
+			getSession()?.set(field.key, readControlValue(field, scalarInput, i18n));
+			clearError();
+			onClearStatus();
+			syncRowState();
+		};
+		scalarInput.addEventListener("input", onChange);
+		if (field.kind === "select" || field.kind === "boolean") scalarInput.addEventListener("change", onChange);
+	}
+	mainRow.append(label, control);
+	row.append(mainRow);
+	if (descEl) row.append(descEl);
+	if (colorTiersEditor) row.append(colorTiersEditor.element);
+	row.append(error);
+	return {
+		row,
+		entry,
+		syncInput,
+		syncFromRemote() {
+			if (!(root.activeElement === input || root.activeElement !== null && input.contains(root.activeElement)) || !getSession()?.dirty(field.key)) syncInput();
+			else syncRowState();
+		}
+	};
+}
+
+// ../../packages/core/src/settings/styles.ts
+const settingsPanelCss = `
   #pp-settings-panel {
     --pp-settings-bg: #fff;
     --pp-settings-fg: #222;
@@ -3379,6 +4233,75 @@ const css = `
     flex: 1;
     min-width: 0;
     cursor: pointer;
+  }
+  #pp-settings-panel .pp-color-tiers {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 4px;
+    outline: none;
+  }
+  #pp-settings-panel .pp-color-tiers-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  #pp-settings-panel .pp-color-tier-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  #pp-settings-panel .pp-color-input {
+    width: 28px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid var(--pp-settings-border);
+    border-radius: 6px;
+    background: transparent;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  #pp-settings-panel .pp-color-tier-op {
+    color: var(--pp-settings-muted);
+    font-weight: 600;
+    width: 14px;
+    text-align: center;
+    flex-shrink: 0;
+  }
+  #pp-settings-panel .pp-color-tier-max {
+    width: 96px;
+    text-align: right;
+  }
+  #pp-settings-panel .pp-color-tier-remove {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    margin-left: auto;
+    color: var(--pp-settings-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    line-height: 1;
+  }
+  #pp-settings-panel .pp-color-tier-remove:hover {
+    color: var(--pp-settings-danger);
+    border-color: var(--pp-settings-danger);
+  }
+  #pp-settings-panel .pp-color-tier-overflow {
+    padding-top: 4px;
+    border-top: 1px dashed var(--pp-settings-border);
+  }
+  #pp-settings-panel .pp-color-tier-overflow-label {
+    color: var(--pp-settings-muted);
+    font-size: 12px;
+  }
+  #pp-settings-panel .pp-color-tier-add {
+    align-self: flex-start;
+    font-size: 12px;
+    padding: 3px 10px;
+    color: var(--pp-settings-action);
+    border-color: var(--pp-settings-accent-border);
   }
   #pp-settings-panel .pp-settings-control {
     display: inline-flex;
@@ -3522,8 +4445,10 @@ const css = `
     }
   }
 `;
+
+// ../../packages/core/src/settings/panel.ts
 function mountSettingsPanel(host, store, i18n) {
-	addShadowStyle(host.root, css);
+	addShadowStyle(host.root, settingsPanelCss);
 	const doc = host.root.ownerDocument;
 	const form = doc.createElement("form");
 	form.id = "pp-settings-panel";
@@ -3553,8 +4478,11 @@ function mountSettingsPanel(host, store, i18n) {
 	let session;
 	let opener = null;
 	let statusText;
+	function registerTranslation(updater) {
+		translations.push(updater);
+	}
 	function translate(node, key) {
-		translations.push(() => {
+		registerTranslation(() => {
 			node.textContent = i18n.t(key);
 		});
 	}
@@ -3576,17 +4504,6 @@ function mountSettingsPanel(host, store, i18n) {
 		message.dataset.state = state;
 		message.textContent = text();
 		message.hidden = false;
-	}
-	function formatFieldError(field, code) {
-		if (field.kind === "number" && (code === "errMin" || code === "errMax")) {
-			const bound = code === "errMin" ? field.min ?? field.exclusiveMin : field.max;
-			if (bound !== void 0) {
-				const displayBound = field.scale ? Number((bound / field.scale).toPrecision(12)) : bound;
-				const formatted = field.unit ? `${displayBound} ${i18n.t(field.unit)}` : displayBound;
-				return i18n.format(code, formatted);
-			}
-		}
-		return i18n.t(code);
 	}
 	function close() {
 		if (session && store.fields.some(({ key }) => session.dirty(key)) && !doc.defaultView.confirm(i18n.t("confirmDiscard"))) return;
@@ -3639,158 +4556,21 @@ function mountSettingsPanel(host, store, i18n) {
 			parent.append(section);
 			sections.set(sectionKey, section);
 		}
-		const row = doc.createElement("div");
-		row.className = "pp-settings-field";
-		row.dataset.control = field.kind;
-		row.dataset.settingKey = field.key;
-		const mainRow = doc.createElement("div");
-		mainRow.className = "pp-settings-row";
-		const label = doc.createElement("label");
-		label.className = "pp-settings-label";
-		const labelKey = field.label ?? field.key;
-		translate(label, labelKey);
-		const input = doc.createElement(field.kind === "select" ? "select" : "input");
-		input.id = "pp-setting-" + field.key;
-		label.htmlFor = input.id;
-		if (field.kind === "select" && input instanceof HTMLSelectElement) for (const choice of field.options) {
-			const option = doc.createElement("option");
-			option.value = choice.value;
-			translate(option, choice.label);
-			input.append(option);
-		}
-		else if (input instanceof HTMLInputElement && field.kind !== "select") {
-			if (field.kind === "boolean") input.type = "checkbox";
-			else if (field.kind === "text") {
-				input.type = "text";
-				if (field.placeholder) {
-					const placeholderKey = field.placeholder;
-					translations.push(() => {
-						input.placeholder = i18n.t(placeholderKey);
-					});
-				}
-			} else {
-				input.type = "text";
-				input.inputMode = field.integer ? "numeric" : "decimal";
-				if (field.placeholder) {
-					const placeholderKey = field.placeholder;
-					translations.push(() => {
-						input.placeholder = i18n.t(placeholderKey);
-					});
-				}
-			}
-		}
-		const control = doc.createElement("div");
-		control.className = "pp-settings-control";
-		control.append(input);
-		if (field.kind === "number" && field.unit) {
-			const unitEl = doc.createElement("span");
-			unitEl.className = "pp-settings-unit";
-			translate(unitEl, field.unit);
-			control.append(unitEl);
-		}
-		let descEl;
-		if (field.description) {
-			descEl = doc.createElement("div");
-			descEl.id = input.id + "-desc";
-			descEl.className = "pp-settings-desc";
-			translate(descEl, field.description);
-		}
-		const error = doc.createElement("div");
-		error.id = input.id + "-error";
-		error.className = "pp-settings-error";
-		error.hidden = true;
-		const baseDescribedBy = descEl?.id;
-		if (baseDescribedBy) input.setAttribute("aria-describedby", baseDescribedBy);
-		const entry = {
+		const rendered = renderSettingFieldRow({
+			doc,
+			root: host.root,
 			field,
-			input,
-			error,
-			errorCode: void 0,
-			syncInput,
-			refreshError() {
-				if (!entry.errorCode) return;
-				error.textContent = formatFieldError(field, entry.errorCode);
-			}
-		};
-		function clearError() {
-			entry.errorCode = void 0;
-			error.hidden = true;
-			error.textContent = "";
-			input.removeAttribute("aria-invalid");
-			if (baseDescribedBy) input.setAttribute("aria-describedby", baseDescribedBy);
-			else input.removeAttribute("aria-describedby");
-		}
-		function syncRowState() {
-			if (!session) return;
-			const dirty = session.dirty(field.key);
-			const isDefault = session.isDefault(field.key);
-			if (dirty) row.dataset.modified = "true";
-			else row.removeAttribute("data-modified");
-			restore.hidden = isDefault;
-			undo.hidden = !dirty;
-			undo.disabled = !dirty;
-			syncAdvancedState();
-		}
-		function syncInput() {
-			if (!session) return;
-			const value = session.get(field.key);
-			if (input instanceof HTMLInputElement && input.type === "checkbox") input.checked = value === true;
-			else input.value = String(formatSettingInput(field, value));
-			syncRowState();
-		}
-		function iconButton(key, label, icon, action) {
-			const node = doc.createElement("button");
-			node.type = "button";
-			node.className = "pp-settings-icon-btn";
-			node.innerHTML = icon;
-			translations.push(() => {
-				node.title = i18n.t(key);
-				node.setAttribute("aria-label", i18n.format(label, i18n.t(labelKey)));
-			});
-			node.addEventListener("click", action);
-			return node;
-		}
-		const restore = iconButton("restore", "restoreField", restoreDefaultIcon, () => {
-			const wasFocused = host.root.activeElement === restore;
-			session?.restore(field.key);
-			clearError();
-			clearStatus();
-			syncInput();
-			if (wasFocused && restore.hidden) input.focus();
+			i18n,
+			translate,
+			registerTranslation,
+			getSession: () => session,
+			onClearStatus: clearStatus,
+			onSyncAdvancedState: syncAdvancedState
 		});
-		const undo = iconButton("undo", "undoField", undoIcon, () => {
-			const wasFocused = host.root.activeElement === undo;
-			session?.undo(field.key);
-			clearError();
-			clearStatus();
-			syncInput();
-			if (wasFocused && undo.hidden) input.focus();
-		});
-		undo.classList.add("pp-settings-revert-one");
-		control.prepend(restore, undo);
-		const onChange = () => {
-			let value;
-			if (input instanceof HTMLInputElement && input.type === "checkbox") value = input.checked;
-			else if (field.kind === "number" && field.allowNullUnlimited) value = input.value.trim().toLowerCase() === i18n.t("unlimited").toLowerCase() ? null : input.value;
-			else value = input.value;
-			session?.set(field.key, value);
-			clearError();
-			clearStatus();
-			syncRowState();
-		};
-		input.addEventListener("input", onChange);
-		if (field.kind === "select" || field.kind === "boolean") input.addEventListener("change", onChange);
-		mainRow.append(label, control);
-		row.append(mainRow);
-		if (descEl) row.append(descEl);
-		row.append(error);
-		section.append(row);
-		controls.set(field.key, entry);
-		updateFields.push(syncInput);
-		rowUpdaters.push(() => {
-			if (!(host.root.activeElement === input) || !session?.dirty(field.key)) syncInput();
-			else syncRowState();
-		});
+		section.append(rendered.row);
+		controls.set(field.key, rendered.entry);
+		updateFields.push(rendered.syncInput);
+		rowUpdaters.push(rendered.syncFromRemote);
 	}
 	if (advancedBody.childElementCount) fields.append(advancedToggle, advancedBody);
 	const clearErrors = () => {
@@ -3843,7 +4623,7 @@ function mountSettingsPanel(host, store, i18n) {
 				const entry = controls.get(key);
 				if (!entry) continue;
 				entry.errorCode = code;
-				entry.error.textContent = formatFieldError(entry.field, code);
+				entry.error.textContent = formatFieldError(entry.field, code, i18n);
 				entry.error.hidden = false;
 				entry.input.setAttribute("aria-invalid", "true");
 				const ids = entry.field.description ? `${entry.input.id}-desc ${entry.error.id}` : entry.error.id;
@@ -3851,7 +4631,7 @@ function mountSettingsPanel(host, store, i18n) {
 				if (entry.field.section === "advanced") expandAdvanced(true);
 				if (!firstError) {
 					firstError = entry.input;
-					showStatus("error", () => i18n.format("validationFailed", i18n.t(entry.field.label ?? key), formatFieldError(entry.field, code)));
+					showStatus("error", () => i18n.format("validationFailed", formatFieldLabel(entry.field, i18n), formatFieldError(entry.field, code, i18n)));
 				}
 			}
 			fields.inert = false;
@@ -4239,49 +5019,57 @@ function findAlbumImages(scope = document) {
 // src/i18n/de.ts
 var de_default = {
 	favorite: "Gefällt mir",
-	showFavoriteCount: "Anzahl der Gefällt-mir-Angaben anzeigen"
+	showFavoriteCount: "Anzahl der Gefällt-mir-Angaben anzeigen",
+	autoFavoriteOnDownload: "Beim Original-Download automatisch mit „Gefällt mir“ markieren"
 };
 
 // src/i18n/en.ts
 var en_default = {
 	favorite: "Like",
-	showFavoriteCount: "Show like count"
+	showFavoriteCount: "Show like count",
+	autoFavoriteOnDownload: "Auto-like on original download"
 };
 
 // src/i18n/fr.ts
 var fr_default = {
 	favorite: "J'aime",
-	showFavoriteCount: "Afficher le nombre de J'aime"
+	showFavoriteCount: "Afficher le nombre de J'aime",
+	autoFavoriteOnDownload: "Aimer automatiquement lors du téléchargement de l'original"
 };
 
 // src/i18n/ja.ts
 var ja_default = {
 	favorite: "いいね",
-	showFavoriteCount: "いいね数を表示"
+	showFavoriteCount: "いいね数を表示",
+	autoFavoriteOnDownload: "オリジナル保存時に自動でいいね"
 };
 
 // src/i18n/ko.ts
 var ko_default = {
 	favorite: "좋아요",
-	showFavoriteCount: "좋아요 수 표시"
+	showFavoriteCount: "좋아요 수 표시",
+	autoFavoriteOnDownload: "원본 다운로드 시 자동 좋아요"
 };
 
 // src/i18n/ru.ts
 var ru_default = {
 	favorite: "Нравится",
-	showFavoriteCount: "Показывать число отметок «Нравится»"
+	showFavoriteCount: "Показывать число отметок «Нравится»",
+	autoFavoriteOnDownload: "Автоматически ставить «Нравится» при скачивании оригинала"
 };
 
 // src/i18n/zh-cn.ts
 var zh_cn_default = {
 	favorite: "点赞",
-	showFavoriteCount: "显示点赞数"
+	showFavoriteCount: "显示点赞数",
+	autoFavoriteOnDownload: "下载原图时自动点赞"
 };
 
 // src/i18n/zh-tw.ts
 var zh_tw_default = {
 	favorite: "點讚",
-	showFavoriteCount: "顯示點讚數"
+	showFavoriteCount: "顯示點讚數",
+	autoFavoriteOnDownload: "下載原圖時自動點讚"
 };
 
 // src/i18n/index.ts
@@ -5039,7 +5827,7 @@ function createWeiboPreviewAdapter(index, options = {}) {
 		},
 		async loadMeta(_image, galleryId, signal, context) {
 			if (context?.comment) return null;
-			if (options.showFavoriteCount && !options.showFavoriteCount()) return null;
+			if (options.showFavoriteCount && !options.showFavoriteCount() && !options.autoFavoriteOnDownload?.()) return null;
 			const statusId = context?.record?.id ?? context?.statusId ?? galleryId;
 			const record = index.get(statusId) ?? context?.record;
 			if (signal.aborted || !record || record.likeCount === void 0 || record.liked === void 0) return null;
@@ -5077,7 +5865,7 @@ function createWeiboPreviewAdapter(index, options = {}) {
 		},
 		subscribeFavorite(context, signal, onChange) {
 			if (context?.comment) return;
-			if (options.showFavoriteCount && !options.showFavoriteCount()) return;
+			if (options.showFavoriteCount && !options.showFavoriteCount() && !options.autoFavoriteOnDownload?.()) return;
 			const statusId = context?.statusId ?? context?.record?.id;
 			if (!statusId) return;
 			const unsubscribe = index.subscribe((record) => {
@@ -5308,6 +6096,10 @@ function captureStatuses(page, capacity) {
 
 // src/index.ts
 const statuses = captureStatuses(unsafeWindow);
+const weiboLikeIcon = {
+	inactive: `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v11"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>`,
+	active: `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M2 12a2 2 0 0 1 2-2h2v12H4a2 2 0 0 1-2-2v-8Zm6-2.45a2 2 0 0 0 .55-.9L12 2a3.13 3.13 0 0 1 3 3.88L14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H8V9.55Z"/></svg>`
+};
 function downloadImages(record) {
 	const url = normalizeImageUrl(record.url);
 	if (!url) return;
@@ -5354,9 +6146,13 @@ onDomReady(() => {
 		icon: downloadDockIcon,
 		recordImages: downloadImages
 	});
-	const preview = createPreviewEngine(host, createWeiboPreviewAdapter(statuses, { showFavoriteCount: () => settings.value.showFavoriteCount }), i18n, {
+	const preview = createPreviewEngine(host, createWeiboPreviewAdapter(statuses, {
+		showFavoriteCount: () => settings.value.showFavoriteCount,
+		autoFavoriteOnDownload: () => settings.value.autoFavoriteOnDownload
+	}), i18n, {
 		settings: () => settings.value,
 		subscribeSettings: settings.subscribe,
+		favoriteIcon: weiboLikeIcon,
 		download(input, onProgress, _signal, context) {
 			const picture = context?.pictures.find((candidate) => candidate.url === input.url);
 			return downloads.start(picture?.thumbnailUrl ? {
