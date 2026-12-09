@@ -10,12 +10,45 @@ export const previewStyle = `
     pointer-events: none;
   }
   .hover-preview.interactive { pointer-events: auto; }
+  .hover-preview.fullscreen {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    background: #000;
+    box-sizing: border-box;
+    pointer-events: auto;
+  }
   .preview-stage, .preview-custom { width: 100%; height: 100%; }
+  .preview-stage[hidden], .preview-custom[hidden] { display: none; }
+  .hover-preview.fullscreen .preview-stage,
+  .hover-preview.fullscreen .preview-custom {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .hover-preview.fullscreen .preview-stage[hidden],
+  .hover-preview.fullscreen .preview-custom[hidden] {
+    display: none;
+  }
   .preview-stage > img, .preview-custom > canvas, .preview-custom > video {
     display: block;
     width: 100%;
     height: 100%;
     border-radius: 8px;
+  }
+  .hover-preview.fullscreen .preview-stage > img,
+  .hover-preview.fullscreen .preview-custom > canvas,
+  .hover-preview.fullscreen .preview-custom > video {
+    width: var(--fullscreen-w, auto);
+    height: var(--fullscreen-h, auto);
+    max-width: 100%;
+    max-height: 100%;
+    border-radius: 0;
+  }
+  .hover-preview.fullscreen .preview-loading[data-overlay="true"] {
+    border-radius: 0;
   }
   .preview-spinner > svg {
     display: block;

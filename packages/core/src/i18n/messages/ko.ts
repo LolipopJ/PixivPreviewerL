@@ -29,6 +29,7 @@ export default {
   previous: "이전 이미지",
   next: "다음 이미지",
   close: "닫기",
+  exitFullscreen: "전체 화면 종료",
   save: "저장",
   saved: "설정을 저장했습니다.",
   restore: "기본값으로 되돌리기",

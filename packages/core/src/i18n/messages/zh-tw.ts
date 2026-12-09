@@ -29,6 +29,7 @@ export default {
   previous: "上一張",
   next: "下一張",
   close: "關閉",
+  exitFullscreen: "退出全螢幕",
   save: "儲存",
   saved: "設定已儲存。",
   restore: "還原預設值",

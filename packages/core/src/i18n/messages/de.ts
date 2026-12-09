@@ -29,6 +29,7 @@ export default {
   previous: "Vorheriges Bild",
   next: "Nächstes Bild",
   close: "Schließen",
+  exitFullscreen: "Vollbild beenden",
   save: "Speichern",
   saved: "Einstellungen gespeichert.",
   restore: "Standard",

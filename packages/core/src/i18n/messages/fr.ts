@@ -30,6 +30,7 @@ export default {
   previous: "Image précédente",
   next: "Image suivante",
   close: "Fermer",
+  exitFullscreen: "Quitter le plein écran",
   save: "Enregistrer",
   saved: "Paramètres enregistrés.",
   restore: "Par défaut",

@@ -29,6 +29,7 @@ export default {
   previous: "上一张",
   next: "下一张",
   close: "关闭",
+  exitFullscreen: "退出全屏",
   save: "保存",
   saved: "设置已保存。",
   restore: "恢复默认",

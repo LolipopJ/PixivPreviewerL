@@ -8,6 +8,7 @@ import type { UiHost } from "@previewer/core/host";
 import { labelButton } from "@previewer/core/host";
 import {
   downloadIcon,
+  exitFullscreenIcon,
   loadingIcon,
   pageIcon,
   retryIcon,
@@ -364,6 +365,10 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   const counter = button(pageIcon, pageNumber);
   const downloadText = doc.createElement("span");
   const download = button(downloadIcon, downloadText);
+  const exitFullscreen = doc.createElement("button");
+  exitFullscreen.type = "button";
+  exitFullscreen.className = "preview-badge";
+  exitFullscreen.innerHTML = exitFullscreenIcon;
   header.append(meta, counter, download);
   panel.append(stage, custom, loading, header, progress);
   const press = layer("preview-press-ring");
@@ -399,6 +404,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   let hintHeight = 1;
   let modifier = false;
   let pinned = false;
+  let fullscreen = false;
   let suppressClick = false;
   let displayed: HTMLImageElement | undefined;
   let imageLoading = false;
@@ -416,6 +422,29 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   }
 
   function position() {
+    if (fullscreen) {
+      applyLayout("left", "");
+      applyLayout("top", "");
+      applyLayout("width", "");
+      applyLayout("height", "");
+      if (width && height && viewportWidth > 0 && viewportHeight > 0) {
+        const scale = Math.min(viewportWidth / width, viewportHeight / height);
+        panel.style.setProperty(
+          "--fullscreen-w",
+          Math.max(1, Math.round(width * scale)) + "px"
+        );
+        panel.style.setProperty(
+          "--fullscreen-h",
+          Math.max(1, Math.round(height * scale)) + "px"
+        );
+      } else {
+        panel.style.setProperty("--fullscreen-w", "");
+        panel.style.setProperty("--fullscreen-h", "");
+      }
+      return;
+    }
+    panel.style.setProperty("--fullscreen-w", "");
+    panel.style.setProperty("--fullscreen-h", "");
     if (!width || !height) {
       const bounds = calculateLoadingPosition(
         originX,
@@ -633,6 +662,11 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     stage.replaceChildren();
     meta.replaceChildren();
     pinned = false;
+    fullscreen = false;
+    panel.classList.toggle("fullscreen", false);
+    panel.style.setProperty("--fullscreen-w", "");
+    panel.style.setProperty("--fullscreen-h", "");
+    exitFullscreen.remove();
     width = height = 0;
     hintWidth = hintHeight = 1;
     header.hidden = true;
@@ -641,7 +675,21 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   }
 
   function updateInteractive() {
-    panel.classList.toggle("interactive", modifier || pinned);
+    panel.classList.toggle("interactive", modifier || pinned || fullscreen);
+  }
+
+  function setFullscreen(next: boolean) {
+    if (fullscreen === next) return;
+    fullscreen = next;
+    if (fullscreen) {
+      resetHold();
+      pinned = true;
+    }
+    panel.classList.toggle("fullscreen", fullscreen);
+    if (fullscreen) header.append(exitFullscreen);
+    else exitFullscreen.remove();
+    updateInteractive();
+    position();
   }
 
   function updateMediaControls() {
@@ -1192,8 +1240,16 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
 
   retry.addEventListener("click", showPage);
   counter.addEventListener("click", () => turn(1));
+  exitFullscreen.addEventListener("click", () => setFullscreen(false));
   stage.addEventListener("click", (event) => {
     if (event.target === stage.firstElementChild) turn(1);
+    else if (fullscreen && event.target === stage) dismiss();
+  });
+  custom.addEventListener("click", (event) => {
+    if (fullscreen && event.target === custom) dismiss();
+  });
+  panel.addEventListener("click", (event) => {
+    if (fullscreen && event.target === panel) dismiss();
   });
 
   function resolveEventTarget(event: Event): EventTarget | null {
@@ -1289,12 +1345,11 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   doc.addEventListener("keydown", (event) => {
     if (event.key === "Control" || event.key === "Meta") setModifier(true);
     if (event.defaultPrevented || panel.hidden) return;
-    if (event.key === "Escape" && pinned) {
+    if (event.key === "Escape" && (pinned || fullscreen)) {
       event.preventDefault();
       dismiss();
       return;
     }
-    if (!pinned && !event.ctrlKey && !event.metaKey) return;
     const focused = event.composedPath()[0];
     if (
       focused instanceof Element &&
@@ -1303,6 +1358,17 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       )
     )
       return;
+    if (event.key === "Shift" && !event.repeat) {
+      if (fullscreen) {
+        event.preventDefault();
+        setFullscreen(false);
+      } else if (pinned || event.ctrlKey || event.metaKey || modifier) {
+        event.preventDefault();
+        setFullscreen(true);
+      }
+      return;
+    }
+    if (!pinned && !event.ctrlKey && !event.metaKey) return;
     if (event.key === "ArrowUp" || event.key === "ArrowRight") turn(1);
     else if (event.key === "ArrowDown" || event.key === "ArrowLeft") turn(-1);
     else return;
@@ -1334,6 +1400,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   function translate() {
     labelButton(counter, i18n.t("next"));
     labelButton(download, i18n.t("download"));
+    labelButton(exitFullscreen, i18n.t("exitFullscreen"));
     spinner.setAttribute("aria-label", i18n.t("loading"));
     progress.setAttribute("aria-label", i18n.t("loading"));
     labelButton(retry, i18n.t("retry"));

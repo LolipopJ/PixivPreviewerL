@@ -2201,3 +2201,146 @@ test("autoFavoriteOnDownload triggers on custom media action downloads", async (
     restore();
   }
 });
+
+test("fullscreen preview toggles via Shift while Ctrl held or pinned, locks on entry, and closes on Esc or backdrop click", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    let pageCalls = 0;
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (node) => (node === target ? target : null),
+        getTargetId: () => "fs-1",
+        resolveGallery: () => ({
+          id: "fs-1",
+          items: [
+            {
+              originalUrl: "https://example.com/fs-1.png",
+              loadImage: async () => {
+                pageCalls += 1;
+                return Object.assign(new FakeElement("img"), {
+                  naturalWidth: 800,
+                  naturalHeight: 400,
+                });
+              },
+            },
+            {
+              originalUrl: "https://example.com/fs-2.png",
+              loadImage: async () => {
+                pageCalls += 1;
+                return Object.assign(new FakeElement("img"), {
+                  naturalWidth: 400,
+                  naturalHeight: 800,
+                });
+              },
+            },
+          ],
+        }),
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          holdDelay: 100,
+          overlayDelay: 0,
+          downloadNoticeMs: 100,
+          showFavoriteCount: true,
+        }),
+        subscribeSettings() {},
+      }
+    );
+
+    const move = new Event("pointermove");
+    Object.assign(move, {
+      pointerType: "mouse",
+      clientX: 100,
+      clientY: 100,
+      ctrlKey: false,
+      metaKey: false,
+    });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const panel = host.root.children[0];
+    const stage = panel.children[0];
+    const header = panel.children[3];
+    assert.equal(panel.hidden, false);
+    assert.equal(panel.classList.classes.has("fullscreen"), false);
+    assert.equal(header.children.length, 3);
+
+    doc.dispatchEvent(
+      Object.assign(new Event("keydown"), { key: "Shift", repeat: false })
+    );
+    assert.equal(panel.classList.classes.has("fullscreen"), false);
+
+    doc.dispatchEvent(
+      Object.assign(new Event("keydown"), { key: "Control", ctrlKey: true })
+    );
+    doc.dispatchEvent(
+      Object.assign(new Event("keydown"), {
+        key: "Shift",
+        ctrlKey: true,
+        repeat: false,
+      })
+    );
+    assert.equal(panel.classList.classes.has("fullscreen"), true);
+    assert.equal(header.children.length, 4);
+    assert.equal(panel.style.getPropertyValue("--fullscreen-w"), "1280px");
+    assert.equal(panel.style.getPropertyValue("--fullscreen-h"), "640px");
+
+    doc.dispatchEvent(
+      Object.assign(new Event("keyup"), { key: "Control", ctrlKey: false })
+    );
+    assert.equal(panel.hidden, false);
+    assert.equal(panel.classList.classes.has("fullscreen"), true);
+
+    const img = stage.firstElementChild;
+    const imgClick = new Event("click", { bubbles: true });
+    Object.defineProperty(imgClick, "target", { value: img });
+    stage.dispatchEvent(imgClick);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(pageCalls, 2);
+    assert.equal(panel.hidden, false);
+    assert.equal(panel.classList.classes.has("fullscreen"), true);
+    assert.equal(panel.style.getPropertyValue("--fullscreen-w"), "400px");
+    assert.equal(panel.style.getPropertyValue("--fullscreen-h"), "800px");
+
+    doc.dispatchEvent(
+      Object.assign(new Event("keydown"), { key: "Shift", repeat: false })
+    );
+    assert.equal(panel.hidden, false);
+    assert.equal(panel.classList.classes.has("fullscreen"), false);
+    assert.equal(header.children.length, 3);
+    assert.equal(panel.style.getPropertyValue("--fullscreen-w"), "");
+
+    doc.dispatchEvent(
+      Object.assign(new Event("keydown"), { key: "Shift", repeat: false })
+    );
+    assert.equal(panel.classList.classes.has("fullscreen"), true);
+    const backdropClick = new Event("click", { bubbles: true });
+    Object.defineProperty(backdropClick, "target", { value: stage });
+    stage.dispatchEvent(backdropClick);
+    assert.equal(panel.hidden, true);
+    assert.equal(panel.classList.classes.has("fullscreen"), false);
+
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    doc.dispatchEvent(
+      Object.assign(new Event("keydown"), {
+        key: "Shift",
+        ctrlKey: true,
+        repeat: false,
+      })
+    );
+    assert.equal(panel.hidden, false);
+    assert.equal(panel.classList.classes.has("fullscreen"), true);
+    doc.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+    assert.equal(panel.hidden, true);
+    assert.equal(panel.classList.classes.has("fullscreen"), false);
+  } finally {
+    restore();
+  }
+});

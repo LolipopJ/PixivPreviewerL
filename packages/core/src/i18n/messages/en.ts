@@ -29,6 +29,7 @@ export default {
   previous: "Previous image",
   next: "Next image",
   close: "Close",
+  exitFullscreen: "Exit fullscreen",
   save: "Save",
   saved: "Settings saved.",
   restore: "Restore default",

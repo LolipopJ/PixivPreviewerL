@@ -29,6 +29,7 @@ export default {
   previous: "前の画像",
   next: "次の画像",
   close: "閉じる",
+  exitFullscreen: "全画面表示を終了",
   save: "保存",
   saved: "設定を保存しました。",
   restore: "初期値に戻す",
