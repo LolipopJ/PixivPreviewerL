@@ -155,3 +155,26 @@ export const undoIcon = `<svg
   <path d="M9 14 4 9l5-5" />
   <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
 </svg>`;
+
+export const favoriteInactiveIcon = `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"
+     width="13"
+     height="13"
+     fill="currentColor">
+    <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z" />
+</svg>`;
+
+export const favoriteActiveIcon = `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"
+     width="13"
+     height="13"
+     fill="none">
+    <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"
+          fill="#ff3b5c"
+          stroke="#ffffff"
+          stroke-width="1.6"
+          stroke-linejoin="round" />
+    <path d="M8.6 7.2a2.5 2.5 0 0 0-2.6 2"
+          stroke="rgba(255, 255, 255, 0.72)"
+          stroke-width="1.5"
+          stroke-linecap="round" />
+    <circle cx="17.4" cy="7.8" r="0.85" fill="rgba(255, 255, 255, 0.35)" />
+</svg>`;

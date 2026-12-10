@@ -25,7 +25,7 @@ const operations = {
 const xHosts = new Set(["x.com", "twitter.com", "mobile.twitter.com"]);
 const statusPath = /^\/(?:\w+|i\/web)\/status\/(\d+)(?:\/|$)/;
 const mediaStatusPath =
-  /^\/(?:\w+\vert{}i\/web)\/status\/\d+\/(?:photo\vert{}video)(?:\/\vert{}$)/;
+  /^\/(?:\w+|i\/web)\/status\/\d+\/(?:photo|video)(?:\/|$)/;
 const defaultLikeTimeoutMs = 8_000;
 const defaultFlipTimeoutMs = 500;
 

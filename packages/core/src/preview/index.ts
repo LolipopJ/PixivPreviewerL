@@ -9,6 +9,8 @@ import { labelButton } from "@previewer/core/host";
 import {
   downloadIcon,
   exitFullscreenIcon,
+  favoriteActiveIcon,
+  favoriteInactiveIcon,
   fullscreenIcon,
   loadingIcon,
   pageIcon,
@@ -293,6 +295,7 @@ interface GallerySession<Context> {
   pending: Map<string, Promise<HTMLImageElement | undefined>>;
   requestedIndex: number;
   favoritePending: boolean;
+  favoriteAnim?: "like" | "unlike";
   meta?: PreviewMeta | null;
   /** 订阅到的最新收藏状态，可能早于 `loadMeta` 完成。 */
   favorite?: PreviewFavorite;
@@ -309,6 +312,10 @@ interface MediaActionState {
 
 /** 进度环最晚在按住这么久后出现，较长按时间时按一半时长提前显示。 */
 const pressRevealLimit = 200;
+const defaultFavoriteIcon: PreviewFavoriteIcon = {
+  active: favoriteActiveIcon,
+  inactive: favoriteInactiveIcon,
+};
 
 export function createPreviewEngine<Target extends Element, Context = unknown>(
   host: UiHost,
@@ -728,15 +735,14 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     const currentSettings = options.settings();
     if (data?.favorite && currentSettings.showFavoriteCount) {
       const favorite = data.favorite;
-      const icon = options.favoriteIcon
-        ? favorite.favorited
-          ? options.favoriteIcon.active
-          : options.favoriteIcon.inactive
-        : undefined;
-      const text = icon
-        ? String(favorite.count)
-        : (favorite.favorited ? "❤️ " : "❤ ") + favorite.count;
+      const favoriteIcon = options.favoriteIcon ?? defaultFavoriteIcon;
+      const icon = favorite.favorited
+        ? favoriteIcon.active
+        : favoriteIcon.inactive;
+      const text = String(favorite.count);
       const label = i18n.t("favorite") + " " + favorite.count;
+      const anim = session?.favoriteAnim;
+      if (session) session.favoriteAnim = undefined;
       const background =
         favorite.background ??
         getFavoriteBadgeColor(
@@ -749,15 +755,13 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         const control = doc.createElement("button");
         control.type = "button";
         control.className = "preview-badge preview-favorite";
-        if (icon) {
-          control.innerHTML = icon;
-          const countEl = doc.createElement("span");
-          countEl.textContent = text;
-          control.append(countEl);
-        } else {
-          control.textContent = text;
-        }
+        control.innerHTML = icon;
+        const countEl = doc.createElement("span");
+        countEl.textContent = text;
+        control.append(countEl);
         control.style.background = background;
+        control.dataset.favorited = String(favorite.favorited);
+        if (anim) control.dataset.favoriteAnim = anim;
         control.title = label;
         control.setAttribute("aria-label", label);
         control.setAttribute("aria-pressed", String(favorite.favorited));
@@ -767,7 +771,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
           void toggleFavorite(current, favorite);
         });
         meta.append(control);
-      } else if (icon) {
+      } else {
         const badge = doc.createElement("span");
         badge.className = "preview-badge";
         badge.innerHTML = icon;
@@ -775,10 +779,10 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         countEl.textContent = text;
         badge.append(countEl);
         badge.style.background = background;
+        badge.dataset.favorited = String(favorite.favorited);
+        if (anim) badge.dataset.favoriteAnim = anim;
         badge.setAttribute("aria-label", label);
         meta.append(badge);
-      } else {
-        add(text, background, label);
       }
     }
   }
@@ -806,6 +810,11 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       if (next) {
         current.favorite = next;
         if (session === current && !current.signal.aborted && current.meta) {
+          const prevFavorited =
+            current.meta.favorite?.favorited ?? favorite.favorited;
+          if (next.favorited !== prevFavorited) {
+            current.favoriteAnim = next.favorited ? "like" : "unlike";
+          }
           current.meta = { ...current.meta, favorite: next };
         }
       }
@@ -854,14 +863,27 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       if (next) {
         current.favorite = next;
         if (session === current && !current.signal.aborted && current.meta) {
+          const prevFavorited =
+            current.meta.favorite?.favorited ?? favorite.favorited;
+          if (next.favorited !== prevFavorited) {
+            current.favoriteAnim = next.favorited ? "like" : "unlike";
+          }
           current.meta = { ...current.meta, favorite: next };
         } else if (
           session &&
           session.gallery.id === galleryId &&
           !session.signal.aborted
         ) {
+          const prevFavorited =
+            session.meta?.favorite?.favorited ?? session.favorite?.favorited;
           session.favorite = next;
           if (session.meta) {
+            if (
+              prevFavorited !== undefined &&
+              next.favorited !== prevFavorited
+            ) {
+              session.favoriteAnim = next.favorited ? "like" : "unlike";
+            }
             session.meta = { ...session.meta, favorite: next };
             updateMeta();
           }
@@ -1116,8 +1138,15 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         current.signal,
         (favorite) => {
           if (current.signal.aborted || session !== opened) return;
+          const prevFavorited = opened.meta?.favorite?.favorited;
           opened.favorite = favorite;
           if (!opened.meta) return;
+          if (
+            prevFavorited !== undefined &&
+            favorite.favorited !== prevFavorited
+          ) {
+            opened.favoriteAnim = favorite.favorited ? "like" : "unlike";
+          }
           opened.meta = { ...opened.meta, favorite };
           updateMeta();
         }

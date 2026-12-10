@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Fix the `mediaStatusPath` regular expression in `apps/x/src/likes.ts` so photo and video status links are accurately identified as media links when resolving a post's tweet ID without a `<time>` anchor.
+
 ## [2026.1209.0] - 2026-12-09
 
 ### Added

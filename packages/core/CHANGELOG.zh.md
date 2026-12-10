@@ -6,6 +6,14 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 在 `createPreviewEngine` 中为收藏/点赞角标新增交互与状态切换动画（按下回弹、请求进行中呼吸脉冲、点赞时的弹性放大与角标高光扫过动画，以及取消点赞时的轻柔收缩复原，并兼容 `prefers-reduced-motion`）。
+
+### 修复
+
+- 将 `createPreviewEngine` 默认的 Unicode 爱心文本回退（`❤` / `❤️`）替换为纯色 SVG 爱心图标（未点赞 `favoriteInactiveIcon` 与带白色外框及光泽高光的已点赞 `favoriteActiveIcon`），修复在 X 等站点因字体/Emoji 回退导致未点赞推文显示为已点赞状态的问题。
+
 ## [2026.1209.0] - 2026-12-09
 
 ### 新增

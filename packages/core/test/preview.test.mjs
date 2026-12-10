@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { exitFullscreenIcon, fullscreenIcon } from "../src/host/icons.ts";
+import {
+  exitFullscreenIcon,
+  favoriteActiveIcon,
+  favoriteInactiveIcon,
+  fullscreenIcon,
+} from "../src/host/icons.ts";
 import {
   calculateLoadingPosition,
   calculatePosition,
@@ -343,7 +348,8 @@ test("async resolveGallery shows loading placeholder immediately, explicitIndex 
     assert.equal(pageNumber.textContent, "1/2");
     assert.equal(meta.children[0].style.background, "rgb(255, 64, 96)");
     assert.equal(meta.children[1].style.background, "rgb(21, 128, 61)");
-    assert.equal(meta.children[1].textContent, "❤ 99");
+    assert.equal(meta.children[1].innerHTML, favoriteInactiveIcon);
+    assert.equal(meta.children[1].children[0].textContent, "99");
 
     // Flip to page 2 (index 1) -> visitedPages stores 1, then flip back to 0 -> visitedPages stores 0
     counter.dispatchEvent(new Event("click"));
@@ -1208,8 +1214,11 @@ test("clicking the favorite badge delegates the toggle and updates its state", a
     const panel = host.root.children[0];
     const meta = panel.children[3].children[0];
     const badge = meta.children[0];
-    assert.equal(badge.textContent, "❤ 5");
+    assert.equal(badge.innerHTML, favoriteInactiveIcon);
+    assert.equal(badge.children[0].textContent, "5");
     assert.equal(badge.getAttribute("aria-pressed"), "false");
+    assert.equal(badge.dataset.favorited, "false");
+    assert.equal(badge.dataset.favoriteAnim, undefined);
 
     badge.dispatchEvent(new Event("click"));
     const pendingBadge = meta.children[0];
@@ -1221,8 +1230,11 @@ test("clicking the favorite badge delegates the toggle and updates its state", a
     finishToggle({ count: 6, favorited: true, background: "rgb(4, 5, 6)" });
     await new Promise((resolve) => setTimeout(resolve, 0));
     const updated = meta.children[0];
-    assert.equal(updated.textContent, "❤️ 6");
+    assert.equal(updated.innerHTML, favoriteActiveIcon);
+    assert.equal(updated.children[0].textContent, "6");
     assert.equal(updated.getAttribute("aria-pressed"), "true");
+    assert.equal(updated.dataset.favorited, "true");
+    assert.equal(updated.dataset.favoriteAnim, "like");
     assert.equal(updated.style.background, "rgb(4, 5, 6)");
     assert.equal(updated.disabled, false);
   } finally {
@@ -1287,12 +1299,16 @@ test("favorite changes from outside the preview reach the badge before loadMeta"
 
     const panel = host.root.children[0];
     const meta = panel.children[3].children[0];
-    assert.equal(meta.children[0].textContent, "❤️ 7");
+    assert.equal(meta.children[0].innerHTML, favoriteActiveIcon);
+    assert.equal(meta.children[0].children[0].textContent, "7");
     assert.equal(meta.children[0].getAttribute("aria-pressed"), "true");
 
     notifyFavorite({ count: 6, favorited: false, background: "rgb(9, 9, 9)" });
-    assert.equal(meta.children[0].textContent, "❤ 6");
+    assert.equal(meta.children[0].innerHTML, favoriteInactiveIcon);
+    assert.equal(meta.children[0].children[0].textContent, "6");
     assert.equal(meta.children[0].getAttribute("aria-pressed"), "false");
+    assert.equal(meta.children[0].dataset.favorited, "false");
+    assert.equal(meta.children[0].dataset.favoriteAnim, "unlike");
     assert.equal(meta.children[0].style.background, "rgb(9, 9, 9)");
   } finally {
     restore();

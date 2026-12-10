@@ -6,6 +6,14 @@ This file records notable changes to `@previewer/core`, the shared foundation us
 
 ## [Unreleased]
 
+### Added
+
+- Add favorite/like state transition animations in `createPreviewEngine` (tactile press feedback, pulsing in-flight pending indicator, springy heart pop with a glossy sheen sweep on like, and gentle settle on unlike, respecting `prefers-reduced-motion`).
+
+### Fixed
+
+- Replace the default Unicode heart text fallback (`❤` / `❤️`) in `createPreviewEngine` with solid SVG heart icons (`favoriteInactiveIcon` and `favoriteActiveIcon` with a white outline and gloss highlights) so host page font/emoji fallback (such as on X) no longer renders unliked posts as liked.
+
 ## [2026.1209.0] - 2026-12-09
 
 ### Added
