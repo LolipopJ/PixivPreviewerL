@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { exitFullscreenIcon, fullscreenIcon } from "../src/host/icons.ts";
 import {
   calculateLoadingPosition,
   calculatePosition,
@@ -2275,13 +2276,14 @@ test("fullscreen preview toggles via Shift while Ctrl held or pinned, locks on e
     const panel = host.root.children[0];
     const stage = panel.children[0];
     const header = panel.children[3];
-    const enterFullscreen = header.children[1];
+    const fullscreenToggle = header.children[1];
     const counter = header.children[2];
     assert.equal(panel.hidden, false);
     assert.equal(panel.classList.classes.has("fullscreen"), false);
     assert.equal(header.children.length, 4);
-    assert.equal(enterFullscreen.hidden, false);
-    assert.equal(header.children.indexOf(enterFullscreen), 1);
+    assert.equal(fullscreenToggle.hidden, false);
+    assert.equal(fullscreenToggle.innerHTML, fullscreenIcon);
+    assert.equal(header.children.indexOf(fullscreenToggle), 1);
     assert.equal(header.children.indexOf(counter), 2);
 
     doc.dispatchEvent(
@@ -2300,8 +2302,12 @@ test("fullscreen preview toggles via Shift while Ctrl held or pinned, locks on e
       })
     );
     assert.equal(panel.classList.classes.has("fullscreen"), true);
-    assert.equal(header.children.length, 5);
-    assert.equal(enterFullscreen.hidden, true);
+    assert.equal(header.children.length, 4);
+    assert.equal(header.children[1], fullscreenToggle);
+    assert.equal(fullscreenToggle.hidden, false);
+    assert.equal(fullscreenToggle.innerHTML, exitFullscreenIcon);
+    assert.equal(fullscreenToggle.title, "exitFullscreen");
+    assert.equal(fullscreenToggle.getAttribute("aria-label"), "exitFullscreen");
     assert.equal(panel.style.getPropertyValue("--fullscreen-w"), "1280px");
     assert.equal(panel.style.getPropertyValue("--fullscreen-h"), "640px");
 
@@ -2328,7 +2334,11 @@ test("fullscreen preview toggles via Shift while Ctrl held or pinned, locks on e
     assert.equal(panel.hidden, false);
     assert.equal(panel.classList.classes.has("fullscreen"), false);
     assert.equal(header.children.length, 4);
-    assert.equal(enterFullscreen.hidden, false);
+    assert.equal(header.children[1], fullscreenToggle);
+    assert.equal(fullscreenToggle.hidden, false);
+    assert.equal(fullscreenToggle.innerHTML, fullscreenIcon);
+    assert.equal(fullscreenToggle.title, "fullscreen");
+    assert.equal(fullscreenToggle.getAttribute("aria-label"), "fullscreen");
     assert.equal(panel.style.getPropertyValue("--fullscreen-w"), "");
 
     doc.dispatchEvent(
@@ -2355,26 +2365,35 @@ test("fullscreen preview toggles via Shift while Ctrl held or pinned, locks on e
     doc.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
     assert.equal(panel.hidden, true);
     assert.equal(panel.classList.classes.has("fullscreen"), false);
-    assert.equal(enterFullscreen.hidden, false);
+    assert.equal(fullscreenToggle.hidden, false);
+    assert.equal(fullscreenToggle.innerHTML, fullscreenIcon);
+    assert.equal(fullscreenToggle.title, "fullscreen");
+    assert.equal(fullscreenToggle.getAttribute("aria-label"), "fullscreen");
 
     doc.dispatchEvent(move);
     await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(enterFullscreen.hidden, false);
-    assert.equal(enterFullscreen.title, "fullscreen");
-    assert.equal(enterFullscreen.getAttribute("aria-label"), "fullscreen");
-    enterFullscreen.dispatchEvent(new Event("click"));
+    assert.equal(fullscreenToggle.hidden, false);
+    assert.equal(fullscreenToggle.title, "fullscreen");
+    assert.equal(fullscreenToggle.getAttribute("aria-label"), "fullscreen");
+    fullscreenToggle.dispatchEvent(new Event("click"));
     assert.equal(panel.classList.classes.has("fullscreen"), true);
-    assert.equal(enterFullscreen.hidden, true);
-    const exitFullscreen = header.children.at(-1);
-    assert.equal(exitFullscreen.title, "exitFullscreen");
-    assert.equal(exitFullscreen.getAttribute("aria-label"), "exitFullscreen");
-    assert.equal(header.children.length, 5);
-    exitFullscreen.dispatchEvent(new Event("click"));
+    assert.equal(header.children.length, 4);
+    assert.equal(header.children[1], fullscreenToggle);
+    assert.equal(fullscreenToggle.hidden, false);
+    assert.equal(fullscreenToggle.isConnected, true);
+    assert.equal(fullscreenToggle.innerHTML, exitFullscreenIcon);
+    assert.equal(fullscreenToggle.title, "exitFullscreen");
+    assert.equal(fullscreenToggle.getAttribute("aria-label"), "exitFullscreen");
+    fullscreenToggle.dispatchEvent(new Event("click"));
     assert.equal(panel.hidden, false);
     assert.equal(panel.classList.classes.has("fullscreen"), false);
-    assert.equal(enterFullscreen.hidden, false);
+    assert.equal(fullscreenToggle.hidden, false);
+    assert.equal(fullscreenToggle.isConnected, true);
+    assert.equal(fullscreenToggle.innerHTML, fullscreenIcon);
+    assert.equal(fullscreenToggle.title, "fullscreen");
+    assert.equal(fullscreenToggle.getAttribute("aria-label"), "fullscreen");
     assert.equal(header.children.length, 4);
-    assert.equal(header.children.indexOf(enterFullscreen), 1);
+    assert.equal(header.children.indexOf(fullscreenToggle), 1);
     assert.equal(header.children.indexOf(counter), 2);
   } finally {
     restore();

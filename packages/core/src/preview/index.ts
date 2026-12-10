@@ -363,19 +363,15 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   progress.hidden = true;
   const header = layer("preview-header");
   const meta = layer("preview-meta");
-  const enterFullscreen = doc.createElement("button");
-  enterFullscreen.type = "button";
-  enterFullscreen.className = "preview-badge";
-  enterFullscreen.innerHTML = fullscreenIcon;
+  const fullscreenToggle = doc.createElement("button");
+  fullscreenToggle.type = "button";
+  fullscreenToggle.className = "preview-badge";
+  fullscreenToggle.innerHTML = fullscreenIcon;
   const pageNumber = doc.createElement("span");
   const counter = button(pageIcon, pageNumber);
   const downloadText = doc.createElement("span");
   const download = button(downloadIcon, downloadText);
-  const exitFullscreen = doc.createElement("button");
-  exitFullscreen.type = "button";
-  exitFullscreen.className = "preview-badge";
-  exitFullscreen.innerHTML = exitFullscreenIcon;
-  header.append(meta, enterFullscreen, counter, download);
+  header.append(meta, fullscreenToggle, counter, download);
   panel.append(stage, custom, loading, header, progress);
   const press = layer("preview-press-ring");
   press.innerHTML = `<svg viewBox="0 0 32 32" aria-hidden="true">
@@ -672,13 +668,21 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     panel.classList.toggle("fullscreen", false);
     panel.style.setProperty("--fullscreen-w", "");
     panel.style.setProperty("--fullscreen-h", "");
-    enterFullscreen.hidden = false;
-    exitFullscreen.remove();
+    updateFullscreenButton();
     width = height = 0;
     hintWidth = hintHeight = 1;
     header.hidden = true;
     panel.hidden = true;
     updateInteractive();
+  }
+
+  function updateFullscreenButton() {
+    const icon = fullscreen ? exitFullscreenIcon : fullscreenIcon;
+    if (fullscreenToggle.innerHTML !== icon) fullscreenToggle.innerHTML = icon;
+    labelButton(
+      fullscreenToggle,
+      i18n.t(fullscreen ? "exitFullscreen" : "fullscreen")
+    );
   }
 
   function updateInteractive() {
@@ -693,13 +697,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       pinned = true;
     }
     panel.classList.toggle("fullscreen", fullscreen);
-    if (fullscreen) {
-      enterFullscreen.hidden = true;
-      header.append(exitFullscreen);
-    } else {
-      enterFullscreen.hidden = false;
-      exitFullscreen.remove();
-    }
+    updateFullscreenButton();
     updateInteractive();
     position();
   }
@@ -1270,9 +1268,8 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   });
 
   retry.addEventListener("click", showPage);
-  enterFullscreen.addEventListener("click", () => setFullscreen(true));
+  fullscreenToggle.addEventListener("click", () => setFullscreen(!fullscreen));
   counter.addEventListener("click", () => turn(1));
-  exitFullscreen.addEventListener("click", () => setFullscreen(false));
   stage.addEventListener("click", (event) => {
     if (event.target === stage.firstElementChild) turn(1);
     else if (fullscreen && event.target === stage) dismiss();
@@ -1441,9 +1438,8 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
 
   function translate() {
     labelButton(counter, i18n.t("next"));
-    labelButton(enterFullscreen, i18n.t("fullscreen"));
+    updateFullscreenButton();
     labelButton(download, i18n.t("downloadTooltip"));
-    labelButton(exitFullscreen, i18n.t("exitFullscreen"));
     spinner.setAttribute("aria-label", i18n.t("loading"));
     progress.setAttribute("aria-label", i18n.t("loading"));
     labelButton(retry, i18n.t("retry"));
