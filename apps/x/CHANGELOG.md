@@ -1,5 +1,7 @@
 # Changelog
 
+[简体中文](CHANGELOG.zh.md)
+
 ## [Unreleased]
 
 ## [2026.1209.0] - 2026-12-09

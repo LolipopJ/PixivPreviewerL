@@ -12,7 +12,7 @@
     "typecheck": "pnpm -r run typecheck",
     "lint": "eslint . --max-warnings 0",
     "format:check": "prettier --check .",
-    "test": "pnpm -r --if-present run test",
+    "test": "node --test scripts/release.test.mjs && pnpm -r --if-present run test",
     "prepare": "husky"
   },
   "lint-staged": {

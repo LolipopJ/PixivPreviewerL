@@ -1,0 +1,57 @@
+# 更新日志
+
+[English](CHANGELOG.md)
+
+本文件记录 `@previewer/core`（所有 Previewer 油猴脚本共用的基础库）的重要变更。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，工作区发布采用日历版本号。
+
+## [Unreleased]
+
+## [2026.1209.0] - 2026-12-09
+
+### 新增
+
+- 在 `createPreviewEngine` 中支持使用快捷键下载当前图片（`Ctrl`/`Meta`+`D`，或在单手固定模式下按 `D`，同时阻止浏览器默认的书签快捷键，并在开启 `autoFavoriteOnDownload` 时触发自动收藏），下载按钮提示文字包含多语言快捷键说明。
+- 在 `createPreviewEngine` 中新增全屏预览模式：点击右上角全屏按钮（`fullscreenIcon`，位于页码计数器左侧），或在按住 `Ctrl`/`Meta` 或处于单手固定模式时按 `Shift`，即可切换为保持宽高比、纯黑不透明背景（`#000`）的全视口预览，并在进入时自动锁定；按 `Shift` 或点击右上角退出全屏按钮（`exitFullscreenIcon`）可返回常规预览，按 `Esc` 或点击黑色背景可关闭预览。
+- 在 `createPreviewSettings` 中新增 `autoFavoriteOnDownload` 预览设置（默认 `false`），并在 `createPreviewEngine` 中支持下载原图或触发自定义媒体操作时自动收藏/点赞尚未收藏的项目（会等待进行中的 `loadMeta` 并使用独立的 `AbortController`），提供全部 8 种语言的本地化标签。
+- 在 `createPreviewEngine` 中支持自定义 `favoriteIcon` SVG 图标（`active` / `inactive`），以便各平台适配器替换默认的爱心图标。
+- 将收藏数角标背景色逻辑（`getFavoriteBadgeColor`、`DEFAULT_FAVORITE_COLOR_CONFIG`）迁入 `@previewer/core/preview`，新增 `color-tiers` 设置控件（`favoriteColorTiers`），默认包含 4 个档位与可编辑的上限溢出颜色（支持增删档位、自定义十六进制颜色与阈值递增校验），并在未提供自定义背景时自动为预览收藏角标着色。
+
+### 变更
+
+- 将 `@previewer/core/settings` 中的面板样式（`settings/styles.ts`）与字段控件渲染器（`settings/controls.ts`）从 `settings/panel.ts` 拆分出去，保持 `mountSettingsPanel` 与对外导出不变。
+- 将 `@previewer/core/downloads` 中的存储与跨标签页 Web Locks 协调逻辑拆分为 `downloads/store.ts`，保持 `createDownloadManager` 与对外导出不变。
+
+### 修复
+
+- 修复 `calculatePosition` 因 `.toFixed(3)` 缩放取整导致高分辨率预览图加载完成前顶部出现 2–5 px 细微空隙的问题。
+
+## [2026.1207.0] - 2026-12-07
+
+### 新增
+
+- 新增 `@previewer/core/infra/native-favorite`，用于解析唯一且可用的原生收藏/点赞按钮、执行状态冲突检查，并通过拦截网络响应与观察 DOM 回滚来确认代理点击结果。
+
+## [2026.1206.0] - 2026-12-06
+
+### 变更
+
+- 将共用的下载与翻页 SVG 图标改为 `currentColor`，以便各平台适配器将 Dock 按钮样式调整为与站点原生控件一致。
+
+### 修复
+
+- 使用 Web Locks 立即将因标签页刷新或关闭而遗留的运行中下载标记为已中断，使下载列表无需等待宽限期即可提供重试。
+- 将下载记录、变更通知与锁按页面源（origin）隔离，避免多源站点（如 `x.com` / `twitter.com` 与 `weibo.com` / `www.weibo.com`）互相中断或重复触发进行中的下载。
+- 等待 `GM_download` 完成后再将保存标记为已完成；当子目录被拒绝时回退至默认下载目录；当原生下载模式或完成状态回调不可用时回退至普通下载链接并标记为独立的 `"Sent to browser"` 状态；收到下载进度时重置超时计时器，并正确取消排队中的本地下载。
+- 当目标缩略图在画廊加载完成前从 DOM 移除时，自动关闭悬浮预览。
+
+## [2026.1204.0] - 2026-12-04
+
+### 新增
+
+- 提供跨 Pixiv、X 与微博共用的 Shadow DOM 宿主、浮动 Dock、悬浮预览引擎（支持单手模式、顶部进度条、尺寸预占位、失败重试与自定义媒体操作）、跨标签页下载管理器（5 并发、缩略图、取消与重试）、设置存储与面板、8 语种本地化、按需隐藏已收藏过滤器以及网络/浏览器工具函数。
+
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1209.0...master
+[2026.1209.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1207.0...v2026.1209.0
+[2026.1207.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1206.0...v2026.1207.0
+[2026.1206.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1204.0...v2026.1206.0
+[2026.1204.0]: https://github.com/LolipopJ/PixivPreviewerL/releases/tag/v2026.1204.0

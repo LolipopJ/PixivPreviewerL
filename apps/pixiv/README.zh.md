@@ -95,4 +95,4 @@ pnpm --filter pixiv-previewer-l verify:regression
 pnpm --filter pixiv-previewer-l run build
 ```
 
-在本目录编辑 [Pixiv 源码](src/) 和 [油猴脚本元数据](tsdown.config.ts)。构建结果为 [Pixiv 油猴脚本](dist/pixiv-previewer-l.user.js)。参见 [更新日志](CHANGELOG.md) 和 [工作区发布说明](../../README.zh.md#发布)。
+在本目录编辑 [Pixiv 源码](src/) 和 [油猴脚本元数据](tsdown.config.ts)。构建结果为 [Pixiv 油猴脚本](dist/pixiv-previewer-l.user.js)。参见 [更新日志](CHANGELOG.zh.md) 和 [工作区发布说明](../../README.zh.md#发布)。

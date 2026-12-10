@@ -54,4 +54,4 @@ pnpm --filter x-previewer test
 pnpm --filter x-previewer run build
 ```
 
-在本目录编辑 [X 源码](src/) 和 [油猴脚本元数据](tsdown.config.ts)。构建结果为 [X 油猴脚本](dist/x-previewer.user.js)。参见 [更新日志](CHANGELOG.md) 和 [工作区发布说明](../../README.zh.md#发布)。
+在本目录编辑 [X 源码](src/) 和 [油猴脚本元数据](tsdown.config.ts)。构建结果为 [X 油猴脚本](dist/x-previewer.user.js)。参见 [更新日志](CHANGELOG.zh.md) 和 [工作区发布说明](../../README.zh.md#发布)。

@@ -61,4 +61,4 @@ pnpm --filter weibo-previewer test
 pnpm --filter weibo-previewer run build
 ```
 
-在本目录编辑 [微博源码](src/) 和 [油猴脚本元数据](tsdown.config.ts)。构建结果为 [微博油猴脚本](dist/weibo-previewer.user.js)。使用 `--out-dir <临时目录>` 可在不写入 `dist/` 的情况下检查构建。参见 [更新日志](CHANGELOG.md) 和 [工作区发布说明](../../README.zh.md#发布)。
+在本目录编辑 [微博源码](src/) 和 [油猴脚本元数据](tsdown.config.ts)。构建结果为 [微博油猴脚本](dist/weibo-previewer.user.js)。使用 `--out-dir <临时目录>` 可在不写入 `dist/` 的情况下检查构建。参见 [更新日志](CHANGELOG.zh.md) 和 [工作区发布说明](../../README.zh.md#发布)。

@@ -1,5 +1,7 @@
 # Changelog
 
+[简体中文](CHANGELOG.zh.md)
+
 This file records notable changes to PixivPreviewerL. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and workspace releases use calendar versions.
 
 For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://greasyfork.org/scripts/533844-pixiv-previewer-l/versions).

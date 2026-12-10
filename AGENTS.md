@@ -7,8 +7,8 @@ This pnpm workspace maintains Tampermonkey userscripts for Pixiv, X, and Weibo o
 - `apps/pixiv/src/` contains Pixiv platform adapters over `@previewer/core` plus Pixiv-specific jQuery features (`sort*.ts`, `local-tags.ts`, `ugoira-player.ts`), IndexedDB cache, and services. The [Pixiv README](apps/pixiv/README.md) covers scope, settings, and cache limits.
 - `apps/x/src/` contains X photo gallery adapters, GraphQL tweet indexing, and X-specific settings, filtering, and translations.
 - `apps/weibo/src/` contains desktop Weibo route and media parsing, passive JSON indexing, Live photo rendering, and the native floating-panel mount. The [Weibo README](apps/weibo/README.md) covers supported pages and behavior.
-- `packages/core/src/` contains shared Shadow DOM UI and Dock, preview, downloads, settings, localization, favorite filtering, and browser utilities. Keep Core free of runtime dependencies and record core changes in `packages/core/CHANGELOG.md`.
-- `apps/<app>/tsdown.config.ts` holds each userscript’s build config and metadata banner. Each app owns its `CHANGELOG.md` and `dist/` output. The root `package.json` owns the shared version.
+- `packages/core/src/` contains shared Shadow DOM UI and Dock, preview, downloads, settings, localization, favorite filtering, and browser utilities. Keep Core free of runtime dependencies and record core changes in `packages/core/CHANGELOG.md` and `packages/core/CHANGELOG.zh.md`.
+- `apps/<app>/tsdown.config.ts` holds each userscript’s build config and metadata banner. Each app owns its `CHANGELOG.md`, `CHANGELOG.zh.md`, and `dist/` output. The root `package.json` owns the shared version.
 - `scripts/release.mjs` and `.github/workflows/release.yml` release all userscripts together.
 
 ## Checks
@@ -27,7 +27,7 @@ Run the relevant lint checks on touched files. Build any userscript with `pnpm -
 ## Build and release
 
 - Build userscripts with tsdown targeting `chrome107`, using CJS and `minify: false`. Keep each result a single userscript file. Update metadata in the app’s tsdown banner and add grants there for any additional Tampermonkey API.
-- Run the Release workflow from the default branch. It assigns a shared `YYYY.MDD.N` version in Asia/Shanghai, updates the root manifest and changed changelogs (`packages/core/CHANGELOG.md` and `apps/*/CHANGELOG.md`), and publishes all userscripts under one `v<version>` tag with `@previewer/core` notes at the top and explicit markers for apps without app-specific changes. Move shipped entries from `Unreleased` to `## [<version>] - YYYY-MM-DD` and keep comparison links up to date.
+- Run the Release workflow from the default branch. It assigns a shared `YYYY.MDD.N` version in Asia/Shanghai, updates the root manifest and changed changelogs (`packages/core/CHANGELOG.md`, `packages/core/CHANGELOG.zh.md`, `apps/*/CHANGELOG.md`, and `apps/*/CHANGELOG.zh.md`), and publishes all userscripts under one `v<version>` tag with `@previewer/core` notes at the top, explicit markers for apps without app-specific changes, and Chinese release notes appended below. Move shipped entries from `Unreleased` to `## [<version>] - YYYY-MM-DD` and keep comparison links up to date.
 - Name each tracked dist file `<package-name>.user.js`. Generate the distributables with tsdown for releases or when requested. The shared version also drives the Pixiv upgrade dialog.
 - Declare Pixiv build-time values such as `VERSION` and `BUG_REPORT_PAGE` in its tsdown `env`.
 
@@ -49,4 +49,4 @@ Run the relevant lint checks on touched files. Build any userscript with `pnpm -
 
 ## Docs
 
-Update English and Chinese app READMEs when a feature, setting, cache policy, or compatibility statement changes. Record each completed code change under `Unreleased` in the affected package or app changelog (`packages/core/CHANGELOG.md` or `apps/*/CHANGELOG.md`) using the appropriate Keep a Changelog category. Use the root READMEs only for shared workspace instructions.
+Update English and Chinese app READMEs when a feature, setting, cache policy, or compatibility statement changes. Record each completed code change under `Unreleased` in both the English and Chinese changelogs of the affected package or app (`packages/core/CHANGELOG.md` + `packages/core/CHANGELOG.zh.md`, or `apps/*/CHANGELOG.md` + `apps/*/CHANGELOG.zh.md`) using the appropriate Keep a Changelog category. Use the root READMEs only for shared workspace instructions.

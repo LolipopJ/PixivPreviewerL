@@ -3,6 +3,8 @@ import { appendFileSync, globSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 
+const UNRELEASED_LINK = /^\[unreleased\]: .+$/im;
+
 export function notesFor(changelog, heading, file, { optional = false } = {}) {
   const section = changelog
     .split(/^(?:## |\[unreleased\]: )/im)
@@ -15,22 +17,69 @@ export function notesFor(changelog, heading, file, { optional = false } = {}) {
   return newline === -1 ? "" : section.slice(newline + 1).trim();
 }
 
-export function formatReleaseNotes(coreEntry, appEntries) {
+export function prepareChangelog(
+  source,
+  { file, version, date, repo, branch, releasedLink, tag, resume = false }
+) {
+  if (!source) return { changelog: file, notes: "" };
+  const heading = resume ? `[${version}] - ` : "[Unreleased]\n";
+  const notes = notesFor(source, heading, file, { optional: resume });
+  if (resume) return { changelog: file, notes };
+  if (!UNRELEASED_LINK.test(source)) {
+    throw new Error(`Missing [unreleased] link in ${file}`);
+  }
+  if (!notes) return { changelog: file, notes };
+  const contents = source
+    .replace(
+      "## [Unreleased]\n",
+      `## [Unreleased]\n\n## [${version}] - ${date}\n`
+    )
+    .replace(
+      UNRELEASED_LINK,
+      `[unreleased]: ${repo}/compare/${tag}...${branch}\n[${version}]: ${releasedLink}`
+    );
+  return { changelog: file, notes, contents };
+}
+
+function formatLocaleNotes(
+  coreEntry,
+  appEntries,
+  { field, emptyWithCore, emptyWithoutCore }
+) {
+  const coreNotes = coreEntry[field] ?? "";
   const hasAnyNotes =
-    Boolean(coreEntry.notes) || appEntries.some(({ notes }) => notes);
+    Boolean(coreNotes) || appEntries.some((entry) => Boolean(entry[field]));
   if (!hasAnyNotes) return "";
 
-  const emptyAppNote = coreEntry.notes
-    ? `_No app-specific changes (includes \`${coreEntry.name}\` updates)._`
-    : "_No changes in this release._";
+  const emptyAppNote = coreNotes ? emptyWithCore : emptyWithoutCore;
   const sections = [];
-  if (coreEntry.notes) {
-    sections.push(`## ${coreEntry.name}\n\n${coreEntry.notes}\n`);
+  if (coreNotes) {
+    sections.push(`## ${coreEntry.name}\n\n${coreNotes}\n`);
   }
-  for (const { name, notes } of appEntries) {
-    sections.push(`## ${name}\n\n${notes || emptyAppNote}\n`);
+  for (const entry of appEntries) {
+    sections.push(`## ${entry.name}\n\n${entry[field] || emptyAppNote}\n`);
   }
   return sections.join("\n");
+}
+
+export function formatReleaseNotes(coreEntry, appEntries) {
+  const enNotes = formatLocaleNotes(coreEntry, appEntries, {
+    field: "notes",
+    emptyWithCore: `_No app-specific changes (includes \`${coreEntry.name}\` updates)._`,
+    emptyWithoutCore: "_No changes in this release._",
+  });
+  const zhNotes = formatLocaleNotes(coreEntry, appEntries, {
+    field: "notesZh",
+    emptyWithCore: `_无应用独立变更（包含 \`${coreEntry.name}\` 更新）。_`,
+    emptyWithoutCore: "_此版本无变更。_",
+  });
+  if (enNotes && zhNotes) {
+    return `${enNotes}\n---\n\n# 中文更新日志\n\n${zhNotes}`;
+  }
+  if (zhNotes) {
+    return `# 中文更新日志\n\n${zhNotes}`;
+  }
+  return enNotes;
 }
 
 function git(...args) {
@@ -65,11 +114,20 @@ function main() {
     resume
       ? git("show", `${releaseCommit}:${file}`)
       : readFileSync(file, "utf8");
+  const readOptionalReleaseFile = (file) => {
+    if (!resume) return readReleaseFile(file);
+    try {
+      return readReleaseFile(file);
+    } catch {
+      return "";
+    }
+  };
 
   const corePackage = "packages/core/package.json";
   const core = {
     name: JSON.parse(readReleaseFile(corePackage)).name,
     changelog: "packages/core/CHANGELOG.md",
+    changelogZh: "packages/core/CHANGELOG.zh.md",
   };
 
   const appPackages = resume
@@ -83,6 +141,7 @@ function main() {
     return {
       name,
       changelog: `${dir}/CHANGELOG.md`,
+      changelogZh: `${dir}/CHANGELOG.zh.md`,
       userscript: `${dir}/dist/${name}.user.js`,
     };
   });
@@ -154,32 +213,29 @@ function main() {
   const releasedLink = previousTag
     ? `${repo}/compare/${previousTag}...${tag}`
     : `${repo}/releases/tag/${tag}`;
-  const unreleasedLink = /^\[unreleased\]: .+$/im;
 
-  function prepareChange({ name, changelog }) {
-    const source = readReleaseFile(changelog);
-    const heading = resume ? `[${version}] - ` : "[Unreleased]\n";
-    const notes = notesFor(source, heading, changelog, { optional: resume });
-    if (resume) return { name, changelog, notes };
-    if (!unreleasedLink.test(source)) {
-      throw new Error(`Missing [unreleased] link in ${changelog}`);
-    }
-    if (!notes) return { name, changelog, notes };
-    const contents = source
-      .replace(
-        "## [Unreleased]\n",
-        `## [Unreleased]\n\n## [${version}] - ${date}\n`
-      )
-      .replace(
-        unreleasedLink,
-        `[unreleased]: ${repo}/compare/${tag}...${branch}\n[${version}]: ${releasedLink}`
-      );
-    return { name, changelog, notes, contents };
+  function prepareChange({ name, changelog, changelogZh }) {
+    const options = { version, date, repo, branch, releasedLink, tag, resume };
+    const en = prepareChangelog(readReleaseFile(changelog), {
+      ...options,
+      file: changelog,
+    });
+    const zh = prepareChangelog(readOptionalReleaseFile(changelogZh), {
+      ...options,
+      file: changelogZh,
+    });
+    return {
+      name,
+      notes: en.notes,
+      notesZh: zh.notes,
+      updates: [en, zh].filter(({ contents }) => contents),
+    };
   }
 
   const coreChange = prepareChange(core);
   const appChanges = apps.map(prepareChange);
   const allChanges = [coreChange, ...appChanges];
+  const changelogUpdates = allChanges.flatMap(({ updates }) => updates);
 
   const plan = {
     version,
@@ -189,9 +245,7 @@ function main() {
     userscripts: apps.map(({ userscript }) => userscript),
     files: [
       packageFile,
-      ...allChanges
-        .filter(({ contents }) => contents)
-        .map(({ changelog }) => changelog),
+      ...changelogUpdates.map(({ changelog }) => changelog),
       ...apps.map(({ userscript }) => userscript),
     ],
   };
@@ -201,8 +255,8 @@ function main() {
   }
 
   if (!resume) {
-    for (const { changelog, contents } of allChanges) {
-      if (contents) writeFileSync(changelog, contents);
+    for (const { changelog, contents } of changelogUpdates) {
+      writeFileSync(changelog, contents);
     }
     workspace.version = version;
     writeFileSync(packageFile, JSON.stringify(workspace, null, 2) + "\n");

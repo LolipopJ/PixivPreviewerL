@@ -1,5 +1,7 @@
 # Changelog
 
+[简体中文](CHANGELOG.zh.md)
+
 This file records notable changes to `@previewer/core`, the shared foundation used by all Previewer userscripts. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and workspace releases use calendar versions.
 
 ## [Unreleased]
