@@ -6,6 +6,8 @@ This file records notable changes to `@previewer/core`, the shared foundation us
 
 ## [Unreleased]
 
+## [2026.1211.0] - 2026-12-11
+
 ### Added
 
 - Optimize vertical long-image previews in `createPreviewEngine` with a unified fixed-width scrollable container across hover, pinned, and fullscreen modes (detecting images with `height / width >= longImageAspectRatio` and `height > availableHeight`; showing a clear top-aligned viewport with a bottom fade on hover, vertical scrolling via wheel and `ArrowUp`/`ArrowDown` without auto-paging at bounds when pinned or fullscreen, and responsive fullscreen width capped at `min(naturalWidth, 0.4 * vw)` at `>= 1024px`, `0.6 * vw` at `>= 768px`, `0.8 * vw` at `>= 640px`, and `vw` below `640px`), plus the `longImageAspectRatio` advanced setting (default `3.0`, minimum `2.5`) localized across all 8 languages.
@@ -60,7 +62,8 @@ This file records notable changes to `@previewer/core`, the shared foundation us
 
 - Provide the shared Shadow DOM host, floating dock, hover preview engine (with one-handed mode, top progress bar, dimension pre-sizing, retry on failure, and custom media actions), cross-tab download manager (5-way concurrency, thumbnails, cancellation, and retries), settings store and panel, 8-locale i18n, on-demand favorite filter, and network/browser utilities used across Pixiv, X, and Weibo.
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1209.0...master
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1211.0...master
+[2026.1211.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1209.0...v2026.1211.0
 [2026.1209.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1207.0...v2026.1209.0
 [2026.1207.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1206.0...v2026.1207.0
 [2026.1206.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1204.0...v2026.1206.0

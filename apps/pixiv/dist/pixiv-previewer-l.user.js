@@ -8,7 +8,7 @@
 // @name:de             Pixiv Previewer L
 // @name:fr             Pixiv Previewer L
 // @namespace           https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/pixiv
-// @version             2026.1209.0
+// @version             2026.1211.0
 // @description         Pixiv userscript to preview illustrations, manga, and Ugoira on hover. Supports sorting by bookmarks, original image downloads with progress tracking, hiding bookmarked artworks, and local tag management.
 // @description:zh-CN   Pixiv 油猴脚本。鼠标悬停即可预览插画、漫画和动图。支持按收藏数排序、原图下载与进度追踪、隐藏已收藏作品和本地标签管理。
 // @description:zh-TW   Pixiv 油猴腳本。滑鼠懸停即可預覽插畫、漫畫與動圖。支援依收藏數排序、原圖下載與進度追蹤、隱藏已收藏作品和本地標籤管理。
@@ -181,9 +181,10 @@ function createUiHost(doc = document, options = {}) {
 
 // ../../packages/core/src/infra/format.ts
 function formatBytes(bytes) {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
-	return `${(bytes / 1048576).toFixed(1)} MB`;
+	const safe = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+	if (safe < 1024) return `${safe} B`;
+	if (safe < 1048576) return `${(safe / 1024).toFixed(1)} KB`;
+	return `${(safe / 1048576).toFixed(1)} MB`;
 }
 
 // ../../packages/core/src/infra/navigation.ts
@@ -383,6 +384,27 @@ const undoIcon = `<svg
 >
   <path d="M9 14 4 9l5-5" />
   <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
+</svg>`;
+const favoriteInactiveIcon = `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"
+     width="13"
+     height="13"
+     fill="currentColor">
+    <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z" />
+</svg>`;
+const favoriteActiveIcon = `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"
+     width="13"
+     height="13"
+     fill="none">
+    <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"
+          fill="#ff3b5c"
+          stroke="#ffffff"
+          stroke-width="1.6"
+          stroke-linejoin="round" />
+    <path d="M8.6 7.2a2.5 2.5 0 0 0-2.6 2"
+          stroke="rgba(255, 255, 255, 0.72)"
+          stroke-width="1.5"
+          stroke-linecap="round" />
+    <circle cx="17.4" cy="7.8" r="0.85" fill="rgba(255, 255, 255, 0.35)" />
 </svg>`;
 
 // ../../packages/core/src/settings/store.ts
@@ -1663,7 +1685,9 @@ function requestBlob(url, policy, onProgress) {
 				method: "GET",
 				url,
 				responseType: "blob",
-				onprogress: (event) => onProgress(event.loaded, event.lengthComputable ? event.total : null),
+				onprogress: (event) => {
+					onProgress(Number.isFinite(event.loaded) && event.loaded >= 0 ? event.loaded : 0, event.lengthComputable && Number.isFinite(event.total) && event.total > 0 ? event.total : null);
+				},
 				onload: (event) => {
 					if (event.status >= 200 && event.status < 300) resolve(event.response);
 					else reject(/* @__PURE__ */ new Error("HTTP " + event.status));
@@ -2014,7 +2038,7 @@ function createDownloadManager(options) {
 				if (update.loaded !== void 0) {
 					if (update.loaded <= record.loaded) return;
 					record.loaded = update.loaded;
-					record.total = update.total ?? null;
+					record.total = typeof update.total === "number" && Number.isFinite(update.total) && update.total > 0 ? update.total : null;
 				}
 				if (update.progress !== void 0) record.progress = Math.min(100, Math.max(0, Math.round(update.progress)));
 				const now = Date.now();
@@ -2248,7 +2272,38 @@ const panelCss = `
     max-height: 60vh; border-radius: 8px; background: #fff;
     box-shadow: 0 8px 32px #0005; pointer-events: none;
   }
-  #pp-downloads-panel progress { display: block; width: 100%; height: 6px; margin-top: 8px; accent-color: #0096fa; }
+  #pp-downloads-panel progress {
+    display: block; width: 100%; height: 6px; margin-top: 8px;
+    appearance: none; -webkit-appearance: none;
+    border: 0; border-radius: 3px; overflow: hidden;
+    background: var(--pp-download-border); accent-color: #0096fa;
+  }
+  #pp-downloads-panel progress::-webkit-progress-bar {
+    background: transparent; border-radius: 3px;
+  }
+  #pp-downloads-panel progress::-webkit-progress-value {
+    background: #0096fa; border-radius: 3px;
+  }
+  #pp-downloads-panel progress:indeterminate {
+    background-image: linear-gradient(90deg, #0096fa, #0096fa);
+    background-size: 35% 100%;
+    background-repeat: no-repeat;
+    background-position: 0% 0;
+    animation: pp-download-indeterminate 1.2s ease-in-out infinite alternate;
+  }
+  #pp-downloads-panel progress:indeterminate::-webkit-progress-value {
+    background: transparent;
+  }
+  @keyframes pp-download-indeterminate {
+    0% { background-position: 0% 0; }
+    100% { background-position: 100% 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #pp-downloads-panel progress:indeterminate {
+      animation: none;
+      background-position: 50% 0;
+    }
+  }
   #pp-downloads-panel .pp-download-icon {
     display: inline-flex; align-items: center; justify-content: center;
     flex-shrink: 0; width: 32px; height: 32px; padding: 6px; border-radius: 50%;
@@ -2450,8 +2505,8 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 					const percent = Math.min(100, Math.max(0, Math.round(record.progress)));
 					row.progress.value = percent;
 					progressText = `${percent}%`;
-				} else if (record.total) {
-					const percent = Math.min(100, Math.floor(record.loaded / record.total * 100));
+				} else if (typeof record.total === "number" && Number.isFinite(record.total) && record.total > 0) {
+					const percent = Math.min(100, Math.max(0, Math.floor(record.loaded / record.total * 100)));
 					row.progress.value = percent;
 					progressText = `${percent}% · ${progressText} / ${formatBytes(record.total)}`;
 				} else row.progress.removeAttribute("value");
@@ -2636,6 +2691,8 @@ var de_default$1 = {
 	favoriteColorThreshold: "Schwellenwert (≤)",
 	favoriteColorPicker: "Badge-Farbe",
 	autoFavoriteOnDownload: "Beim Original-Download automatisch favorisieren",
+	longImageAspectRatio: "Seitenverhältnis für lange Bilder",
+	longImageAspectRatioDesc: "Bilder mit Höhe/Breite ab diesem Wert (und höher als der Ansichtsbereich) nutzen eine oben ausgerichtete, scrollbare Vorschau.",
 	tags: "Tags",
 	hideFavorited: "Favoriten ausblenden",
 	downloads: "Downloads",
@@ -2726,6 +2783,8 @@ var en_default$1 = {
 	favoriteColorThreshold: "Threshold (≤)",
 	favoriteColorPicker: "Badge color",
 	autoFavoriteOnDownload: "Auto-favorite on original download",
+	longImageAspectRatio: "Long image aspect ratio",
+	longImageAspectRatioDesc: "Images with height/width at or above this ratio (and taller than the viewport) use top-aligned scrollable preview.",
 	tags: "Tags",
 	hideFavorited: "Hide favorites",
 	downloads: "Downloads",
@@ -2816,6 +2875,8 @@ var fr_default$1 = {
 	favoriteColorThreshold: "Seuil (≤)",
 	favoriteColorPicker: "Couleur du badge",
 	autoFavoriteOnDownload: "Ajouter aux favoris lors du téléchargement de l'original",
+	longImageAspectRatio: "Ratio des images longues",
+	longImageAspectRatioDesc: "Les images dont le ratio hauteur/largeur atteint ce seuil (et dépassent la fenêtre) utilisent un aperçu aligné en haut et défilable.",
 	tags: "Tags",
 	hideFavorited: "Masquer les favoris",
 	downloads: "Téléchargements",
@@ -2906,6 +2967,8 @@ var ja_default$1 = {
 	favoriteColorThreshold: "しきい値（≤）",
 	favoriteColorPicker: "バッジの色",
 	autoFavoriteOnDownload: "オリジナル保存時に自動でお気に入り",
+	longImageAspectRatio: "縦長画像の縦横比しきい値",
+	longImageAspectRatioDesc: "高さ/幅がこの値以上で画面より縦に長い画像は、上部から見やすく表示し縦スクロールで閲覧します。",
 	tags: "タグ",
 	hideFavorited: "お気に入りを非表示",
 	downloads: "ダウンロード",
@@ -2996,6 +3059,8 @@ var ko_default$1 = {
 	favoriteColorThreshold: "기준값 (≤)",
 	favoriteColorPicker: "배지 색상",
 	autoFavoriteOnDownload: "원본 다운로드 시 자동 즐겨찾기",
+	longImageAspectRatio: "긴 이미지 세로 비율 기준",
+	longImageAspectRatioDesc: "세로/가로 비율이 이 값 이상이고 화면보다 긴 이미지는 상단부터 선명하게 표시하며 세로 스크롤로 탐색합니다.",
 	tags: "태그",
 	hideFavorited: "즐겨찾기 숨기기",
 	downloads: "다운로드",
@@ -3086,6 +3151,8 @@ var ru_default$1 = {
 	favoriteColorThreshold: "Порог (≤)",
 	favoriteColorPicker: "Цвет значка",
 	autoFavoriteOnDownload: "Автоматически добавлять в избранное при скачивании оригинала",
+	longImageAspectRatio: "Порог пропорций длинных изображений",
+	longImageAspectRatioDesc: "Изображения с отношением высоты к ширине не ниже этого порога (и выше окна) открываются с чётким верхом и вертикальной прокруткой.",
 	tags: "Теги",
 	hideFavorited: "Скрыть избранное",
 	downloads: "Загрузки",
@@ -3176,6 +3243,8 @@ var zh_cn_default = {
 	favoriteColorThreshold: "阈值（≤）",
 	favoriteColorPicker: "徽章颜色",
 	autoFavoriteOnDownload: "下载原图时自动收藏",
+	longImageAspectRatio: "长图高宽比阈值",
+	longImageAspectRatioDesc: "高宽比达到或超过此值且高度超出视口的竖图，将启用顶部清晰预览与纵向滚动浏览。",
 	tags: "标签",
 	hideFavorited: "过滤已收藏",
 	downloads: "下载管理",
@@ -3266,6 +3335,8 @@ var zh_tw_default$1 = {
 	favoriteColorThreshold: "閾值（≤）",
 	favoriteColorPicker: "徽章顏色",
 	autoFavoriteOnDownload: "下載原圖時自動收藏",
+	longImageAspectRatio: "長圖高寬比閾值",
+	longImageAspectRatioDesc: "高寬比達到或超過此值且高度超出視窗的直圖，將啟用頂部清晰預覽與縱向捲動瀏覽。",
 	tags: "標籤",
 	hideFavorited: "隱藏已收藏",
 	downloads: "下載",
@@ -5683,6 +5754,29 @@ function getFavoriteBadgeColor(count, config = DEFAULT_FAVORITE_COLOR_CONFIG) {
 
 // ../../packages/core/src/preview/layout.ts
 const previewGap = 20;
+const DEFAULT_LONG_IMAGE_ASPECT_RATIO = 3;
+const MIN_LONG_IMAGE_ASPECT_RATIO = 2.5;
+const FULLSCREEN_LONG_IMAGE_WIDTH_RATIOS = [
+	{
+		minWidth: 1024,
+		ratio: .4
+	},
+	{
+		minWidth: 768,
+		ratio: .6
+	},
+	{
+		minWidth: 640,
+		ratio: .8
+	}
+];
+function getFullscreenLongImageMaxWidth(vw) {
+	const tier = FULLSCREEN_LONG_IMAGE_WIDTH_RATIOS.find(({ minWidth }) => vw >= minWidth);
+	return tier ? Math.round(vw * tier.ratio) : vw;
+}
+function isLongImage(width, height, availableHeight, minAspectRatio = 3) {
+	return width > 0 && height > 0 && availableHeight > 0 && Number.isFinite(minAspectRatio) && height / width >= minAspectRatio && height > availableHeight;
+}
 function readTargetImageSize(target) {
 	const image = target.tagName === "IMG" ? target : typeof target.querySelector === "function" ? target.querySelector("img") : null;
 	if (!image) return;
@@ -5693,7 +5787,7 @@ function readTargetImageSize(target) {
 		height
 	} : void 0;
 }
-function selectPreviewSide(x, y, width, height, vw, vh) {
+function selectPreviewSide(x, y, width, height, vw, vh, longImageAspectRatio) {
 	const usableWidth = Math.max(0, vw);
 	const usableHeight = Math.max(0, vh);
 	const candidates = [
@@ -5721,22 +5815,36 @@ function selectPreviewSide(x, y, width, height, vw, vh) {
 	let best = {
 		side: candidates[0].side,
 		width: 0,
-		height: 0
+		height: 0,
+		longImage: false
 	};
 	for (const candidate of candidates) {
-		const scale = Math.min(candidate.width / width, candidate.height / height);
-		const fitWidth = Math.min(candidate.width, Math.round(width * scale));
-		const fitHeight = Math.min(candidate.height, Math.round(height * scale));
+		let fitWidth;
+		let fitHeight;
+		let longImage = false;
+		if (longImageAspectRatio !== void 0 && isLongImage(width, height, candidate.height, longImageAspectRatio)) {
+			fitWidth = Math.min(candidate.width, width);
+			const scaledHeight = Math.round(height * fitWidth / width);
+			if (scaledHeight > candidate.height) {
+				fitHeight = candidate.height;
+				longImage = fitWidth > 0 && fitHeight > 0;
+			} else fitHeight = scaledHeight;
+		} else {
+			const scale = Math.min(candidate.width / width, candidate.height / height);
+			fitWidth = Math.min(candidate.width, Math.round(width * scale));
+			fitHeight = Math.min(candidate.height, Math.round(height * scale));
+		}
 		if (fitWidth * fitHeight > best.width * best.height) best = {
 			side: candidate.side,
 			width: fitWidth,
-			height: fitHeight
+			height: fitHeight,
+			longImage
 		};
 	}
 	return best;
 }
-function calculatePosition(x, y, width, height, vw, vh) {
-	const best = selectPreviewSide(x, y, width, height, vw, vh);
+function calculatePreviewLayout(x, y, width, height, vw, vh, longImageAspectRatio = 3) {
+	const best = selectPreviewSide(x, y, width, height, vw, vh, longImageAspectRatio);
 	const horizontal = best.side === "left" || best.side === "right";
 	const left = horizontal ? best.side === "right" ? x + 20 : x - 20 - best.width : Math.floor(x - best.width / 2);
 	const top = horizontal ? Math.floor(y - best.height / 2) : best.side === "bottom" ? y + 20 : y - 20 - best.height;
@@ -5744,7 +5852,27 @@ function calculatePosition(x, y, width, height, vw, vh) {
 		left: Math.max(0, Math.min(left, vw - best.width)),
 		top: Math.max(0, Math.min(top, vh - best.height)),
 		width: best.width,
-		height: best.height
+		height: best.height,
+		longImage: best.longImage
+	};
+}
+function calculateFullscreenSize(width, height, vw, vh, longImageAspectRatio = 3) {
+	if (width <= 0 || height <= 0 || vw <= 0 || vh <= 0) return;
+	if (isLongImage(width, height, vh, longImageAspectRatio)) {
+		const maxWidth = getFullscreenLongImageMaxWidth(vw);
+		const displayWidth = Math.max(1, Math.min(width, maxWidth));
+		const displayHeight = Math.max(1, Math.round(height * displayWidth / width));
+		if (displayHeight > vh) return {
+			width: displayWidth,
+			height: displayHeight,
+			longImage: true
+		};
+	}
+	const scale = Math.min(vw / width, vh / height);
+	return {
+		width: Math.max(1, Math.round(width * scale)),
+		height: Math.max(1, Math.round(height * scale)),
+		longImage: false
 	};
 }
 const previewLoadingSize = 52;
@@ -5808,6 +5936,47 @@ const previewStyle = `
     max-width: 100%;
     max-height: 100%;
     border-radius: 0;
+  }
+  .hover-preview[data-long-image="true"]:not(.fullscreen) {
+    overflow: hidden;
+  }
+  .hover-preview[data-long-image="true"] .preview-stage {
+    overflow: hidden;
+  }
+  .hover-preview[data-long-image="true"] .preview-stage > img {
+    width: 100%;
+    height: auto;
+    border-radius: 0;
+  }
+  .hover-preview[data-long-image="true"]:not(.interactive):not(.fullscreen)::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 48px;
+    pointer-events: none;
+    background: linear-gradient(to bottom, transparent, rgba(0, 0, 0, 0.55));
+    z-index: 1;
+  }
+  .hover-preview[data-long-image="true"].interactive .preview-stage {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.45) transparent;
+  }
+  .hover-preview[data-long-image="true"].fullscreen .preview-stage {
+    align-items: flex-start;
+    justify-content: center;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .hover-preview[data-long-image="true"].fullscreen .preview-stage > img {
+    width: var(--fullscreen-w, auto);
+    height: auto;
+    max-width: 100%;
+    max-height: none;
+    flex-shrink: 0;
   }
   .hover-preview.fullscreen .preview-loading[data-overlay="true"] {
     border-radius: 0;
@@ -5902,7 +6071,38 @@ const previewStyle = `
   }
   button.preview-badge { border: 0; cursor: pointer; }
   button.preview-badge:disabled { cursor: default; opacity: .7; }
+  .preview-badge[data-favorited] {
+    position: relative;
+    overflow: hidden;
+  }
+  .preview-badge[data-favorited="true"] > svg {
+    filter: drop-shadow(0 0 3px rgba(255, 59, 92, 0.55));
+  }
+  .preview-favorite {
+    transition: filter 150ms ease, transform 120ms ease;
+  }
   .preview-favorite:hover { filter: brightness(1.15); }
+  .preview-favorite:active:not(:disabled) { transform: scale(0.94); }
+  .preview-favorite[aria-busy="true"] > svg {
+    animation: pp-favorite-pending 700ms ease-in-out infinite;
+  }
+  .preview-badge[data-favorite-anim="like"]::after {
+    content: "";
+    position: absolute;
+    inset: -2px auto -2px 0;
+    width: 45%;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+    animation: pp-favorite-sheen 480ms ease-out forwards;
+  }
+  .preview-badge[data-favorite-anim="like"] > svg {
+    transform-origin: center;
+    animation: pp-favorite-like 420ms cubic-bezier(0.22, 1.4, 0.36, 1);
+  }
+  .preview-badge[data-favorite-anim="unlike"] > svg {
+    transform-origin: center;
+    animation: pp-favorite-unlike 260ms ease-out;
+  }
   .preview-badge[data-downloading="true"] {
     pointer-events: none;
     background-image: linear-gradient(to right, rgba(0, 150, 250, 0.28), rgba(0, 150, 250, 0.28));
@@ -5928,6 +6128,33 @@ const previewStyle = `
   }
   @keyframes pp-one-handed-progress {
     to { stroke-dashoffset: 0; }
+  }
+  @keyframes pp-favorite-pending {
+    0%, 100% { scale: 1; opacity: 1; }
+    50% { scale: 0.86; opacity: 0.65; }
+  }
+  @keyframes pp-favorite-like {
+    0% { scale: 0.72; filter: drop-shadow(0 0 0 rgba(255, 59, 92, 0)); }
+    45% { scale: 1.32; filter: drop-shadow(0 0 6px rgba(255, 110, 140, 0.9)); }
+    75% { scale: 0.94; filter: drop-shadow(0 0 4px rgba(255, 59, 92, 0.65)); }
+    100% { scale: 1; filter: drop-shadow(0 0 3px rgba(255, 59, 92, 0.55)); }
+  }
+  @keyframes pp-favorite-sheen {
+    0% { transform: translateX(-140%) skewX(-22deg); opacity: 0; }
+    25% { opacity: 0.75; }
+    100% { transform: translateX(260%) skewX(-22deg); opacity: 0; }
+  }
+  @keyframes pp-favorite-unlike {
+    0% { scale: 1.08; opacity: 0.75; }
+    45% { scale: 0.8; opacity: 0.9; }
+    100% { scale: 1; opacity: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .preview-favorite[aria-busy="true"] > svg,
+    .preview-badge[data-favorite-anim] > svg,
+    .preview-badge[data-favorite-anim]::after {
+      animation: none;
+    }
   }
 `;
 
@@ -6003,6 +6230,17 @@ function createPreviewSettings(overrides = {}) {
 			defaultValue: false,
 			group: "preview",
 			...overrides.autoFavoriteOnDownload
+		},
+		{
+			key: "longImageAspectRatio",
+			kind: "number",
+			defaultValue: 3,
+			min: MIN_LONG_IMAGE_ASPECT_RATIO,
+			max: 10,
+			section: "advanced",
+			group: "preview",
+			description: "longImageAspectRatioDesc",
+			...overrides.longImageAspectRatio
 		}
 	];
 }
@@ -6012,6 +6250,10 @@ function getDecodedCacheCapacity(preloadCount) {
 }
 /** 进度环最晚在按住这么久后出现，较长按时间时按一半时长提前显示。 */
 const pressRevealLimit = 200;
+const defaultFavoriteIcon = {
+	active: favoriteActiveIcon,
+	inactive: favoriteInactiveIcon
+};
 function createPreviewEngine(host, adapter, i18n, options) {
 	addShadowStyle(host.root, previewStyle);
 	const doc = host.root.ownerDocument;
@@ -6055,19 +6297,15 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	progress.hidden = true;
 	const header = layer("preview-header");
 	const meta = layer("preview-meta");
-	const enterFullscreen = doc.createElement("button");
-	enterFullscreen.type = "button";
-	enterFullscreen.className = "preview-badge";
-	enterFullscreen.innerHTML = fullscreenIcon;
+	const fullscreenToggle = doc.createElement("button");
+	fullscreenToggle.type = "button";
+	fullscreenToggle.className = "preview-badge";
+	fullscreenToggle.innerHTML = fullscreenIcon;
 	const pageNumber = doc.createElement("span");
 	const counter = button(pageIcon, pageNumber);
 	const downloadText = doc.createElement("span");
 	const download = button(downloadIcon, downloadText);
-	const exitFullscreen = doc.createElement("button");
-	exitFullscreen.type = "button";
-	exitFullscreen.className = "preview-badge";
-	exitFullscreen.innerHTML = exitFullscreenIcon;
-	header.append(meta, enterFullscreen, counter, download);
+	header.append(meta, fullscreenToggle, counter, download);
 	panel.append(stage, custom, loading, header, progress);
 	const press = layer("preview-press-ring");
 	press.innerHTML = `<svg viewBox="0 0 32 32" aria-hidden="true">
@@ -6102,6 +6340,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	let modifier = false;
 	let pinned = false;
 	let fullscreen = false;
+	let longImage = false;
 	let suppressClick = false;
 	let displayed;
 	let imageLoading = false;
@@ -6121,16 +6360,33 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		applied[name] = value;
 		panel.style.setProperty(name, value);
 	}
+	function getLongImageAspectRatio() {
+		const raw = options.settings().longImageAspectRatio;
+		return typeof raw === "number" && Number.isFinite(raw) ? Math.max(MIN_LONG_IMAGE_ASPECT_RATIO, raw) : 3;
+	}
+	function setLongImage(next) {
+		if (longImage === next) return;
+		longImage = next;
+		panel.dataset.longImage = String(next);
+		if (!next) stage.scrollTop = 0;
+	}
+	function scrollLongImage(deltaY) {
+		if (!deltaY) return;
+		const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
+		stage.scrollTop = Math.max(0, Math.min(maxScroll, stage.scrollTop + deltaY));
+	}
 	function position() {
+		const minAspectRatio = !disposeMedia && custom.hidden ? getLongImageAspectRatio() : Number.POSITIVE_INFINITY;
 		if (fullscreen) {
 			applyLayout("left", "");
 			applyLayout("top", "");
 			applyLayout("width", "");
 			applyLayout("height", "");
-			if (width && height && viewportWidth > 0 && viewportHeight > 0) {
-				const scale = Math.min(viewportWidth / width, viewportHeight / height);
-				panel.style.setProperty("--fullscreen-w", Math.max(1, Math.round(width * scale)) + "px");
-				panel.style.setProperty("--fullscreen-h", Math.max(1, Math.round(height * scale)) + "px");
+			const size = calculateFullscreenSize(width, height, viewportWidth, viewportHeight, minAspectRatio);
+			setLongImage(Boolean(size?.longImage));
+			if (size) {
+				panel.style.setProperty("--fullscreen-w", size.width + "px");
+				panel.style.setProperty("--fullscreen-h", size.height + "px");
 			} else {
 				panel.style.setProperty("--fullscreen-w", "");
 				panel.style.setProperty("--fullscreen-h", "");
@@ -6140,6 +6396,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		panel.style.setProperty("--fullscreen-w", "");
 		panel.style.setProperty("--fullscreen-h", "");
 		if (!width || !height) {
+			setLongImage(false);
 			const bounds = calculateLoadingPosition(originX, originY, viewportWidth, viewportHeight, hintWidth, hintHeight);
 			applyLayout("left", bounds.left + "px");
 			applyLayout("top", bounds.top + "px");
@@ -6147,7 +6404,8 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			applyLayout("height", "");
 			return;
 		}
-		const bounds = calculatePosition(originX, originY, width, height, viewportWidth, viewportHeight);
+		const bounds = calculatePreviewLayout(originX, originY, width, height, viewportWidth, viewportHeight, minAspectRatio);
+		setLongImage(bounds.longImage);
 		applyLayout("left", bounds.left + "px");
 		applyLayout("top", bounds.top + "px");
 		applyLayout("width", bounds.width + "px");
@@ -6305,16 +6563,22 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		meta.replaceChildren();
 		pinned = false;
 		fullscreen = false;
+		setLongImage(false);
+		stage.scrollTop = 0;
 		panel.classList.toggle("fullscreen", false);
 		panel.style.setProperty("--fullscreen-w", "");
 		panel.style.setProperty("--fullscreen-h", "");
-		enterFullscreen.hidden = false;
-		exitFullscreen.remove();
+		updateFullscreenButton();
 		width = height = 0;
 		hintWidth = hintHeight = 1;
 		header.hidden = true;
 		panel.hidden = true;
 		updateInteractive();
+	}
+	function updateFullscreenButton() {
+		const icon = fullscreen ? exitFullscreenIcon : fullscreenIcon;
+		if (fullscreenToggle.innerHTML !== icon) fullscreenToggle.innerHTML = icon;
+		labelButton(fullscreenToggle, i18n.t(fullscreen ? "exitFullscreen" : "fullscreen"));
 	}
 	function updateInteractive() {
 		panel.classList.toggle("interactive", modifier || pinned || fullscreen);
@@ -6326,14 +6590,9 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			resetHold();
 			pinned = true;
 		}
+		stage.scrollTop = 0;
 		panel.classList.toggle("fullscreen", fullscreen);
-		if (fullscreen) {
-			enterFullscreen.hidden = true;
-			header.append(exitFullscreen);
-		} else {
-			enterFullscreen.hidden = false;
-			exitFullscreen.remove();
-		}
+		updateFullscreenButton();
 		updateInteractive();
 		position();
 	}
@@ -6360,9 +6619,12 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		const currentSettings = options.settings();
 		if (data?.favorite && currentSettings.showFavoriteCount) {
 			const favorite = data.favorite;
-			const icon = options.favoriteIcon ? favorite.favorited ? options.favoriteIcon.active : options.favoriteIcon.inactive : void 0;
-			const text = icon ? String(favorite.count) : (favorite.favorited ? "❤️ " : "❤ ") + favorite.count;
+			const favoriteIcon = options.favoriteIcon ?? defaultFavoriteIcon;
+			const icon = favorite.favorited ? favoriteIcon.active : favoriteIcon.inactive;
+			const text = String(favorite.count);
 			const label = i18n.t("favorite") + " " + favorite.count;
+			const anim = session?.favoriteAnim;
+			if (session) session.favoriteAnim = void 0;
 			const background = favorite.background ?? getFavoriteBadgeColor(favorite.count, currentSettings.favoriteColorTiers);
 			if (adapter.toggleFavorite && session) {
 				const current = session;
@@ -6370,13 +6632,13 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				const control = doc.createElement("button");
 				control.type = "button";
 				control.className = "preview-badge preview-favorite";
-				if (icon) {
-					control.innerHTML = icon;
-					const countEl = doc.createElement("span");
-					countEl.textContent = text;
-					control.append(countEl);
-				} else control.textContent = text;
+				control.innerHTML = icon;
+				const countEl = doc.createElement("span");
+				countEl.textContent = text;
+				control.append(countEl);
 				control.style.background = background;
+				control.dataset.favorited = String(favorite.favorited);
+				if (anim) control.dataset.favoriteAnim = anim;
 				control.title = label;
 				control.setAttribute("aria-label", label);
 				control.setAttribute("aria-pressed", String(favorite.favorited));
@@ -6386,7 +6648,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 					toggleFavorite(current, favorite);
 				});
 				meta.append(control);
-			} else if (icon) {
+			} else {
 				const badge = doc.createElement("span");
 				badge.className = "preview-badge";
 				badge.innerHTML = icon;
@@ -6394,9 +6656,11 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				countEl.textContent = text;
 				badge.append(countEl);
 				badge.style.background = background;
+				badge.dataset.favorited = String(favorite.favorited);
+				if (anim) badge.dataset.favoriteAnim = anim;
 				badge.setAttribute("aria-label", label);
 				meta.append(badge);
-			} else add(text, background, label);
+			}
 		}
 	}
 	async function toggleFavorite(current, favorite) {
@@ -6412,10 +6676,14 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			});
 			if (next) {
 				current.favorite = next;
-				if (session === current && !current.signal.aborted && current.meta) current.meta = {
-					...current.meta,
-					favorite: next
-				};
+				if (session === current && !current.signal.aborted && current.meta) {
+					const prevFavorited = current.meta.favorite?.favorited ?? favorite.favorited;
+					if (next.favorited !== prevFavorited) current.favoriteAnim = next.favorited ? "like" : "unlike";
+					current.meta = {
+						...current.meta,
+						favorite: next
+					};
+				}
 			}
 		} catch {} finally {
 			current.favoritePending = false;
@@ -6444,13 +6712,18 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			});
 			if (next) {
 				current.favorite = next;
-				if (session === current && !current.signal.aborted && current.meta) current.meta = {
-					...current.meta,
-					favorite: next
-				};
-				else if (session && session.gallery.id === galleryId && !session.signal.aborted) {
+				if (session === current && !current.signal.aborted && current.meta) {
+					const prevFavorited = current.meta.favorite?.favorited ?? favorite.favorited;
+					if (next.favorited !== prevFavorited) current.favoriteAnim = next.favorited ? "like" : "unlike";
+					current.meta = {
+						...current.meta,
+						favorite: next
+					};
+				} else if (session && session.gallery.id === galleryId && !session.signal.aborted) {
+					const prevFavorited = session.meta?.favorite?.favorited ?? session.favorite?.favorited;
 					session.favorite = next;
 					if (session.meta) {
+						if (prevFavorited !== void 0 && next.favorited !== prevFavorited) session.favoriteAnim = next.favorited ? "like" : "unlike";
 						session.meta = {
 							...session.meta,
 							favorite: next
@@ -6582,6 +6855,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			}
 			displayed = loaded;
 			stage.replaceChildren(loaded);
+			stage.scrollTop = 0;
 			header.hidden = false;
 			loading.hidden = true;
 			progress.hidden = true;
@@ -6643,8 +6917,10 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			session = opened;
 			adapter.subscribeFavorite?.(gallery.context, current.signal, (favorite) => {
 				if (current.signal.aborted || session !== opened) return;
+				const prevFavorited = opened.meta?.favorite?.favorited;
 				opened.favorite = favorite;
 				if (!opened.meta) return;
+				if (prevFavorited !== void 0 && favorite.favorited !== prevFavorited) opened.favoriteAnim = favorite.favorited ? "like" : "unlike";
 				opened.meta = {
 					...opened.meta,
 					favorite
@@ -6730,7 +7006,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		try {
 			const status = await options.download(file, (record) => {
 				if (signal.aborted || record.status !== "downloading") return;
-				const percent = record.total ? Math.min(100, Math.round(record.loaded / record.total * 100)) : 0;
+				const percent = typeof record.total === "number" && Number.isFinite(record.total) && record.total > 0 ? Math.min(100, Math.max(0, Math.round(record.loaded / record.total * 100))) : 0;
 				download.style.setProperty("background-size", percent + "% 100%");
 			}, current.signal, current.gallery.context);
 			if (signal.aborted) return;
@@ -6749,9 +7025,8 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		startDownload();
 	});
 	retry.addEventListener("click", showPage);
-	enterFullscreen.addEventListener("click", () => setFullscreen(true));
+	fullscreenToggle.addEventListener("click", () => setFullscreen(!fullscreen));
 	counter.addEventListener("click", () => turn(1));
-	exitFullscreen.addEventListener("click", () => setFullscreen(false));
 	stage.addEventListener("click", (event) => {
 		if (event.target === stage.firstElementChild) turn(1);
 		else if (fullscreen && event.target === stage) dismiss();
@@ -6831,6 +7106,20 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			return;
 		}
 		if (!pinned && !event.ctrlKey && !event.metaKey) return;
+		if (longImage) {
+			const step = Math.max(80, Math.round((stage.clientHeight || 400) * .2));
+			if (event.key === "ArrowUp") scrollLongImage(-step);
+			else if (event.key === "ArrowDown") scrollLongImage(step);
+			else if (event.key === "PageUp") scrollLongImage(-Math.round((stage.clientHeight || 400) * .85));
+			else if (event.key === "PageDown") scrollLongImage(Math.round((stage.clientHeight || 400) * .85));
+			else if (event.key === "Home") stage.scrollTop = 0;
+			else if (event.key === "End") stage.scrollTop = Math.max(0, stage.scrollHeight - stage.clientHeight);
+			else if (event.key === "ArrowRight") turn(1);
+			else if (event.key === "ArrowLeft") turn(-1);
+			else return;
+			event.preventDefault();
+			return;
+		}
 		if (event.key === "ArrowUp" || event.key === "ArrowRight") turn(1);
 		else if (event.key === "ArrowDown" || event.key === "ArrowLeft") turn(-1);
 		else return;
@@ -6842,6 +7131,10 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	doc.addEventListener("wheel", (event) => {
 		if (panel.hidden || !pinned && !event.ctrlKey && !event.metaKey) return;
 		event.preventDefault();
+		if (longImage) {
+			scrollLongImage(event.deltaMode === 1 ? event.deltaY * 40 : event.deltaMode === 2 ? event.deltaY * (stage.clientHeight || 400) : event.deltaY);
+			return;
+		}
 		if (event.deltaY) turn(Math.sign(event.deltaY));
 	}, {
 		capture: true,
@@ -6858,9 +7151,8 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	});
 	function translate() {
 		labelButton(counter, i18n.t("next"));
-		labelButton(enterFullscreen, i18n.t("fullscreen"));
+		updateFullscreenButton();
 		labelButton(download, i18n.t("downloadTooltip"));
-		labelButton(exitFullscreen, i18n.t("exitFullscreen"));
 		spinner.setAttribute("aria-label", i18n.t("loading"));
 		progress.setAttribute("aria-label", i18n.t("loading"));
 		labelButton(retry, i18n.t("retry"));
@@ -6881,6 +7173,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		}
 		lastHoverDelay = currentSettings.hoverDelay;
 		updateMeta();
+		if (!panel.hidden) position();
 	});
 	translate();
 	return {
@@ -6920,7 +7213,7 @@ let IllustSortType = /* @__PURE__ */ function(IllustSortType) {
 }({});
 
 // src/adapters/settings-schema.ts
-const [enablePreviewField, hoverDelayField, holdDelayField, overlayDelayField, downloadNoticeField, showFavoriteCountField, favoriteColorTiersField, autoFavoriteOnDownloadField] = createPreviewSettings({
+const [enablePreviewField, hoverDelayField, holdDelayField, overlayDelayField, downloadNoticeField, showFavoriteCountField, favoriteColorTiersField, autoFavoriteOnDownloadField, longImageAspectRatioField] = createPreviewSettings({
 	enablePreview: {
 		label: "settings_field_enablePreview_label",
 		description: "settings_field_enablePreview_desc",
@@ -7057,7 +7350,8 @@ const previewSettingsFields = [
 	downloadNoticeField,
 	showFavoriteCountField,
 	favoriteColorTiersField,
-	autoFavoriteOnDownloadField
+	autoFavoriteOnDownloadField,
+	longImageAspectRatioField
 ];
 const sortSettingsFields = [
 	{
@@ -7742,7 +8036,7 @@ const createPendingPromiseCache = () => {
 
 // src/constants/index.ts
 /** 版本号，发生改变时将会弹窗 */
-const g_version = "2026.1209.0";
+const g_version = "2026.1211.0";
 /** 默认设置 */
 const g_defaultSettings = pixivSettingsSchema.defaults;
 /** 加载中占位图片 */
@@ -12892,7 +13186,7 @@ const initializeDom = () => {
 			if (next.enableLocalTags) loadLocalTags();
 			else unloadLocalTags();
 		});
-		if (getStoredVersion() !== "2026.1209.0") showUpgradeNotice(host, pixivI18n, g_version, () => setStoredVersion(g_version));
+		if (getStoredVersion() !== "2026.1211.0") showUpgradeNotice(host, pixivI18n, g_version, () => setStoredVersion(g_version));
 		let cancelDeletedArtworkProbe;
 		const refreshDeletedArtworkLinks = () => {
 			cancelDeletedArtworkProbe?.();

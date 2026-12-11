@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [2026.1211.0] - 2026-12-11
+
 ### 修复
 
 - 修复 `apps/x/src/likes.ts` 中 `mediaStatusPath` 正则表达式的拼写错误，使缺少 `<time>` 链接时能够准确排除图片/视频媒体状态链接以解析推文 ID。
@@ -76,7 +78,8 @@
 - 当 X 原生点赞状态相较于从预览点赞/取消点赞前观测到的状态发生变化时（包括无新时间线响应时的变化），优先采纳原生状态。
 - 下载与重试时沿用预览所使用的同一组原图 URL 候选列表，保留成功 URL 的文件名，并在候选返回非图片响应体时继续尝试下一个候选。
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1209.0...master
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1211.0...master
+[2026.1211.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1209.0...v2026.1211.0
 [2026.1209.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1207.0...v2026.1209.0
 [2026.1207.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1206.0...v2026.1207.0
 [2026.1206.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1204.0...v2026.1206.0

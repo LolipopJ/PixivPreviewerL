@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [2026.1211.0] - 2026-12-11
+
 ### 新增
 
 - 在 `createPreviewEngine` 中优化竖长图预览体验：以高宽比达到阈值且高度超出可用视口判定长图，三态采用统一的定宽滚动容器（悬浮态顶部清晰展示并附底部渐隐提示；锁定态与全屏态支持滚轮和 `↑`/`↓` 纵向滚动且到边界停住，翻页交由 `←`/`→` 或点击；全屏按视口宽度分档居中展示：`>= 1024px` 取 `min(原图宽, 0.4 * 视口宽)`、`>= 768px` 取 `0.6 * 视口宽`、`>= 640px` 取 `0.8 * 视口宽`、`< 640px` 取 `视口宽`），并在高级设置中新增 `longImageAspectRatio` 阈值配置（默认 `3.0`，下限 `2.5`，支持全部 8 种语言）。
@@ -60,7 +62,8 @@
 
 - 提供跨 Pixiv、X 与微博共用的 Shadow DOM 宿主、浮动 Dock、悬浮预览引擎（支持单手模式、顶部进度条、尺寸预占位、失败重试与自定义媒体操作）、跨标签页下载管理器（5 并发、缩略图、取消与重试）、设置存储与面板、8 语种本地化、按需隐藏已收藏过滤器以及网络/浏览器工具函数。
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1209.0...master
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1211.0...master
+[2026.1211.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1209.0...v2026.1211.0
 [2026.1209.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1207.0...v2026.1209.0
 [2026.1207.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1206.0...v2026.1207.0
 [2026.1206.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1204.0...v2026.1206.0
