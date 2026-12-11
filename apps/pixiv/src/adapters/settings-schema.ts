@@ -16,6 +16,7 @@ const [
   showFavoriteCountField,
   favoriteColorTiersField,
   autoFavoriteOnDownloadField,
+  longImageAspectRatioField,
 ] = createPreviewSettings({
   enablePreview: {
     label: "settings_field_enablePreview_label",
@@ -128,6 +129,7 @@ export const previewSettingsFields = [
   showFavoriteCountField,
   favoriteColorTiersField,
   autoFavoriteOnDownloadField,
+  longImageAspectRatioField,
 ] as const satisfies readonly SettingField[];
 
 export const sortSettingsFields = [

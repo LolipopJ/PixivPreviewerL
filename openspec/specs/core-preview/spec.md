@@ -133,3 +133,38 @@
 #### Scenario: Reject on error payload, rollback, timeout, or abort
 - **WHEN** 代理点击后拦截到的响应包含错误或未确认、原生按钮未按预期响应或回滚至点击前状态、超过超时上限或 `AbortSignal` 被中止
 - **THEN** 函数 SHALL 立即清理全部监听与定时器并以错误拒绝，不得将失败操作报告为成功
+
+### Requirement: Responsive viewport breakpoints aligned with Tailwind CSS
+底座与各平台在需要基于视口宽度进行离散分档布局时 SHALL 统一采用与 Tailwind CSS 一致的移动优先（`min-width`）视口断点体系：基础档 `< 640px`、`sm >= 640px`、`md >= 768px`、`lg >= 1024px`、`xl >= 1280px`、`2xl >= 1536px`，避免在不同模块中各自引入零散的自定义像素阈值。不需要离散分档的浮层与面板 MAY 继续使用基于 `min()` / `calc(100vw - margin)` 的连续流式约束。
+
+#### Scenario: Reuse canonical Tailwind CSS viewport breakpoints
+- **WHEN** 预览引擎或共用 UI 组件需要按不同视口宽度切换展示比例或布局形态
+- **THEN** 对应断点阈值 SHALL 从 `640px`（`sm`）、`768px`（`md`）、`1024px`（`lg`）、`1280px`（`xl`）、`1536px`（`2xl`）中选取并按 `viewportWidth >= breakpoint` 语义匹配
+
+#### Scenario: Keep fluid sizing for panels without discrete breakpoints
+- **WHEN** 设置面板、下载面板或弹窗仅需防止超出窄屏视口
+- **THEN** 组件 SHALL 继续使用连续的 `min()` / `calc()` 视口约束与边距钳制，无需强行套用离散断点
+
+### Requirement: Fullscreen large-image preview and vertical long-image scrollable viewing
+预览引擎 SHALL 提供全屏大图预览模式：用户点击右上角全屏按钮，或在按住 `Ctrl`/`Meta` 键或处于单手固定模式时按 `Shift` 键，即可切换至覆盖全视口、纯黑不透明背景（`#000`）的全屏视图并在进入时自动锁定；再次按 `Shift`、点击退出全屏按钮、按 `Escape` 或点击黑色留白背景可退出。针对静态图片，当同时满足 `naturalHeight / naturalWidth >= longImageAspectRatio` 且按可读宽度渲染后的高度超出当前可用视口高度时，引擎 SHALL 进入竖长图阅读模式，并在悬浮态、锁定态与全屏态共用定宽滚动容器模型（不放大超出 `100%` 原图宽度，也不影响 Ugoira 或 Live Photo 等自定义媒体）：
+- **悬浮态（未锁定）**：预览框按 `min(原图宽, 可用侧栏宽)` 与可用高度顶部对齐展示图片最上方区域（`scrollTop = 0`），并在底部叠加轻量渐隐遮罩提示下方仍有内容。
+- **锁定态（非全屏）**：保持与悬浮态一致的窗口尺寸且开启容器内纵向滚动（`overflow-y: auto; overscroll-behavior: contain;`），顶部操作栏固定在预览框顶部。
+- **全屏态**：图片水平居中、顶部对齐按原比例自然展开并整屏纵向滚动，最大显示宽度按 Tailwind CSS 断点分档：`lg`（`>= 1024px`）取 `min(原图宽, 0.4 * 视口宽)`、`md`（`>= 768px`）取 `min(原图宽, 0.6 * 视口宽)`、`sm`（`>= 640px`）取 `min(原图宽, 0.8 * 视口宽)`、基础档（`< 640px`）取 `min(原图宽, 视口宽)`。
+- **交互优先级**：竖长图处于锁定或全屏态时，鼠标滚轮与 `ArrowUp`/`ArrowDown`/`PageUp`/`PageDown`/`Home`/`End` SHALL 专责容器内纵向滚动并在顶部/底部边界停住，阻止宿主页面滚动或浏览器缩放且 SHALL NOT 自动翻页；`ArrowLeft`/`ArrowRight`、点击图片与点击右上角页码计数器 SHALL 继续执行多图翻页，并在切页、切换全屏或关闭预览时重置 `scrollTop = 0`。非长图 SHALL 保持原有等比缩放与滚轮/方向键翻页行为不变。
+- **高级设置项**：`createPreviewSettings` SHALL 在折叠的 `advanced` 分区提供 `longImageAspectRatio` 数值配置（默认 `3.0`，最小值 `2.5`），修改保存后对当前已打开的预览即时生效。
+
+#### Scenario: Clear top preview for vertical long image without affecting normal portraits
+- **WHEN** 用户悬停在一张高宽比达到阈值且高度超出视口的竖长图上（如 `800x4000`），以及悬停在普通竖图（如 9:16、9:21）或 1:1 可完整放进视口的细长小图上
+- **THEN** 竖长图 SHALL 按可读宽度顶部对齐展示并显示底部渐隐提示；普通竖图与未超出视口高度的小图 SHALL 保持原有整图等比缩放布局
+
+#### Scenario: Responsive fullscreen width follows Tailwind CSS breakpoints
+- **WHEN** 竖长图进入全屏大图预览且视口宽度分别处于 `>= 1024px`（`lg`）、`768px–1023px`（`md`）、`640px–767px`（`sm`）与 `< 640px`
+- **THEN** 图片显示宽度 SHALL 分别受限于 `min(原图宽, 0.4 * 视口宽)`、`min(原图宽, 0.6 * 视口宽)`、`min(原图宽, 0.8 * 视口宽)` 与 `min(原图宽, 视口宽)` 并水平居中展示，且 SHALL NOT 放大超过原图宽度
+
+#### Scenario: Vertical scroll and gallery pagination coexist on long images
+- **WHEN** 用户在锁定或全屏态下浏览多图画廊中的竖长图，先后使用滚轮、`ArrowDown`/`ArrowUp` 滚动至底部边界，再按 `ArrowRight` 切换至下一张非长图
+- **THEN** 滚轮与上下键 SHALL 仅在长图内纵向滚动并在边界停住而不误翻页；`ArrowRight` SHALL 切换至下一页并重置 `scrollTop = 0`，进入非长图后滚轮 SHALL 恢复原有翻页行为
+
+#### Scenario: Configure long-image aspect ratio in collapsed advanced settings
+- **WHEN** 用户在配置面板展开「高级设置」并将 `longImageAspectRatio` 调整为 `2.5`（或尝试输入小于 `2.5` 的值）
+- **THEN** 输入小于 `2.5` 时 SHALL 触发最小值校验错误并拒绝保存；保存合法值后预览引擎 SHALL 按新阈值重新判定长图并即时刷新布局

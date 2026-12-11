@@ -21,6 +21,9 @@ export default {
   favoriteColorThreshold: "しきい値（≤）",
   favoriteColorPicker: "バッジの色",
   autoFavoriteOnDownload: "オリジナル保存時に自動でお気に入り",
+  longImageAspectRatio: "縦長画像の縦横比しきい値",
+  longImageAspectRatioDesc:
+    "高さ/幅がこの値以上で画面より縦に長い画像は、上部から見やすく表示し縦スクロールで閲覧します。",
   tags: "タグ",
   hideFavorited: "お気に入りを非表示",
   downloads: "ダウンロード",

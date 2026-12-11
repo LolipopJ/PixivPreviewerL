@@ -21,6 +21,9 @@ export default {
   favoriteColorThreshold: "閾值（≤）",
   favoriteColorPicker: "徽章顏色",
   autoFavoriteOnDownload: "下載原圖時自動收藏",
+  longImageAspectRatio: "長圖高寬比閾值",
+  longImageAspectRatioDesc:
+    "高寬比達到或超過此值且高度超出視窗的直圖，將啟用頂部清晰預覽與縱向捲動瀏覽。",
   tags: "標籤",
   hideFavorited: "隱藏已收藏",
   downloads: "下載",

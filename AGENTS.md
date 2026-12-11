@@ -39,6 +39,7 @@ Run the relevant lint checks on touched files. Build any userscript with `pnpm -
 - Use per-record download keys and browser locks for shared downloads. Keep GM writes idempotent. The X interceptor observes timeline JSON in memory, leaving page request results intact.
 - Prefer stable platform selectors. Handle missing or changed markup using the app’s logger.
 - Follow Conventional Commits and use `release v<version>` for release commits.
+- After coding tasks, use the `caveman-commit` skill to suggest an English Conventional Commit message. Stage or commit only when explicitly requested.
 
 ### Pixiv
 

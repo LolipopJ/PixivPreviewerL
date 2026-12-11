@@ -28,19 +28,29 @@ import {
   getFavoriteBadgeColor,
 } from "#preview-favorite-color";
 import {
+  calculateFullscreenSize,
   calculateLoadingPosition,
   calculatePosition,
+  calculatePreviewLayout,
+  DEFAULT_LONG_IMAGE_ASPECT_RATIO,
+  isLongImage,
+  MIN_LONG_IMAGE_ASPECT_RATIO,
   readTargetImageSize,
 } from "#preview-layout";
 import { previewStyle } from "#preview-styles";
 
 export {
+  calculateFullscreenSize,
   calculateLoadingPosition,
   calculatePosition,
+  calculatePreviewLayout,
   DEFAULT_FAVORITE_COLOR_CONFIG,
+  DEFAULT_LONG_IMAGE_ASPECT_RATIO,
   type FavoriteColorConfig,
   type FavoriteColorTier,
   getFavoriteBadgeColor,
+  isLongImage,
+  MIN_LONG_IMAGE_ASPECT_RATIO,
 };
 
 type NumericOverride = {
@@ -77,6 +87,7 @@ export interface PreviewSettingsOverrides {
   showFavoriteCount?: BooleanOverride;
   favoriteColorTiers?: ColorTiersOverride;
   autoFavoriteOnDownload?: BooleanOverride;
+  longImageAspectRatio?: NumericOverride;
 }
 
 export function createPreviewSettings(
@@ -153,6 +164,17 @@ export function createPreviewSettings(
       group: "preview",
       ...overrides.autoFavoriteOnDownload,
     },
+    {
+      key: "longImageAspectRatio",
+      kind: "number",
+      defaultValue: DEFAULT_LONG_IMAGE_ASPECT_RATIO,
+      min: MIN_LONG_IMAGE_ASPECT_RATIO,
+      max: 10,
+      section: "advanced",
+      group: "preview",
+      description: "longImageAspectRatioDesc",
+      ...overrides.longImageAspectRatio,
+    },
   ] as const satisfies readonly SettingField[];
 }
 
@@ -171,6 +193,7 @@ interface PreviewSettings {
   showFavoriteCount: boolean;
   favoriteColorTiers?: FavoriteColorConfig;
   autoFavoriteOnDownload?: boolean;
+  longImageAspectRatio?: number;
 }
 
 export interface PreviewGalleryItem {
@@ -414,6 +437,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   let modifier = false;
   let pinned = false;
   let fullscreen = false;
+  let longImage = false;
   let suppressClick = false;
   let displayed: HTMLImageElement | undefined;
   let imageLoading = false;
@@ -430,22 +454,50 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     panel.style.setProperty(name, value);
   }
 
+  function getLongImageAspectRatio() {
+    const raw = options.settings().longImageAspectRatio;
+    return typeof raw === "number" && Number.isFinite(raw)
+      ? Math.max(MIN_LONG_IMAGE_ASPECT_RATIO, raw)
+      : DEFAULT_LONG_IMAGE_ASPECT_RATIO;
+  }
+
+  function setLongImage(next: boolean) {
+    if (longImage === next) return;
+    longImage = next;
+    panel.dataset.longImage = String(next);
+    if (!next) stage.scrollTop = 0;
+  }
+
+  function scrollLongImage(deltaY: number) {
+    if (!deltaY) return;
+    const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
+    stage.scrollTop = Math.max(
+      0,
+      Math.min(maxScroll, stage.scrollTop + deltaY)
+    );
+  }
+
   function position() {
+    const allowLongImage = !disposeMedia && custom.hidden;
+    const minAspectRatio = allowLongImage
+      ? getLongImageAspectRatio()
+      : Number.POSITIVE_INFINITY;
     if (fullscreen) {
       applyLayout("left", "");
       applyLayout("top", "");
       applyLayout("width", "");
       applyLayout("height", "");
-      if (width && height && viewportWidth > 0 && viewportHeight > 0) {
-        const scale = Math.min(viewportWidth / width, viewportHeight / height);
-        panel.style.setProperty(
-          "--fullscreen-w",
-          Math.max(1, Math.round(width * scale)) + "px"
-        );
-        panel.style.setProperty(
-          "--fullscreen-h",
-          Math.max(1, Math.round(height * scale)) + "px"
-        );
+      const size = calculateFullscreenSize(
+        width,
+        height,
+        viewportWidth,
+        viewportHeight,
+        minAspectRatio
+      );
+      setLongImage(Boolean(size?.longImage));
+      if (size) {
+        panel.style.setProperty("--fullscreen-w", size.width + "px");
+        panel.style.setProperty("--fullscreen-h", size.height + "px");
       } else {
         panel.style.setProperty("--fullscreen-w", "");
         panel.style.setProperty("--fullscreen-h", "");
@@ -455,6 +507,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     panel.style.setProperty("--fullscreen-w", "");
     panel.style.setProperty("--fullscreen-h", "");
     if (!width || !height) {
+      setLongImage(false);
       const bounds = calculateLoadingPosition(
         originX,
         originY,
@@ -469,14 +522,16 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       applyLayout("height", "");
       return;
     }
-    const bounds = calculatePosition(
+    const bounds = calculatePreviewLayout(
       originX,
       originY,
       width,
       height,
       viewportWidth,
-      viewportHeight
+      viewportHeight,
+      minAspectRatio
     );
+    setLongImage(bounds.longImage);
     applyLayout("left", bounds.left + "px");
     applyLayout("top", bounds.top + "px");
     applyLayout("width", bounds.width + "px");
@@ -672,6 +727,8 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     meta.replaceChildren();
     pinned = false;
     fullscreen = false;
+    setLongImage(false);
+    stage.scrollTop = 0;
     panel.classList.toggle("fullscreen", false);
     panel.style.setProperty("--fullscreen-w", "");
     panel.style.setProperty("--fullscreen-h", "");
@@ -703,6 +760,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       resetHold();
       pinned = true;
     }
+    stage.scrollTop = 0;
     panel.classList.toggle("fullscreen", fullscreen);
     updateFullscreenButton();
     updateInteractive();
@@ -1048,6 +1106,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       }
       displayed = loaded;
       stage.replaceChildren(loaded);
+      stage.scrollTop = 0;
       header.hidden = false;
       loading.hidden = true;
       progress.hidden = true;
@@ -1443,6 +1502,23 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       return;
     }
     if (!pinned && !event.ctrlKey && !event.metaKey) return;
+    if (longImage) {
+      const step = Math.max(80, Math.round((stage.clientHeight || 400) * 0.2));
+      if (event.key === "ArrowUp") scrollLongImage(-step);
+      else if (event.key === "ArrowDown") scrollLongImage(step);
+      else if (event.key === "PageUp")
+        scrollLongImage(-Math.round((stage.clientHeight || 400) * 0.85));
+      else if (event.key === "PageDown")
+        scrollLongImage(Math.round((stage.clientHeight || 400) * 0.85));
+      else if (event.key === "Home") stage.scrollTop = 0;
+      else if (event.key === "End")
+        stage.scrollTop = Math.max(0, stage.scrollHeight - stage.clientHeight);
+      else if (event.key === "ArrowRight") turn(1);
+      else if (event.key === "ArrowLeft") turn(-1);
+      else return;
+      event.preventDefault();
+      return;
+    }
     if (event.key === "ArrowUp" || event.key === "ArrowRight") turn(1);
     else if (event.key === "ArrowDown" || event.key === "ArrowLeft") turn(-1);
     else return;
@@ -1457,6 +1533,16 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     (event) => {
       if (panel.hidden || (!pinned && !event.ctrlKey && !event.metaKey)) return;
       event.preventDefault();
+      if (longImage) {
+        const delta =
+          event.deltaMode === 1
+            ? event.deltaY * 40
+            : event.deltaMode === 2
+              ? event.deltaY * (stage.clientHeight || 400)
+              : event.deltaY;
+        scrollLongImage(delta);
+        return;
+      }
       if (event.deltaY) turn(Math.sign(event.deltaY));
     },
     { capture: true, passive: false }
@@ -1496,6 +1582,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     }
     lastHoverDelay = currentSettings.hoverDelay;
     updateMeta();
+    if (!panel.hidden) position();
   });
   translate();
 

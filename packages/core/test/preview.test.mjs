@@ -8,13 +8,16 @@ import {
   fullscreenIcon,
 } from "../src/host/icons.ts";
 import {
+  calculateFullscreenSize,
   calculateLoadingPosition,
   calculatePosition,
+  calculatePreviewLayout,
   createPreviewEngine,
   createPreviewSettings,
   DEFAULT_FAVORITE_COLOR_CONFIG,
   getDecodedCacheCapacity,
   getFavoriteBadgeColor,
+  isLongImage,
 } from "../src/preview/index.ts";
 
 function createPreviewEnv() {
@@ -2631,6 +2634,222 @@ test("download shortcut triggers on Ctrl+D and on D in pinned mode, blocks brows
     ]);
     // Already favorited after first download, so toggleFavorite is not called again.
     assert.equal(toggleCalls, 1);
+  } finally {
+    restore();
+  }
+});
+
+test("isLongImage, calculatePreviewLayout, and calculateFullscreenSize handle vertical long images cleanly", () => {
+  // Normal portraits (9:16, 9:21) and short narrow images do not trigger long-image mode
+  assert.equal(isLongImage(1080, 1920, 800, 3), false);
+  assert.equal(isLongImage(1080, 2400, 800, 3), false);
+  assert.equal(isLongImage(100, 400, 800, 3), false);
+  assert.equal(isLongImage(800, 2400, 800, 3), true);
+  assert.equal(isLongImage(800, 2100, 800, 3), false);
+  assert.equal(isLongImage(800, 2100, 800, 2.5), true);
+
+  // Hover preview opens a readable top-aligned viewport without upscaling past naturalWidth
+  const hoverBounds = calculatePreviewLayout(200, 700, 800, 4000, 1280, 800, 3);
+  assert.deepEqual(hoverBounds, {
+    left: 220,
+    top: 0,
+    width: 800,
+    height: 800,
+    longImage: true,
+  });
+
+  // >= 1024px: min(naturalWidth, 0.4 * vw)
+  assert.deepEqual(calculateFullscreenSize(800, 4000, 1280, 800, 3), {
+    width: 512,
+    height: 2560,
+    longImage: true,
+  });
+  assert.deepEqual(calculateFullscreenSize(600, 3000, 1920, 1080, 3), {
+    width: 600,
+    height: 3000,
+    longImage: true,
+  });
+
+  // >= 768px: min(naturalWidth, 0.6 * vw)
+  assert.deepEqual(calculateFullscreenSize(1000, 4000, 800, 1200, 3), {
+    width: 480,
+    height: 1920,
+    longImage: true,
+  });
+
+  // >= 640px: min(naturalWidth, 0.8 * vw)
+  assert.deepEqual(calculateFullscreenSize(1000, 4000, 700, 900, 3), {
+    width: 560,
+    height: 2240,
+    longImage: true,
+  });
+
+  // < 640px: min(naturalWidth, vw)
+  assert.deepEqual(calculateFullscreenSize(1000, 4000, 500, 900, 3), {
+    width: 500,
+    height: 2000,
+    longImage: true,
+  });
+});
+
+test("createPreviewSettings exposes longImageAspectRatio in advanced settings", () => {
+  const fields = createPreviewSettings();
+  const field = fields.find((f) => f.key === "longImageAspectRatio");
+  assert.ok(field);
+  assert.equal(field.kind, "number");
+  assert.equal(field.defaultValue, 3);
+  assert.equal(field.min, 2.5);
+  assert.equal(field.section, "advanced");
+  assert.equal(field.group, "preview");
+});
+
+test("long image preview scrolls vertically on wheel and Up/Down while Left/Right turns pages", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (node) => (node === target ? target : null),
+        getTargetId: () => "long-1",
+        resolveGallery: async () => ({
+          id: "long-1",
+          items: [
+            {
+              originalUrl: "https://example.com/p0.jpg",
+              loadImage: async () =>
+                Object.assign(new FakeElement("img"), {
+                  naturalWidth: 800,
+                  naturalHeight: 4000,
+                }),
+            },
+            {
+              originalUrl: "https://example.com/p1.jpg",
+              loadImage: async () =>
+                Object.assign(new FakeElement("img"), {
+                  naturalWidth: 800,
+                  naturalHeight: 600,
+                }),
+            },
+          ],
+        }),
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          holdDelay: 300,
+          overlayDelay: 150,
+          downloadNoticeMs: 1000,
+          showFavoriteCount: false,
+          longImageAspectRatio: 3,
+        }),
+        subscribeSettings: () => () => {},
+      }
+    );
+
+    const panel = host.root.children[0];
+    const stage = panel.children[0];
+    stage.scrollTop = 0;
+    stage.scrollHeight = 4000;
+    stage.clientHeight = 800;
+    const header = panel.children[3];
+    const counter = header.children[2];
+    const pageNumber = counter.children[0];
+
+    const move = Object.assign(new Event("pointermove"), {
+      pointerType: "mouse",
+      clientX: 200,
+      clientY: 700,
+      ctrlKey: false,
+      metaKey: false,
+    });
+    Object.defineProperty(move, "target", { value: target });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    assert.equal(panel.hidden, false);
+    assert.equal(panel.dataset.longImage, "true");
+    assert.equal(panel.style.getPropertyValue("width"), "800px");
+    assert.equal(panel.style.getPropertyValue("height"), "800px");
+    assert.equal(pageNumber.textContent, "1/2");
+
+    // Pin via Shift fullscreen (1280x800 >= 1024 -> 0.4 * 1280 = 512px)
+    doc.dispatchEvent(
+      Object.assign(new Event("keydown"), {
+        key: "Shift",
+        ctrlKey: true,
+        repeat: false,
+      })
+    );
+    assert.equal(panel.classList.classes.has("fullscreen"), true);
+    assert.equal(panel.dataset.longImage, "true");
+    assert.equal(panel.style.getPropertyValue("--fullscreen-w"), "512px");
+    assert.equal(stage.scrollTop, 0);
+
+    // Wheel scrolls vertically without turning pages, clamping at bounds
+    const wheelDown = Object.assign(new Event("wheel", { cancelable: true }), {
+      deltaY: 500,
+      deltaMode: 0,
+    });
+    doc.dispatchEvent(wheelDown);
+    assert.equal(wheelDown.defaultPrevented, true);
+    assert.equal(stage.scrollTop, 500);
+    assert.equal(pageNumber.textContent, "1/2");
+
+    // ArrowDown / ArrowUp / End scroll without turning pages
+    doc.dispatchEvent(
+      Object.assign(new Event("keydown", { cancelable: true }), {
+        key: "ArrowDown",
+      })
+    );
+    assert.equal(stage.scrollTop, 660);
+    doc.dispatchEvent(
+      Object.assign(new Event("keydown", { cancelable: true }), {
+        key: "ArrowUp",
+      })
+    );
+    assert.equal(stage.scrollTop, 500);
+    doc.dispatchEvent(
+      Object.assign(new Event("keydown", { cancelable: true }), {
+        key: "End",
+      })
+    );
+    assert.equal(stage.scrollTop, 3200);
+    assert.equal(pageNumber.textContent, "1/2");
+
+    // Scrolling further past bottom stops at bottom without turning page
+    doc.dispatchEvent(
+      Object.assign(new Event("wheel", { cancelable: true }), {
+        deltaY: 300,
+        deltaMode: 0,
+      })
+    );
+    assert.equal(stage.scrollTop, 3200);
+    assert.equal(pageNumber.textContent, "1/2");
+
+    // ArrowRight turns to page 2 (non-long image) and resets scrollTop
+    doc.dispatchEvent(
+      Object.assign(new Event("keydown", { cancelable: true }), {
+        key: "ArrowRight",
+      })
+    );
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(pageNumber.textContent, "2/2");
+    assert.equal(panel.dataset.longImage, "false");
+    assert.equal(stage.scrollTop, 0);
+
+    // On non-long page, wheel turns back to page 1 normally
+    doc.dispatchEvent(
+      Object.assign(new Event("wheel", { cancelable: true }), {
+        deltaY: -100,
+        deltaMode: 0,
+      })
+    );
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(pageNumber.textContent, "1/2");
+    assert.equal(panel.dataset.longImage, "true");
   } finally {
     restore();
   }

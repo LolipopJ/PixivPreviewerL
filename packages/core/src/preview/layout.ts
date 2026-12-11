@@ -1,4 +1,34 @@
 export const previewGap = 20;
+export const DEFAULT_LONG_IMAGE_ASPECT_RATIO = 3;
+export const MIN_LONG_IMAGE_ASPECT_RATIO = 2.5;
+const FULLSCREEN_LONG_IMAGE_WIDTH_RATIOS = [
+  { minWidth: 1024, ratio: 0.4 },
+  { minWidth: 768, ratio: 0.6 },
+  { minWidth: 640, ratio: 0.8 },
+] as const;
+
+function getFullscreenLongImageMaxWidth(vw: number) {
+  const tier = FULLSCREEN_LONG_IMAGE_WIDTH_RATIOS.find(
+    ({ minWidth }) => vw >= minWidth
+  );
+  return tier ? Math.round(vw * tier.ratio) : vw;
+}
+
+export function isLongImage(
+  width: number,
+  height: number,
+  availableHeight: number,
+  minAspectRatio = DEFAULT_LONG_IMAGE_ASPECT_RATIO
+) {
+  return (
+    width > 0 &&
+    height > 0 &&
+    availableHeight > 0 &&
+    Number.isFinite(minAspectRatio) &&
+    height / width >= minAspectRatio &&
+    height > availableHeight
+  );
+}
 
 export function readTargetImageSize(target: Element) {
   const image =
@@ -21,7 +51,8 @@ function selectPreviewSide(
   width: number,
   height: number,
   vw: number,
-  vh: number
+  vh: number,
+  longImageAspectRatio?: number
 ) {
   const usableWidth = Math.max(0, vw);
   const usableHeight = Math.max(0, vh);
@@ -39,27 +70,66 @@ function selectPreviewSide(
       height: Math.max(0, vh - y - previewGap),
     },
   ];
-  let best = { side: candidates[0].side, width: 0, height: 0 };
+  let best = {
+    side: candidates[0].side,
+    width: 0,
+    height: 0,
+    longImage: false,
+  };
   for (const candidate of candidates) {
-    const scale = Math.min(candidate.width / width, candidate.height / height);
-    const fitWidth = Math.min(candidate.width, Math.round(width * scale));
-    const fitHeight = Math.min(candidate.height, Math.round(height * scale));
+    let fitWidth: number;
+    let fitHeight: number;
+    let longImage = false;
+    if (
+      longImageAspectRatio !== undefined &&
+      isLongImage(width, height, candidate.height, longImageAspectRatio)
+    ) {
+      fitWidth = Math.min(candidate.width, width);
+      const scaledHeight = Math.round((height * fitWidth) / width);
+      if (scaledHeight > candidate.height) {
+        fitHeight = candidate.height;
+        longImage = fitWidth > 0 && fitHeight > 0;
+      } else {
+        fitHeight = scaledHeight;
+      }
+    } else {
+      const scale = Math.min(
+        candidate.width / width,
+        candidate.height / height
+      );
+      fitWidth = Math.min(candidate.width, Math.round(width * scale));
+      fitHeight = Math.min(candidate.height, Math.round(height * scale));
+    }
     if (fitWidth * fitHeight > best.width * best.height) {
-      best = { side: candidate.side, width: fitWidth, height: fitHeight };
+      best = {
+        side: candidate.side,
+        width: fitWidth,
+        height: fitHeight,
+        longImage,
+      };
     }
   }
   return best;
 }
 
-export function calculatePosition(
+export function calculatePreviewLayout(
   x: number,
   y: number,
   width: number,
   height: number,
   vw: number,
-  vh: number
+  vh: number,
+  longImageAspectRatio = DEFAULT_LONG_IMAGE_ASPECT_RATIO
 ) {
-  const best = selectPreviewSide(x, y, width, height, vw, vh);
+  const best = selectPreviewSide(
+    x,
+    y,
+    width,
+    height,
+    vw,
+    vh,
+    longImageAspectRatio
+  );
 
   const horizontal = best.side === "left" || best.side === "right";
   const left = horizontal
@@ -78,6 +148,59 @@ export function calculatePosition(
     top: Math.max(0, Math.min(top, vh - best.height)),
     width: best.width,
     height: best.height,
+    longImage: best.longImage,
+  };
+}
+
+export function calculatePosition(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  vw: number,
+  vh: number
+) {
+  const {
+    left,
+    top,
+    width: fitWidth,
+    height: fitHeight,
+  } = calculatePreviewLayout(
+    x,
+    y,
+    width,
+    height,
+    vw,
+    vh,
+    Number.POSITIVE_INFINITY
+  );
+  return { left, top, width: fitWidth, height: fitHeight };
+}
+
+export function calculateFullscreenSize(
+  width: number,
+  height: number,
+  vw: number,
+  vh: number,
+  longImageAspectRatio = DEFAULT_LONG_IMAGE_ASPECT_RATIO
+) {
+  if (width <= 0 || height <= 0 || vw <= 0 || vh <= 0) return;
+  if (isLongImage(width, height, vh, longImageAspectRatio)) {
+    const maxWidth = getFullscreenLongImageMaxWidth(vw);
+    const displayWidth = Math.max(1, Math.min(width, maxWidth));
+    const displayHeight = Math.max(
+      1,
+      Math.round((height * displayWidth) / width)
+    );
+    if (displayHeight > vh) {
+      return { width: displayWidth, height: displayHeight, longImage: true };
+    }
+  }
+  const scale = Math.min(vw / width, vh / height);
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+    longImage: false,
   };
 }
 

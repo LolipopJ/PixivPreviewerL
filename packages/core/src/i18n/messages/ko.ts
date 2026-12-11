@@ -21,6 +21,9 @@ export default {
   favoriteColorThreshold: "기준값 (≤)",
   favoriteColorPicker: "배지 색상",
   autoFavoriteOnDownload: "원본 다운로드 시 자동 즐겨찾기",
+  longImageAspectRatio: "긴 이미지 세로 비율 기준",
+  longImageAspectRatioDesc:
+    "세로/가로 비율이 이 값 이상이고 화면보다 긴 이미지는 상단부터 선명하게 표시하며 세로 스크롤로 탐색합니다.",
   tags: "태그",
   hideFavorited: "즐겨찾기 숨기기",
   downloads: "다운로드",

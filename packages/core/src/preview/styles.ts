@@ -47,6 +47,47 @@ export const previewStyle = `
     max-height: 100%;
     border-radius: 0;
   }
+  .hover-preview[data-long-image="true"]:not(.fullscreen) {
+    overflow: hidden;
+  }
+  .hover-preview[data-long-image="true"] .preview-stage {
+    overflow: hidden;
+  }
+  .hover-preview[data-long-image="true"] .preview-stage > img {
+    width: 100%;
+    height: auto;
+    border-radius: 0;
+  }
+  .hover-preview[data-long-image="true"]:not(.interactive):not(.fullscreen)::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 48px;
+    pointer-events: none;
+    background: linear-gradient(to bottom, transparent, rgba(0, 0, 0, 0.55));
+    z-index: 1;
+  }
+  .hover-preview[data-long-image="true"].interactive .preview-stage {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.45) transparent;
+  }
+  .hover-preview[data-long-image="true"].fullscreen .preview-stage {
+    align-items: flex-start;
+    justify-content: center;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .hover-preview[data-long-image="true"].fullscreen .preview-stage > img {
+    width: var(--fullscreen-w, auto);
+    height: auto;
+    max-width: 100%;
+    max-height: none;
+    flex-shrink: 0;
+  }
   .hover-preview.fullscreen .preview-loading[data-overlay="true"] {
     border-radius: 0;
   }

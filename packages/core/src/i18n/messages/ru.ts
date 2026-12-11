@@ -22,6 +22,9 @@ export default {
   favoriteColorPicker: "Цвет значка",
   autoFavoriteOnDownload:
     "Автоматически добавлять в избранное при скачивании оригинала",
+  longImageAspectRatio: "Порог пропорций длинных изображений",
+  longImageAspectRatioDesc:
+    "Изображения с отношением высоты к ширине не ниже этого порога (и выше окна) открываются с чётким верхом и вертикальной прокруткой.",
   tags: "Теги",
   hideFavorited: "Скрыть избранное",
   downloads: "Загрузки",

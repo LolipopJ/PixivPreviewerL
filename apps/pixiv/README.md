@@ -43,6 +43,7 @@ As a moderate Pixiv digital hoarder, Ocrosoft/PixivPreviewer has been a huge pro
   ![Artwork preview with metadata](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/docs/preview-meta.png)
 - **One-handed preview mode.** Long-press the mouse button while a preview window is open to enter one-handed mode—equivalent to holding `Ctrl`/`Command`—keeping the preview open after releasing the mouse. Press `Esc` or click outside the preview window to exit.
 - **Fullscreen preview mode.** While holding `Ctrl`/`Command` or in one-handed mode, press `Shift` or click the button in the top-right corner of the preview window to enter fullscreen viewing mode.
+- **Long-image preview mode.** Tall vertical images open at a readable width from the top while hovering; in one-handed or fullscreen mode, scroll vertically with the mouse wheel or `↑` / `↓` keys and turn pages with `←` / `→` or by clicking the image.
 - **Quick original-image download shortcut.** While the preview window is open, press `Ctrl`/`Command` + `D` to download the original image—or simply press `D` in one-handed mode.
 - **Download history panel for originals and Ugoira GIFs.** Click the "Downloads" button in the bottom-right toolbar to track original-image downloads and Ugoira GIF conversion, and quickly retry downloads interrupted by network drops or closed tabs.
   ![Download history](https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/pixiv/docs/download-record.png)
