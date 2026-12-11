@@ -12,6 +12,7 @@ This file records notable changes to `@previewer/core`, the shared foundation us
 
 ### Fixed
 
+- Normalize non-positive `total` values reported by `GM_xmlhttpRequest` (such as `-1` when `Content-Length` is unavailable) to `null` across `requestBlob`, `createDownloadManager`, `mountDownloadPanel`, and `createPreviewEngine`, showing only the downloaded byte count with a sliding indeterminate progress bar instead of `-N%` and `-1 B`.
 - Replace the default Unicode heart text fallback (`❤` / `❤️`) in `createPreviewEngine` with solid SVG heart icons (`favoriteInactiveIcon` and `favoriteActiveIcon` with a white outline and gloss highlights) so host page font/emoji fallback (such as on X) no longer renders unliked posts as liked.
 
 ## [2026.1209.0] - 2026-12-09

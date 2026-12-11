@@ -76,6 +76,8 @@ test("convertObjectKeysFromSnakeToCamel converts top-level keys", () => {
 });
 
 test("formatBytes formats byte sizes", () => {
+  assert.equal(formatBytes(-1), "0 B");
+  assert.equal(formatBytes(Number.NaN), "0 B");
   assert.equal(formatBytes(512), "512 B");
   assert.equal(formatBytes(1536), "1.5 KB");
   assert.equal(formatBytes(2 * 1024 * 1024), "2.0 MB");

@@ -1266,9 +1266,15 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         file,
         (record) => {
           if (signal.aborted || record.status !== "downloading") return;
-          const percent = record.total
-            ? Math.min(100, Math.round((record.loaded / record.total) * 100))
-            : 0;
+          const percent =
+            typeof record.total === "number" &&
+            Number.isFinite(record.total) &&
+            record.total > 0
+              ? Math.min(
+                  100,
+                  Math.max(0, Math.round((record.loaded / record.total) * 100))
+                )
+              : 0;
           download.style.setProperty("background-size", percent + "% 100%");
         },
         current.signal,

@@ -247,7 +247,12 @@ export function createDownloadManager(options: Options) {
         if (update.loaded !== undefined) {
           if (update.loaded <= record.loaded) return;
           record.loaded = update.loaded;
-          record.total = update.total ?? null;
+          record.total =
+            typeof update.total === "number" &&
+            Number.isFinite(update.total) &&
+            update.total > 0
+              ? update.total
+              : null;
         }
         if (update.progress !== undefined) {
           record.progress = Math.min(

@@ -6,6 +6,7 @@ import {
   createDownloadManager,
   isRetryable,
 } from "../src/downloads/manager.ts";
+import { mountDownloadPanel } from "../src/downloads/panel.ts";
 import {
   createDownloadStore,
   resolveRecordStatus,
@@ -18,6 +19,7 @@ import {
   saveWithTampermonkey,
   TampermonkeyDownloadError,
 } from "../src/downloads/transport.ts";
+import { createI18n } from "../src/i18n/index.ts";
 
 function arrange() {
   const storage = new Map();
@@ -850,4 +852,233 @@ test("download store isolates per-record keys, enforces locks, guards forget, an
   await flush();
   assert.deepEqual(updates, [0, 1]);
   unsubscribe();
+});
+
+test("treats negative or non-positive total from GM_xmlhttpRequest as unknown size", async () => {
+  const { item } = arrange();
+  let progressHandler;
+  let loadHandler;
+  globalThis.GM_xmlhttpRequest = (handlers) => {
+    progressHandler = handlers.onprogress;
+    loadHandler = handlers.onload;
+    return { abort() {} };
+  };
+  const seen = [];
+  const manager = createDownloadManager({
+    namespace: "unknown-total",
+    progressPersistMs: () => 0,
+  });
+  const done = manager.start(item("no-length"), (record) => seen.push(record));
+  await flush();
+
+  progressHandler({ loaded: 1536, total: -1, lengthComputable: true });
+  assert.equal(seen.at(-1)?.loaded, 1536);
+  assert.equal(seen.at(-1)?.total, null);
+
+  progressHandler({ loaded: 2048, total: 0, lengthComputable: true });
+  assert.equal(seen.at(-1)?.loaded, 2048);
+  assert.equal(seen.at(-1)?.total, null);
+
+  const [stored] = await manager.records();
+  assert.equal(stored.loaded, 2048);
+  assert.equal(stored.total, null);
+
+  loadHandler({
+    status: 200,
+    response: new Blob(["image"], { type: "image/png" }),
+  });
+  assert.equal(await done, "completed");
+});
+
+test("download panel shows indeterminate progress bar and downloaded size only when total is missing or negative", async () => {
+  class FakeNode extends EventTarget {
+    constructor(tagName) {
+      super();
+      this.tagName = tagName.toUpperCase();
+      this.children = [];
+      this.parentNode = null;
+      this.attributes = new Map();
+      this.dataset = {};
+      this.style = {};
+      this.hidden = false;
+      this.textContent = "";
+      this.innerHTML = "";
+      this.className = "";
+      this.id = "";
+    }
+    get firstElementChild() {
+      return this.children[0] ?? null;
+    }
+    get nextElementSibling() {
+      if (!this.parentNode) return null;
+      const index = this.parentNode.children.indexOf(this);
+      return index >= 0 ? (this.parentNode.children[index + 1] ?? null) : null;
+    }
+    get isConnected() {
+      return this.parentNode !== null;
+    }
+    append(...nodes) {
+      for (const node of nodes) {
+        node.parentNode = this;
+        this.children.push(node);
+      }
+    }
+    insertBefore(node, ref) {
+      if (node.parentNode) {
+        const idx = node.parentNode.children.indexOf(node);
+        if (idx >= 0) node.parentNode.children.splice(idx, 1);
+      }
+      node.parentNode = this;
+      const refIdx = ref ? this.children.indexOf(ref) : -1;
+      if (refIdx >= 0) this.children.splice(refIdx, 0, node);
+      else this.children.push(node);
+    }
+    remove() {
+      if (!this.parentNode) return;
+      const idx = this.parentNode.children.indexOf(this);
+      if (idx >= 0) this.parentNode.children.splice(idx, 1);
+      this.parentNode = null;
+    }
+    setAttribute(name, value) {
+      this.attributes.set(name, String(value));
+    }
+    getAttribute(name) {
+      return this.attributes.get(name) ?? null;
+    }
+    hasAttribute(name) {
+      return this.attributes.has(name);
+    }
+    removeAttribute(name) {
+      this.attributes.delete(name);
+    }
+    set value(v) {
+      this.attributes.set("value", String(v));
+    }
+    get value() {
+      const raw = this.attributes.get("value");
+      return raw === undefined ? 0 : Number(raw);
+    }
+    getBoundingClientRect() {
+      return {
+        left: 100,
+        top: 100,
+        right: 140,
+        bottom: 140,
+        width: 40,
+        height: 40,
+      };
+    }
+    closest() {
+      return null;
+    }
+    focus() {}
+    querySelector(selector) {
+      const match = (node) => {
+        if (selector.startsWith("#")) return node.id === selector.slice(1);
+        if (selector.startsWith("."))
+          return node.className.split(/\s+/).includes(selector.slice(1));
+        return node.tagName === selector.toUpperCase();
+      };
+      const queue = [...this.children];
+      while (queue.length) {
+        const next = queue.shift();
+        if (match(next)) return next;
+        queue.push(...next.children);
+      }
+      return null;
+    }
+  }
+
+  const win = Object.assign(new EventTarget(), {
+    innerWidth: 1280,
+    innerHeight: 720,
+  });
+  const doc = Object.assign(new EventTarget(), {
+    defaultView: win,
+    createElement: (tag) => new FakeNode(tag),
+    addEventListener: EventTarget.prototype.addEventListener,
+  });
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  globalThis.CSSStyleSheet = class {
+    constructor() {
+      this.css = "";
+    }
+    replaceSync(css) {
+      this.css = css;
+    }
+  };
+  const root = Object.assign(new FakeNode("shadow-root"), {
+    ownerDocument: doc,
+    activeElement: null,
+    adoptedStyleSheets: [],
+  });
+  const dockRoot = Object.assign(new FakeNode("dock-root"), {
+    ownerDocument: doc,
+    adoptedStyleSheets: [],
+  });
+  const toggle = new FakeNode("button");
+  const host = {
+    root,
+    dockRoot,
+    addDockButton: () => toggle,
+  };
+
+  let emitRecords;
+  const manager = {
+    subscribe: (listener) => {
+      emitRecords = listener;
+      return () => {};
+    },
+    isLocal: () => true,
+    cancel: () => {},
+    retry: async () => undefined,
+    remove: async () => 0,
+    removeRecord: async () => 0,
+  };
+  const i18n = createI18n("en", {}, () => "en");
+
+  mountDownloadPanel(host, manager, i18n);
+  toggle.dispatchEvent(new Event("click"));
+
+  const styleText = [
+    ...root.adoptedStyleSheets.map((sheet) => sheet.css),
+    ...root.children
+      .filter((node) => node.tagName === "STYLE")
+      .map((node) => node.textContent),
+  ].join("\n");
+  assert.match(styleText, /progress:indeterminate/);
+  assert.match(styleText, /@keyframes pp-download-indeterminate/);
+
+  const baseRecord = {
+    id: "rec-1",
+    attempt: "a1",
+    url: "https://i.pximg.net/img-original/1_p0.png",
+    filename: "1_p0.png",
+    status: "downloading",
+    createdAt: Date.now(),
+    loaded: 1536,
+    total: -1,
+  };
+
+  emitRecords([baseRecord]);
+  const list = root.querySelector("ul");
+  const row = list.children[0];
+  const status = row.querySelector("small");
+  const progress = row.querySelector("progress");
+
+  assert.equal(progress.hidden, false);
+  assert.equal(progress.hasAttribute("value"), false);
+  assert.equal(status.textContent, "Downloading 1.5 KB");
+
+  emitRecords([{ ...baseRecord, total: null }]);
+  assert.equal(progress.hasAttribute("value"), false);
+  assert.equal(status.textContent, "Downloading 1.5 KB");
+
+  emitRecords([{ ...baseRecord, total: 4096 }]);
+  assert.equal(progress.hasAttribute("value"), true);
+  assert.equal(progress.value, 37);
+  assert.equal(status.textContent, "Downloading 37% · 1.5 KB / 4.0 KB");
 });

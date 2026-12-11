@@ -88,7 +88,38 @@ const panelCss = `
     max-height: 60vh; border-radius: 8px; background: #fff;
     box-shadow: 0 8px 32px #0005; pointer-events: none;
   }
-  #pp-downloads-panel progress { display: block; width: 100%; height: 6px; margin-top: 8px; accent-color: #0096fa; }
+  #pp-downloads-panel progress {
+    display: block; width: 100%; height: 6px; margin-top: 8px;
+    appearance: none; -webkit-appearance: none;
+    border: 0; border-radius: 3px; overflow: hidden;
+    background: var(--pp-download-border); accent-color: #0096fa;
+  }
+  #pp-downloads-panel progress::-webkit-progress-bar {
+    background: transparent; border-radius: 3px;
+  }
+  #pp-downloads-panel progress::-webkit-progress-value {
+    background: #0096fa; border-radius: 3px;
+  }
+  #pp-downloads-panel progress:indeterminate {
+    background-image: linear-gradient(90deg, #0096fa, #0096fa);
+    background-size: 35% 100%;
+    background-repeat: no-repeat;
+    background-position: 0% 0;
+    animation: pp-download-indeterminate 1.2s ease-in-out infinite alternate;
+  }
+  #pp-downloads-panel progress:indeterminate::-webkit-progress-value {
+    background: transparent;
+  }
+  @keyframes pp-download-indeterminate {
+    0% { background-position: 0% 0; }
+    100% { background-position: 100% 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #pp-downloads-panel progress:indeterminate {
+      animation: none;
+      background-position: 50% 0;
+    }
+  }
   #pp-downloads-panel .pp-download-icon {
     display: inline-flex; align-items: center; justify-content: center;
     flex-shrink: 0; width: 32px; height: 32px; padding: 6px; border-radius: 50%;
@@ -348,10 +379,14 @@ export function mountDownloadPanel(
           );
           row.progress.value = percent;
           progressText = `${percent}%`;
-        } else if (record.total) {
+        } else if (
+          typeof record.total === "number" &&
+          Number.isFinite(record.total) &&
+          record.total > 0
+        ) {
           const percent = Math.min(
             100,
-            Math.floor((record.loaded / record.total) * 100)
+            Math.max(0, Math.floor((record.loaded / record.total) * 100))
           );
           row.progress.value = percent;
           progressText = `${percent}% · ${progressText} / ${formatBytes(record.total)}`;

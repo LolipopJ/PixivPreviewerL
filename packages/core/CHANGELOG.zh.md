@@ -12,6 +12,7 @@
 
 ### 修复
 
+- 在 `requestBlob`、`createDownloadManager`、`mountDownloadPanel` 与 `createPreviewEngine` 中将 `GM_xmlhttpRequest` 返回的非正数 `total`（例如响应缺少 `Content-Length` 时返回的 `-1`）统一归一化为 `null`；获取原图大小失败时下载进度仅显示已下载文件大小，并采用左右往复滚动的不确定进度条，避免出现 `-N%` 与 `-1 B`。
 - 将 `createPreviewEngine` 默认的 Unicode 爱心文本回退（`❤` / `❤️`）替换为纯色 SVG 爱心图标（未点赞 `favoriteInactiveIcon` 与带白色外框及光泽高光的已点赞 `favoriteActiveIcon`），修复在 X 等站点因字体/Emoji 回退导致未点赞推文显示为已点赞状态的问题。
 
 ## [2026.1209.0] - 2026-12-09
