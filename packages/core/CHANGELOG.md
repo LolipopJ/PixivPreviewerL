@@ -10,6 +10,7 @@ This file records notable changes to `@previewer/core`, the shared foundation us
 
 ### Added
 
+- Add configurable sensitive content subdirectory routing (`createSensitiveDownloadSettings`, `resolveSensitiveDownloadDirectory`, `normalizeDownloadDirectory`, `isBrowserApiDownloadMode`) with default-off toggle, Browser API download mode enable guard, and customizable `sensitive` / `extreme` relative subdirectories.
 - Optimize vertical long-image previews in `createPreviewEngine` with a unified fixed-width scrollable container across hover, pinned, and fullscreen modes (detecting images with `height / width >= longImageAspectRatio` and `height > availableHeight`; showing a clear top-aligned viewport with a bottom fade on hover, vertical scrolling via wheel and `ArrowUp`/`ArrowDown` without auto-paging at bounds when pinned or fullscreen, and responsive fullscreen width capped at `min(naturalWidth, 0.4 * vw)` at `>= 1024px`, `0.6 * vw` at `>= 768px`, `0.8 * vw` at `>= 640px`, and `vw` below `640px`), plus the `longImageAspectRatio` advanced setting (default `3.0`, minimum `2.5`) localized across all 8 languages.
 - Add favorite/like state transition animations in `createPreviewEngine` (tactile press feedback, pulsing in-flight pending indicator, springy heart pop with a glossy sheen sweep on like, and gentle settle on unlike, respecting `prefers-reduced-motion`).
 

@@ -91,4 +91,18 @@ export default {
   removeDownload: "Supprimer l'entrée pour %1",
   downloadFailed: "Échec du téléchargement : %1",
   downloadNetworkError: "Erreur réseau",
+  separateSensitiveDownloads:
+    "Enregistrer les médias sensibles dans des dossiers séparés",
+  separateSensitiveDownloadsDesc:
+    "Enregistre les médias sensibles et extrêmes dans des sous-dossiers du dossier de téléchargement. Nécessite le mode de téléchargement « API du navigateur » de Tampermonkey.",
+  sensitiveDownloadDirectory: "Dossier des médias sensibles",
+  sensitiveDownloadDirectoryDesc:
+    "Chemin relatif dans le dossier de téléchargement (ex. sensitive ou nsfw). Laissez vide pour « sensitive ».",
+  extremeDownloadDirectory: "Dossier des médias extrêmes",
+  extremeDownloadDirectoryDesc:
+    "Chemin relatif pour les médias R-18G ou violents. Laissez vide pour « extreme ».",
+  errBrowserApiDownloadModeRequired:
+    "Nécessite le mode de téléchargement « API du navigateur » de Tampermonkey. Ouvrez le tableau de bord Tampermonkey → Paramètres → Mode de configuration : Avancé → Téléchargements BETA → Mode de téléchargement : API du navigateur, puis rechargez la page.",
+  errDownloadDirectory:
+    "Saisissez un chemin de dossier relatif valide (sans barre initiale, lettre de lecteur, « .. » ni caractères interdits).",
 };

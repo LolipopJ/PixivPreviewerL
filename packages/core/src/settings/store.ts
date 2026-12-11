@@ -33,8 +33,19 @@ export type SettingField = FieldInfo &
         unit?: string;
         placeholder?: string;
       }
-    | { kind: "boolean"; defaultValue: boolean }
-    | { kind: "text"; defaultValue: string; placeholder?: string }
+    | {
+        kind: "boolean";
+        defaultValue: boolean;
+        beforeEnable?: () => string | undefined;
+      }
+    | {
+        kind: "text";
+        defaultValue: string;
+        placeholder?: string;
+        parse?: (
+          raw: string
+        ) => { ok: true; value: string } | { ok: false; error: string };
+      }
     | {
         kind: "select";
         defaultValue: string;
@@ -177,9 +188,8 @@ function parseField(
       : { ok: false, error: "errOption" };
   }
   if (field.kind === "text") {
-    return typeof value === "string"
-      ? { ok: true, value }
-      : { ok: false, error: "errRequired" };
+    if (typeof value !== "string") return { ok: false, error: "errRequired" };
+    return field.parse ? field.parse(value) : { ok: true, value };
   }
   if (field.kind === "select") {
     const match = field.options.find((option) => option.value === value);
@@ -298,13 +308,31 @@ export function composeSettingsSchema<
         )
       ) as Readonly<Settings<Fields>>;
     },
-    validate(input: Record<string, unknown>) {
+    validate(
+      input: Record<string, unknown>,
+      previous?: Readonly<Settings<Fields>>
+    ) {
       const parsedValues: Values = {};
       let errors: Record<string, string> = {};
       for (const field of fields) {
         const parsedValue = parseField(field, input[field.key], isUnlimited);
-        if (!parsedValue.ok) errors[field.key] = parsedValue.error;
-        else parsedValues[field.key] = parsedValue.value;
+        if (!parsedValue.ok) {
+          errors[field.key] = parsedValue.error;
+          continue;
+        }
+        if (
+          field.kind === "boolean" &&
+          field.beforeEnable &&
+          parsedValue.value === true &&
+          previous?.[field.key as keyof Settings<Fields>] !== true
+        ) {
+          const guardError = field.beforeEnable();
+          if (guardError) {
+            errors[field.key] = guardError;
+            continue;
+          }
+        }
+        parsedValues[field.key] = parsedValue.value;
       }
       const values = parsedValues as Readonly<Settings<Fields>>;
       if (!Object.keys(errors).length && crossValidate)
@@ -410,10 +438,14 @@ export function createSettingsStore<Fields extends readonly SettingField[]>(
       save() {
         const patch = new Map(edits);
         return navigator.locks.request(changed, () => {
-          const result = schema.validate({
-            ...read(),
-            ...Object.fromEntries(patch),
-          });
+          const storedSnapshot = read();
+          const result = schema.validate(
+            {
+              ...storedSnapshot,
+              ...Object.fromEntries(patch),
+            },
+            storedSnapshot
+          );
           if (!result.ok) return result;
           if (patch.size) {
             const stored = Object.fromEntries(

@@ -568,7 +568,30 @@ export function renderSettingFieldRow<Fields extends readonly SettingField[]>({
   if (field.kind !== "color-tiers") {
     const scalarInput = input as HTMLInputElement | HTMLSelectElement;
     const onChange = () => {
-      getSession()?.set(field.key, readControlValue(field, scalarInput, i18n));
+      const nextValue = readControlValue(field, scalarInput, i18n);
+      if (
+        field.kind === "boolean" &&
+        nextValue === true &&
+        field.beforeEnable
+      ) {
+        const guardError = field.beforeEnable();
+        if (guardError) {
+          writeControlValue(field, scalarInput, false);
+          getSession()?.set(field.key, false);
+          entry.errorCode = guardError;
+          error.textContent = formatFieldError(field, guardError, i18n);
+          error.hidden = false;
+          input.setAttribute("aria-invalid", "true");
+          input.setAttribute(
+            "aria-describedby",
+            baseDescribedBy ? baseDescribedBy + " " + error.id : error.id
+          );
+          onClearStatus();
+          syncRowState();
+          return;
+        }
+      }
+      getSession()?.set(field.key, nextValue);
       clearError();
       onClearStatus();
       syncRowState();

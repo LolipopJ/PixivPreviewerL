@@ -33,7 +33,7 @@ X 适配器 SHALL 从推文链接 DOM、React Fiber Redux 状态及内存推文�
 - **THEN** 预览窗口 SHALL 先按该比例渲染尺寸，原图解码完成后再显示图像；翻页时 SHALL 在新图就绪前保持当前图像的比例
 
 ### Requirement: In-memory GraphQL indexing and top-left like metadata
-X 适配器 SHALL 被动解析拦截到的 GraphQL 响应中的推文节点，在带容量上限的内存 LRU 索引中记录推文的 `favorited`（是否已爱心）、`favoriteCount`（爱心数）与媒体列表；悬浮预览时通过异步 `loadMeta` 从内存索引（及 React Fiber 兜底）读取并在左上角展示爱心数与自己爱心状态，且爱心数受配置面板开关控制；点击爱心徽章时，若当前预览推文在页面中存在归属唯一且当前状态与预览一致的原生点赞/取消点赞按钮，适配器 SHALL 优先通过代理点击该原生按钮触发 X 原生点赞流程并等待结果确认，以同步页面原生按钮状态与计数；若原生按钮不存在、节点已脱离文档、归属存在歧义（如引用推文内嵌图片）或当前原生按钮状态与目标操作冲突，适配器 SHALL 拒绝误触原生按钮并安全回退为直接调用 X 的 `FavoriteTweet` 或 `UnfavoriteTweet` 操作，随后更新内存索引与徽章状态。
+X 适配器 SHALL 被动解析拦截到的 GraphQL 响应中的推文节点，在带容量上限的内存 LRU 索引中记录推文的 `favorited`（是否已爱心）、`favoriteCount`（爱心数）、`possibly_sensitive` 标记及媒体列表（含每张媒体的 `sensitive_media_warning` / `ext_sensitive_media_warning` 中的 `adult_content`、`graphic_violence`、`other`）；悬浮预览时通过异步 `loadMeta` 从内存索引（及 React Fiber 兜底）读取并在左上角展示敏感内容徽章与爱心数/自己爱心状态（爱心数受配置面板开关控制）：媒体含 `graphic_violence` 时展示 `EXTREME` 徽章（背景色 `rgb(185, 28, 28)`），含 `adult_content` 时展示 `NSFW` 徽章（背景色 `rgb(255, 64, 96)`），含 `other` 时展示 `SENSITIVE` 徽章（背景色 `rgb(180, 83, 9)`），仅展示优先级最高的一个徽章（`EXTREME` > `NSFW` > `SENSITIVE`），显示在收藏数徽章左侧；仅推文级 `possibly_sensitive` 为真而无上述明确媒体警告时 SHALL NOT 显示敏感徽章；点击爱心徽章时，若当前预览推文在页面中存在归属唯一且当前状态与预览一致的原生点赞/取消点赞按钮，适配器 SHALL 优先通过代理点击该原生按钮触发 X 原生点赞流程并等待结果确认，以同步页面原生按钮状态与计数；若原生按钮不存在、节点已脱离文档、归属存在歧义（如引用推文内嵌图片）或当前原生按钮状态与目标操作冲突，适配器 SHALL 拒绝误触原生按钮并安全回退为直接调用 X 的 `FavoriteTweet` 或 `UnfavoriteTweet` 操作，随后更新内存索引与徽章状态。
 
 #### Scenario: Display like count and self-liked status on preview
 - **WHEN** 用户开启「显示爱心数」并悬停在一张自己已点过爱心的推文图片上
@@ -63,6 +63,14 @@ X 适配器 SHALL 被动解析拦截到的 GraphQL 响应中的推文节点，�
 - **WHEN** 用户在配置面板关闭「显示爱心数」并保存
 - **THEN** 后续悬浮预览左上角 SHALL 不再渲染爱心数徽章，但不影响图片预览本身
 
+#### Scenario: Display classified sensitive badges for media warnings
+- **WHEN** 用户悬停在带有 `adult_content`、`graphic_violence` 或 `other` 媒体敏感警告的推文图片上
+- **THEN** 预览窗口左上角 SHALL 在收藏数左侧仅渲染优先级最高的一个对应彩色背景徽章（例如同时命中 `adult_content` 与 `other` 时仅显示 `NSFW`）
+
+#### Scenario: Hide sensitive badge for possibly_sensitive tweets without media warnings
+- **WHEN** 推文仅标记 `possibly_sensitive: true`，而其媒体未包含 `adult_content`、`graphic_violence` 或 `other` 警告
+- **THEN** 预览窗口左上角 SHALL NOT 显示任何敏感内容徽章
+
 ### Requirement: One-way on-demand hide-liked filtering on X media pages
 X 适配器 SHALL 仅在用户主页照片页（`/<handle>/media`）路由显示右下角过滤按钮；每次用户点击该按钮时，从内存推文索引（并以 React Fiber 状态兜底）核对当前页面渲染的媒体卡片是否已被自己爱心，对命中的卡片 DOM 执行一次单向隐藏，不做自动滚动隐藏监听。
 
@@ -75,11 +83,19 @@ X 适配器 SHALL 仅在用户主页照片页（`/<handle>/media`）路由显示
 - **THEN** 右下角过滤已爱心按钮 SHALL 自动隐藏
 
 ### Requirement: X original downloads and schema-driven settings panel
-`apps/x` SHALL 使用匿名请求模式（`anonymous: true`）通过底座下载引擎下载 `pbs.twimg.com` 原图并配置 30 秒进度停滞超时；下载列表 SHALL 为 `pbs.twimg.com` 记录显示 360×360 缩略图，并在悬浮缩略图时预览 `name=large` 大图；Tampermonkey「设置」菜单 SHALL 打开统一配置面板，仅展示 X 平台实际接入的设置项（语言、启用预览、悬停延迟、长按时长、显示爱心数等）。
+`apps/x` SHALL 使用匿名请求模式（`anonymous: true`）通过底座下载引擎下载 `pbs.twimg.com` 原图并配置 30 秒进度停滞超时，并接入底座可配置敏感内容分目录策略（默认关闭，需在设置页面开启且满足浏览器 API 下载模式，支持自定义相对子目录名，留空分别使用默认 `sensitive` 与 `extreme`）：媒体含 `graphic_violence` 时映射为 `extreme`，含 `adult_content` 或 `other` 时映射为 `sensitive`（同时命中时 `extreme` 优先）；仅推文级 `possibly_sensitive: true` 而无上述明确媒体警告的图片默认映射为 `none` 并下载至常规默认目录，但 X 设置面板 SHALL 提供默认关闭的独立开关 `includePossiblySensitiveDownloads`，开启后将此类图片也映射为 `sensitive`；`pbs.twimg.com` 直链页始终映射为 `none`；下载列表 SHALL 为 `pbs.twimg.com` 记录显示 360×360 缩略图，并在悬浮缩略图时预览 `name=large` 大图；Tampermonkey「设置」菜单 SHALL 打开统一配置面板，仅展示 X 平台实际接入的设置项（语言、启用预览、悬停延迟、长按时长、显示爱心数、敏感内容分目录配置等）。
 
 #### Scenario: Open settings panel on X
 - **WHEN** 用户点击 Tampermonkey 菜单中的设置入口
 - **THEN** 右下角打开 Shadow DOM 配置面板，展示 X 平台已接入的配置字段并隐藏高级设置区，保存后立即生效无需刷新页面
+
+#### Scenario: Route X media with explicit sensitive warnings to configured subdirectories
+- **WHEN** 用户在浏览器 API 模式下开启敏感内容单独存放（目录留空使用默认值），并下载带有 `adult_content`、`other` 或 `graphic_violence` 警告的推文图片
+- **THEN** `adult_content` 与 `other` 图片 SHALL 保存至 `sensitive` 子目录，`graphic_violence` 图片 SHALL 保存至 `extreme` 子目录
+
+#### Scenario: Control possibly_sensitive tweet routing via dedicated X toggle
+- **WHEN** 用户已开启敏感内容单独存放，并下载仅带推文级 `possibly_sensitive: true` 但无明确媒体敏感警告的图片
+- **THEN** 当 `includePossiblySensitiveDownloads` 处于默认关闭状态时 SHALL 保存至常规默认下载目录；当用户手动开启该开关时 SHALL 保存至配置好的 `sensitive` 子目录
 
 ### Requirement: Native-aware dock buttons and back-to-top on X
 X 的垂直 Dock SHALL 在检测到站点右下角浮动按钮（Grok、聊天、私信）时，对齐显示在这些按钮上方 12 像素处，并沿用其按钮尺寸、圆角、背景色、图标颜色与阴影；找不到这些按钮时 SHALL 退回与 Pixiv 相同的 48 像素圆形按钮样式，固定在右下角（右侧 28 像素、底部偏移 48 像素）。过滤已爱心按钮 SHALL 位于下载管理按钮之上，Dock 底部 SHALL 始终显示回到顶部按钮，页面向下滚动一定距离前保持置灰且不可点击，可点击时点击后平滑滚动至页面顶部。

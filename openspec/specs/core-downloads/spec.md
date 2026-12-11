@@ -94,3 +94,25 @@
 #### Scenario: Animated downloads use a static thumbnail
 - **WHEN** 平台为一条 GIF 或动图生成记录提供了静态封面帧地址
 - **THEN** 下载列表 SHALL 使用该封面帧作为缩略图，而不在缩略图中播放动画
+
+### Requirement: Configurable sensitive content subdirectory routing and Browser API mode guard
+下载底座 SHALL 提供与平台无关的敏感内容分级（`none`、`sensitive`、`extreme`）与可组合设置片段，供各平台按需接入并在设置页面配置：
+- 开关字段 `separateSensitiveDownloads`（布尔值，默认 `false`），控制是否将敏感内容保存到独立子目录；
+- 目录字段 `sensitiveDownloadDirectory`（文本，默认空字符串，留空回退至 `sensitive`）与 `extremeDownloadDirectory`（文本，默认空字符串，留空回退至 `extreme`），允许用户自定义相对浏览器默认下载路径的子目录名（支持多层相对路径，自动将 `\` 规范化为 `/` 并去除首尾斜杠）。
+路径校验 SHALL 拒绝绝对路径、`.` 或 `..` 路径穿越段及操作系统非法文件名字符（如 `< > : " | ? *` 与控制字符）。用户在设置面板中将 `separateSensitiveDownloads` 从关闭切换为开启（或提交启用草稿）时，底座 SHALL 检测当前是否处于 Tampermonkey 浏览器 API 下载模式（`typeof GM_download === "function" && GM_info?.downloadMode === "browser"`）；若不满足，SHALL 阻止开启并在对应设置项下方显示错误提示，指引用户切换至「浏览器 API」下载模式后刷新页面。若此前已开启但运行环境后续切回非浏览器 API 模式，系统 SHALL 允许用户关闭该开关或保存其他无关设置，且实际下载时沿用现有回退机制保存至默认下载目录。开关关闭或敏感级别为 `none` 时，目录解析 SHALL 返回 `undefined`（保存至常规默认下载目录）。
+
+#### Scenario: Block enabling sensitive directories outside Browser API mode
+- **WHEN** 当前 Tampermonkey 下载模式为 `native` 或 `disabled`，用户在设置面板尝试勾选开启「敏感内容单独存放」
+- **THEN** 系统 SHALL 阻止该开关变为开启状态，并在设置项下方显示要求切换至「浏览器 API」下载模式的错误提示
+
+#### Scenario: Resolve custom or default relative subdirectories when enabled
+- **WHEN** 用户在「浏览器 API」模式下开启敏感内容单独存放，且 `sensitiveDownloadDirectory` 留空、`extremeDownloadDirectory` 设为 `nsfw/g`
+- **THEN** `sensitive` 级别下载 SHALL 解析到相对子目录 `sensitive`，`extreme` 级别下载 SHALL 解析到 `nsfw/g`，`none` 级别下载 SHALL 保存至常规默认下载目录
+
+#### Scenario: Reject unsafe or absolute custom directory paths
+- **WHEN** 用户在自定义目录输入框填入包含 `..`、绝对路径前缀（如 `/r18` 或 `C:/r18`）或非法字符的值并保存
+- **THEN** 设置校验 SHALL 拒绝保存并在对应目录字段下提示路径不合法
+
+#### Scenario: Fall back cleanly if Browser API mode is later disabled
+- **WHEN** 用户曾开启敏感内容单独存放，但后续将 Tampermonkey 切回 `native` 模式
+- **THEN** 下载任务 SHALL 自动回退到常规默认下载目录且不阻塞下载，用户在设置面板中仍可正常关闭该开关或修改其他配置

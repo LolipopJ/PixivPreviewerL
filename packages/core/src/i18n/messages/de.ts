@@ -90,4 +90,17 @@ export default {
   removeDownload: "Eintrag für %1 entfernen",
   downloadFailed: "Download fehlgeschlagen: %1",
   downloadNetworkError: "Netzwerkfehler",
+  separateSensitiveDownloads: "Sensible Medien in separaten Ordnern speichern",
+  separateSensitiveDownloadsDesc:
+    "Speichert sensible und extreme Medien in Unterordnern des Browser-Downloadordners. Erfordert den Tampermonkey-Downloadmodus „Browser-API“.",
+  sensitiveDownloadDirectory: "Ordner für sensible Medien",
+  sensitiveDownloadDirectoryDesc:
+    "Relativer Pfad im Browser-Downloadordner (z. B. sensitive oder nsfw). Leer lassen für „sensitive“.",
+  extremeDownloadDirectory: "Ordner für extreme Medien",
+  extremeDownloadDirectoryDesc:
+    "Relativer Pfad für R-18G- oder Gewaltmedien. Leer lassen für „extreme“.",
+  errBrowserApiDownloadModeRequired:
+    "Erfordert den Tampermonkey-Downloadmodus „Browser-API“. Öffne Tampermonkey-Übersicht → Einstellungen → Konfigurationsmodus: Erweitert → Downloads BETA → Downloadmodus: Browser-API und lade die Seite neu.",
+  errDownloadDirectory:
+    "Gib einen gültigen relativen Ordnerpfad ein (kein führender Schrägstrich, Laufwerksbuchstabe, „..“ oder Sonderzeichen).",
 };

@@ -1,3 +1,4 @@
+import { createSensitiveDownloadSettings } from "@previewer/core/downloads";
 import { createPreviewSettings } from "@previewer/core/preview";
 import {
   composeSettingsSchema,
@@ -443,7 +444,13 @@ export const cacheSettingsFields = [
   },
 ] as const satisfies readonly SettingField[];
 
+const sensitiveDownloadFields = createSensitiveDownloadSettings({
+  group: "settings_group_download",
+  section: "common",
+});
+
 export const downloadSettingsFields = [
+  ...sensitiveDownloadFields,
   {
     key: "completedDownloadsMaxEntries",
     kind: "number",
@@ -634,10 +641,10 @@ export const schedulingSettingsFields = [
 export const pixivSettingsFields = [
   ...generalSettingsFields,
   ...previewSettingsFields,
+  ...downloadSettingsFields,
   ...sortSettingsFields,
   ...localTagsSettingsFields,
   ...cacheSettingsFields,
-  ...downloadSettingsFields,
   ...networkSettingsFields,
   ...schedulingSettingsFields,
 ] as const satisfies readonly SettingField[];

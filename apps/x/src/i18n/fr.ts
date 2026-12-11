@@ -7,4 +7,8 @@ export default {
   tags: "Hashtags",
   autoFavoriteOnDownload:
     "Aimer automatiquement lors du téléchargement de l'original",
+  includePossiblySensitiveDownloads:
+    "Inclure les posts possibly_sensitive dans le dossier sensible",
+  includePossiblySensitiveDownloadsDesc:
+    "Enregistre également les images des posts marqués uniquement par possibly_sensitive (sans avertissement par média) dans le dossier des médias sensibles.",
 } satisfies Messages;

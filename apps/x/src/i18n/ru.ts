@@ -7,4 +7,8 @@ export default {
   tags: "Хэштеги",
   autoFavoriteOnDownload:
     "Автоматически ставить «Нравится» при скачивании оригинала",
+  includePossiblySensitiveDownloads:
+    "Включать посты possibly_sensitive в папку чувствительного контента",
+  includePossiblySensitiveDownloadsDesc:
+    "Также сохранять в папку чувствительного контента изображения из постов, отмеченных только флагом possibly_sensitive (без предупреждений у отдельных медиа).",
 } satisfies Messages;

@@ -1,3 +1,5 @@
+import type { SensitivityLevel } from "@previewer/core/downloads";
+
 const photoLinkSelector = 'a[href*="/status/"][href*="/photo/"]';
 const photoPath = /^\/(?:\w+|i\/web)\/status\/(\d+)\/photo\/([1-9]\d*)\/?$/;
 const mediaPrefix = "https://pbs.twimg.com/media/";
@@ -8,12 +10,120 @@ export interface Original {
   filename: string;
 }
 
+export interface SensitiveMediaWarning {
+  adultContent?: boolean;
+  graphicViolence?: boolean;
+  other?: boolean;
+}
+
 export interface Photo {
   asset: string;
   format: string | undefined;
   alt: string;
   width?: number;
   height?: number;
+  sensitiveWarning?: SensitiveMediaWarning;
+}
+
+function normalizeWarningToken(raw: string): string {
+  return raw.toLowerCase().replace(/[s_-]+/g, "");
+}
+
+function applyWarningToken(warning: SensitiveMediaWarning, raw: string) {
+  const token = normalizeWarningToken(raw);
+  if (token === "adultcontent" || token === "nudity") {
+    warning.adultContent = true;
+  } else if (token === "graphicviolence" || token === "violence") {
+    warning.graphicViolence = true;
+  } else if (token === "other" || token === "sensitive") {
+    warning.other = true;
+  }
+}
+
+export function parseSensitiveMediaWarning(
+  raw: unknown
+): SensitiveMediaWarning | undefined {
+  if (!raw) return undefined;
+  const warning: SensitiveMediaWarning = {};
+  if (typeof raw === "string") {
+    applyWarningToken(warning, raw);
+  } else if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === "string") applyWarningToken(warning, item);
+    }
+  } else if (typeof raw === "object") {
+    for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+      if (value === true || value === "true" || value === 1) {
+        applyWarningToken(warning, key);
+      }
+    }
+  }
+  return warning.adultContent || warning.graphicViolence || warning.other
+    ? warning
+    : undefined;
+}
+
+function mergeWarnings(
+  a?: SensitiveMediaWarning,
+  b?: SensitiveMediaWarning
+): SensitiveMediaWarning | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return {
+    ...(a.adultContent || b.adultContent ? { adultContent: true } : {}),
+    ...(a.graphicViolence || b.graphicViolence
+      ? { graphicViolence: true }
+      : {}),
+    ...(a.other || b.other ? { other: true } : {}),
+  };
+}
+
+function asObject(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+export function extractSensitiveMediaWarning(
+  entity: unknown
+): SensitiveMediaWarning | undefined {
+  const item = asObject(entity);
+  if (!item) return undefined;
+  const ext = asObject(item.ext);
+  const extWarning = asObject(ext?.sensitive_media_warning);
+  const extR = asObject(extWarning?.r);
+  const mediaResults = asObject(item.media_results);
+  const mediaResult = asObject(mediaResults?.result) ?? mediaResults;
+  const candidates = [
+    item.sensitive_media_warning,
+    item.ext_sensitive_media_warning,
+    extR?.ok,
+    ext?.sensitive_media_warning,
+    mediaResult?.sensitive_media_warning,
+    mediaResult?.ext_sensitive_media_warning,
+  ];
+  let merged: SensitiveMediaWarning | undefined;
+  for (const candidate of candidates) {
+    merged = mergeWarnings(merged, parseSensitiveMediaWarning(candidate));
+  }
+  return merged;
+}
+
+export function mergePhotoWarnings(
+  primary?: readonly Photo[],
+  secondary?: readonly Photo[]
+): Photo[] | undefined {
+  if (!primary?.length) return secondary ? [...secondary] : undefined;
+  if (!secondary?.length) return [...primary];
+  const byAsset = new Map(secondary.map((photo) => [photo.asset, photo]));
+  return primary.map((photo) => {
+    const extra = byAsset.get(photo.asset);
+    const warning = mergeWarnings(
+      photo.sensitiveWarning,
+      extra?.sensitiveWarning
+    );
+    return warning ? { ...photo, sensitiveWarning: warning } : photo;
+  });
 }
 
 interface Gallery {
@@ -27,11 +137,14 @@ interface MediaEntity {
   media_url_https?: string;
   ext_alt_text?: string;
   original_info?: { width?: number; height?: number };
+  sensitive_media_warning?: unknown;
+  ext_sensitive_media_warning?: unknown;
 }
 
 interface Tweet {
   favorited?: boolean;
   favorite_count?: number;
+  possibly_sensitive?: boolean;
   extended_entities?: { media?: MediaEntity[] };
 }
 
@@ -115,21 +228,20 @@ export function readPostTweet(anchor: HTMLAnchorElement, status: string) {
   }
 }
 
-function readPostPhotos(anchor: HTMLAnchorElement, status: string) {
+export function readPostPhotos(anchor: HTMLAnchorElement, status: string) {
   const media = readPostTweet(anchor, status)?.extended_entities?.media ?? [];
   return media.flatMap((item) => {
     const photo =
       item.type === "photo" &&
       readPhoto(item.media_url_https, item.ext_alt_text ?? "");
-    return photo
-      ? [
-          withDimensions(
-            photo,
-            item.original_info?.width,
-            item.original_info?.height
-          ),
-        ]
-      : [];
+    if (!photo) return [];
+    const sensitiveWarning = extractSensitiveMediaWarning(item);
+    const sized = withDimensions(
+      photo,
+      item.original_info?.width,
+      item.original_info?.height
+    );
+    return [sensitiveWarning ? { ...sized, sensitiveWarning } : sized];
   });
 }
 export function readGallery(
@@ -167,13 +279,15 @@ export function readGallery(
     );
     const photos = postPhotos.map((photo) => {
       const renderedPhoto = byAsset.get(photo.asset);
-      return renderedPhoto
-        ? withDimensions(
-            renderedPhoto,
-            photo.width ?? renderedPhoto.width,
-            photo.height ?? renderedPhoto.height
-          )
-        : photo;
+      if (!renderedPhoto) return photo;
+      const sized = withDimensions(
+        renderedPhoto,
+        photo.width ?? renderedPhoto.width,
+        photo.height ?? renderedPhoto.height
+      );
+      return photo.sensitiveWarning
+        ? { ...sized, sensitiveWarning: photo.sensitiveWarning }
+        : sized;
     });
     return { photos, start, rendered };
   }
@@ -228,4 +342,42 @@ export async function loadOriginalPhoto(
   } finally {
     signal.removeEventListener("abort", abort);
   }
+}
+
+export function photoSensitivity(
+  photo: Photo,
+  options?: {
+    possiblySensitive?: boolean;
+    includePossiblySensitive?: boolean;
+  }
+): SensitivityLevel {
+  if (photo.sensitiveWarning?.graphicViolence) return "extreme";
+  if (photo.sensitiveWarning?.adultContent || photo.sensitiveWarning?.other) {
+    return "sensitive";
+  }
+  if (options?.includePossiblySensitive && options?.possiblySensitive) {
+    return "sensitive";
+  }
+  return "none";
+}
+
+export function buildSensitiveBadges(photos: readonly Photo[] | undefined) {
+  let hasExtreme = false;
+  let hasNsfw = false;
+  let hasSensitive = false;
+  for (const photo of photos ?? []) {
+    if (photo.sensitiveWarning?.graphicViolence) hasExtreme = true;
+    if (photo.sensitiveWarning?.adultContent) hasNsfw = true;
+    if (photo.sensitiveWarning?.other) hasSensitive = true;
+  }
+  if (hasExtreme) {
+    return [{ text: "EXTREME", background: "rgb(185, 28, 28)" }];
+  }
+  if (hasNsfw) {
+    return [{ text: "NSFW", background: "rgb(255, 64, 96)" }];
+  }
+  if (hasSensitive) {
+    return [{ text: "SENSITIVE", background: "rgb(180, 83, 9)" }];
+  }
+  return [];
 }

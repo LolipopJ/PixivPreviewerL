@@ -89,4 +89,17 @@ export default {
   removeDownload: "Remove the record for %1",
   downloadFailed: "Download failed: %1",
   downloadNetworkError: "Network error",
+  separateSensitiveDownloads: "Save sensitive media in separate folders",
+  separateSensitiveDownloadsDesc:
+    "Save sensitive and extreme media into subdirectories under your browser download folder. Requires Tampermonkey Browser API download mode.",
+  sensitiveDownloadDirectory: "Sensitive media folder",
+  sensitiveDownloadDirectoryDesc:
+    'Relative path under your browser download folder (e.g. sensitive or nsfw). Leave blank for "sensitive".',
+  extremeDownloadDirectory: "Extreme media folder",
+  extremeDownloadDirectoryDesc:
+    'Relative path for R-18G or graphic violence media. Leave blank for "extreme".',
+  errBrowserApiDownloadModeRequired:
+    "Requires Tampermonkey Browser API download mode. Open Tampermonkey Dashboard -> Settings -> Config mode: Advanced -> Downloads BETA -> Download Mode: Browser API, then reload.",
+  errDownloadDirectory:
+    'Enter a valid relative folder path (no leading slash, drive letter, "..", or special characters).',
 };

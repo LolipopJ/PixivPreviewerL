@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { mediaImage, readGallery } from "../src/photos.ts";
+import {
+  buildSensitiveBadges,
+  extractSensitiveMediaWarning,
+  mediaImage,
+  mergePhotoWarnings,
+  parseSensitiveMediaWarning,
+  photoSensitivity,
+  readGallery,
+} from "../src/photos.ts";
 
 const origin = "https://x.com";
 const status = "123";
@@ -104,4 +112,102 @@ test("media image variants swap the size hint and reject other hosts", () => {
     undefined
   );
   assert.equal(mediaImage("", "large"), undefined);
+});
+
+test("sensitive warning parsing, sensitivity routing, and badge priority", () => {
+  assert.deepEqual(
+    parseSensitiveMediaWarning({ adult_content: true, other: false }),
+    { adultContent: true }
+  );
+  assert.deepEqual(parseSensitiveMediaWarning(["graphic_violence", "other"]), {
+    graphicViolence: true,
+    other: true,
+  });
+  assert.equal(parseSensitiveMediaWarning({}), undefined);
+
+  const extremePhoto = {
+    asset: "a",
+    format: "jpg",
+    alt: "",
+    sensitiveWarning: { adultContent: true, graphicViolence: true },
+  };
+  const nsfwPhoto = {
+    asset: "b",
+    format: "jpg",
+    alt: "",
+    sensitiveWarning: { adultContent: true },
+  };
+  const otherPhoto = {
+    asset: "c",
+    format: "jpg",
+    alt: "",
+    sensitiveWarning: { other: true },
+  };
+  const plainPhoto = { asset: "d", format: "jpg", alt: "" };
+
+  assert.equal(photoSensitivity(extremePhoto), "extreme");
+  assert.equal(photoSensitivity(nsfwPhoto), "sensitive");
+  assert.equal(photoSensitivity(otherPhoto), "sensitive");
+  assert.equal(photoSensitivity(plainPhoto), "none");
+  assert.equal(
+    photoSensitivity(plainPhoto, {
+      possiblySensitive: true,
+      includePossiblySensitive: false,
+    }),
+    "none"
+  );
+  assert.equal(
+    photoSensitivity(plainPhoto, {
+      possiblySensitive: true,
+      includePossiblySensitive: true,
+    }),
+    "sensitive"
+  );
+  assert.equal(
+    photoSensitivity(extremePhoto, {
+      possiblySensitive: true,
+      includePossiblySensitive: true,
+    }),
+    "extreme"
+  );
+
+  assert.deepEqual(buildSensitiveBadges([extremePhoto, otherPhoto]), [
+    { text: "EXTREME", background: "rgb(185, 28, 28)" },
+  ]);
+  assert.deepEqual(buildSensitiveBadges([nsfwPhoto, otherPhoto]), [
+    { text: "NSFW", background: "rgb(255, 64, 96)" },
+  ]);
+  assert.deepEqual(buildSensitiveBadges([otherPhoto]), [
+    { text: "SENSITIVE", background: "rgb(180, 83, 9)" },
+  ]);
+  assert.deepEqual(buildSensitiveBadges([plainPhoto]), []);
+
+  // Empty sensitive_media_warning should not shadow ext_sensitive_media_warning or nested ext/media_results
+  assert.deepEqual(
+    extractSensitiveMediaWarning({
+      sensitive_media_warning: {},
+      ext_sensitive_media_warning: { AdultContent: true },
+    }),
+    { adultContent: true }
+  );
+  assert.deepEqual(
+    extractSensitiveMediaWarning({
+      ext: { sensitive_media_warning: { r: { ok: ["GraphicViolence"] } } },
+    }),
+    { graphicViolence: true }
+  );
+  assert.deepEqual(
+    extractSensitiveMediaWarning({
+      media_results: { result: { sensitive_media_warning: { other: true } } },
+    }),
+    { other: true }
+  );
+  assert.deepEqual(
+    mergePhotoWarnings(
+      [plainPhoto],
+      [{ ...plainPhoto, sensitiveWarning: { other: true } }]
+    ),
+    [{ ...plainPhoto, sensitiveWarning: { other: true } }]
+  );
+  assert.deepEqual(buildSensitiveBadges([plainPhoto], false), []);
 });

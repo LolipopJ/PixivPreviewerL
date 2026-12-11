@@ -2,6 +2,8 @@ import type { DownloadRecord } from "@previewer/core/downloads";
 import {
   createDownloadManager,
   mountDownloadPanel,
+  resolveSensitiveDownloadDirectory,
+  sensitiveDownloadSettings,
 } from "@previewer/core/downloads";
 import { createFavoriteFilter } from "@previewer/core/fav-filter";
 import { createUiHost } from "@previewer/core/host";
@@ -27,13 +29,17 @@ import {
 import { mountNativeDock } from "./native-dock";
 import type { Photo } from "./photos";
 import {
+  buildSensitiveBadges,
   findPhotoAnchor,
   loadOriginalPhoto,
   mediaImage,
+  mergePhotoWarnings,
   originalSources,
   photoLink,
+  photoSensitivity,
   readGallery,
   readPhoto,
+  readPostPhotos,
   readPostTweet,
   withDimensions,
 } from "./photos";
@@ -58,9 +64,25 @@ const schema = composeSettingsSchema([
     options: languageOptions,
   },
   ...previewSettings,
+  ...sensitiveDownloadSettings,
+  {
+    key: "includePossiblySensitiveDownloads",
+    kind: "boolean",
+    group: "downloads",
+    section: "common",
+    label: "includePossiblySensitiveDownloads",
+    description: "includePossiblySensitiveDownloadsDesc",
+    defaultValue: false,
+  },
 ]);
 
-function item(photo: Photo, status?: string): PreviewGalleryItem {
+let getActiveSettings: () => typeof schema.defaults = () => schema.defaults;
+
+function item(
+  photo: Photo,
+  status?: string,
+  possiblySensitive?: boolean
+): PreviewGalleryItem {
   const sources = originalSources(photo);
   return {
     originalUrl: sources[0].url,
@@ -69,6 +91,16 @@ function item(photo: Photo, status?: string): PreviewGalleryItem {
     height: photo.height,
     recordLink: status
       ? location.origin + "/i/web/status/" + status
+      : undefined,
+    resolveDirectory: status
+      ? () => {
+          const active = getActiveSettings();
+          const level = photoSensitivity(photo, {
+            possiblySensitive,
+            includePossiblySensitive: active.includePossiblySensitiveDownloads,
+          });
+          return resolveSensitiveDownloadDirectory(active, level);
+        }
       : undefined,
     loadImage: (signal) => loadOriginalPhoto(photo, signal),
   };
@@ -126,11 +158,21 @@ const preview: PreviewAdapter<
     }
     const link = photoLink(target);
     if (!link) return null;
-    const gallery = readGallery(target, tweets?.get(link.status)?.photos);
+    const captured = tweets?.get(link.status);
+    const mergedPhotos = mergePhotoWarnings(
+      captured?.photos,
+      readPostPhotos(target, link.status)
+    );
+    const possiblySensitive =
+      readPostTweet(target, link.status)?.possibly_sensitive ??
+      captured?.possiblySensitive;
+    const gallery = readGallery(target, mergedPhotos);
     return gallery
       ? {
           id: link.status,
-          items: gallery.photos.map((photo) => item(photo, link.status)),
+          items: gallery.photos.map((photo) =>
+            item(photo, link.status, possiblySensitive)
+          ),
           initialIndex: gallery.start,
           context: { target },
         }
@@ -139,8 +181,21 @@ const preview: PreviewAdapter<
   async loadMeta(target, id) {
     if (!(target instanceof HTMLAnchorElement)) return null;
     const { count, favorited } = readLikeState(target, id);
-    return count !== undefined && favorited !== undefined
-      ? { favorite: { count, favorited } }
+    const captured = tweets?.get(id);
+    const photos = mergePhotoWarnings(
+      captured?.photos,
+      readPostPhotos(target, id)
+    );
+    const badges = buildSensitiveBadges(photos);
+    const favorite =
+      count !== undefined && favorited !== undefined
+        ? { count, favorited }
+        : undefined;
+    return favorite || badges.length
+      ? {
+          ...(favorite ? { favorite } : {}),
+          ...(badges.length ? { badges } : {}),
+        }
       : null;
   },
   async toggleFavorite({ gallery, context, favorite, signal }) {
@@ -196,6 +251,7 @@ function downloadImages(record: DownloadRecord) {
 
 onDomReady(() => {
   const settings = createSettingsStore("xpreviewer", schema);
+  getActiveSettings = () => settings.value;
   const i18n = createI18n(settings.value.language, messages);
   settings.subscribe(() => i18n.setLanguage(settings.value.language));
   new MutationObserver(i18n.refresh).observe(document.documentElement, {

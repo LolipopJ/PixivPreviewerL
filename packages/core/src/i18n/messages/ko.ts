@@ -90,4 +90,17 @@ export default {
   removeDownload: "%1 기록 삭제",
   downloadFailed: "다운로드 실패: %1",
   downloadNetworkError: "네트워크 오류",
+  separateSensitiveDownloads: "민감한 미디어를 별도 폴더에 저장",
+  separateSensitiveDownloadsDesc:
+    "민감하거나 극단적인 미디어를 브라우저 기본 다운로드 폴더의 하위 폴더에 저장합니다. Tampermonkey의 브라우저 API 다운로드 모드가 필요합니다.",
+  sensitiveDownloadDirectory: "민감한 미디어 폴더",
+  sensitiveDownloadDirectoryDesc:
+    "기본 다운로드 폴더 기준 상대 경로(예: sensitive 또는 nsfw). 비워 두면 sensitive를 사용합니다.",
+  extremeDownloadDirectory: "극단적 미디어 폴더",
+  extremeDownloadDirectoryDesc:
+    "R-18G 또는 잔혹한 폭력 미디어용 상대 경로. 비워 두면 extreme을 사용합니다.",
+  errBrowserApiDownloadModeRequired:
+    "Tampermonkey 브라우저 API 다운로드 모드가 필요합니다. Tampermonkey 대시보드 → 설정 → 설정 모드: 고급 → 다운로드 BETA → 다운로드 모드: 브라우저 API로 변경한 뒤 페이지를 새로고침하세요.",
+  errDownloadDirectory:
+    '유효한 상대 폴더 경로를 입력하세요(선행 슬래시, 드라이브 문자, ".." 및 특수문자 불가).',
 };

@@ -131,3 +131,36 @@ test("only the relevant X GraphQL operations are observed", () => {
     false
   );
 });
+
+test("index captures possibly_sensitive and per-media sensitive warnings", () => {
+  const index = createTweetIndex();
+  index.add({
+    rest_id: "500",
+    __typename: "Tweet",
+    legacy: {
+      possibly_sensitive: true,
+      extended_entities: {
+        media: [
+          {
+            type: "photo",
+            media_url_https: "https://pbs.twimg.com/media/sens1.jpg",
+            ext_sensitive_media_warning: { adult_content: true },
+          },
+          {
+            type: "photo",
+            media_url_https: "https://pbs.twimg.com/media/sens2.jpg",
+            sensitive_media_warning: ["graphic_violence"],
+          },
+        ],
+      },
+    },
+  });
+  const tweet = index.get("500");
+  assert.equal(tweet?.possiblySensitive, true);
+  assert.deepEqual(tweet?.photos?.[0]?.sensitiveWarning, {
+    adultContent: true,
+  });
+  assert.deepEqual(tweet?.photos?.[1]?.sensitiveWarning, {
+    graphicViolence: true,
+  });
+});

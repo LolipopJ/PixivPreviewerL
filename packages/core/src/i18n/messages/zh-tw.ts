@@ -89,4 +89,17 @@ export default {
   removeDownload: "移除 %1 的紀錄",
   downloadFailed: "下載失敗：%1",
   downloadNetworkError: "網路錯誤",
+  separateSensitiveDownloads: "敏感內容單獨存放至子資料夾",
+  separateSensitiveDownloadsDesc:
+    "將敏感與極端敏感內容儲存至瀏覽器預設下載目錄下的子資料夾。需要 Tampermonkey 開啟「瀏覽器 API」下載模式。",
+  sensitiveDownloadDirectory: "敏感內容資料夾名稱",
+  sensitiveDownloadDirectoryDesc:
+    "相對於瀏覽器預設下載目錄的路徑（如 sensitive 或 nsfw），留空則使用預設資料夾 sensitive。",
+  extremeDownloadDirectory: "極端敏感內容資料夾名稱",
+  extremeDownloadDirectoryDesc:
+    "用於 R-18G 或暴力血腥內容的相對路徑，留空則使用預設資料夾 extreme。",
+  errBrowserApiDownloadModeRequired:
+    "需要 Tampermonkey「瀏覽器 API」下載模式。請開啟 Tampermonkey 管理面板 → 設定 → 設定模式改為進階 → 下載 BETA → 下載模式選擇「瀏覽器 API」，儲存後重新整理頁面再開啟。",
+  errDownloadDirectory:
+    "請輸入合法的相對資料夾路徑（不可使用斜線或磁碟機代號開頭，不可包含 .. 或非法字元）。",
 };

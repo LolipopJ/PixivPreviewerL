@@ -2,7 +2,7 @@
 
 ## Purpose
 
-定义基于 `@previewer/core` 装配的 Pixiv 平台用户脚本行为，涵盖全页隔离 Shadow DOM Dock、Pixiv 预览与动图渲染适配、带防盗链与分级子目录的原图下载、全页单向按需过滤已收藏、网络拦截复用及多语种集成。
+定义基于 `@previewer/core` 装配的 Pixiv 平台用户脚本行为，涵盖全页隔离 Shadow DOM Dock、Pixiv 预览与动图渲染适配、带防盗链与可配置敏感分级子目录的原图下载、全页单向按需过滤已收藏、网络拦截复用及多语种集成。
 
 ## Requirements
 
@@ -72,11 +72,15 @@ Pixiv 动图预览 SHALL 通过预览引擎的 `renderCustomMedia` 扩展点挂�
 - **THEN** 正在展示的动图预览窗口 SHALL 立即关闭并停止播放器
 
 ### Requirement: Pixiv downloads via core download manager
-Pixiv 原图下载 SHALL 接入 `@previewer/core/downloads`，自动附带 `https://www.pixiv.net/` Referer、按作品标签计算 `r18` 或 `r18-g` 保存子目录（不可用或失败时回退默认下载目录并输出告警日志）、规范化原图文件名、将列表记录跳转链接解析为 `/artworks/<id>#<page>`，并动态采用配置中的历史保留上限、进度落盘间隔与 30 秒进度停滞超时；动图生成下载（GIF/APNG）SHALL 复用同一管理器的生成下载通道记录百分比进度与保存结果，且记录链接指向对应作品页。下载列表 SHALL 为原图记录显示由原图地址推导的缩略图，并在悬浮缩略图时预览中等尺寸大图；动图生成记录 SHALL 使用作品封面帧作为缩略图。
+Pixiv 原图下载 SHALL 接入 `@previewer/core/downloads`，自动附带 `https://www.pixiv.net/` Referer、接入底座可配置敏感内容分目录策略（默认关闭，用户需在设置页面开启且满足浏览器 API 下载模式；含 `R-18G` 标签映射为 `extreme`、含 `R-18` 标签映射为 `sensitive`，同时命中时 `extreme` 优先于 `sensitive`，留空分别使用默认子目录 `sensitive` 与 `extreme`，并支持自定义相对路径；关闭、普通作品或子目录不可用/失败时保存至常规默认下载目录并按需输出告警日志）、规范化原图文件名、将列表记录跳转链接解析为 `/artworks/<id>#<page>`，并动态采用配置中的历史保留上限、进度落盘间隔与 30 秒进度停滞超时；动图生成下载（GIF/APNG）SHALL 复用同一管理器的生成下载通道与敏感目录路由规则，记录百分比进度与保存结果，且记录链接指向对应作品页。下载列表 SHALL 为原图记录显示由原图地址推导的缩略图，并在悬浮缩略图时预览中等尺寸大图；动图生成记录 SHALL 使用作品封面帧作为缩略图。
 
-#### Scenario: Download R-18 artwork to subdirectory and link back to page
-- **WHEN** 用户在带有 `R-18` 标签的作品第 3 页点击下载原图
-- **THEN** 下载任务 SHALL 以 `r18` 子目录保存，下载列表记录的跳转链接指向 `/artworks/<id>#3`，且受 30 秒进度停滞超时与跨标签同步保护
+#### Scenario: Download R-18 and R-18G artworks to configured subdirectories
+- **WHEN** 用户在浏览器 API 模式下开启敏感内容单独存放（目录留空使用默认值），并分别下载带有 `R-18` 标签作品第 3 页与带有 `R-18G` 标签的作品原图
+- **THEN** `R-18` 作品 SHALL 保存至 `sensitive` 子目录且记录跳转链接指向 `/artworks/<id>#3`，`R-18G` 作品 SHALL 保存至 `extreme` 子目录，且均受 30 秒进度停滞超时与跨标签同步保护
+
+#### Scenario: Keep R-18 downloads in default directory when feature is disabled
+- **WHEN** 敏感内容单独存放处于默认关闭状态，用户下载带有 `R-18` 或 `R-18G` 标签的作品原图或动图
+- **THEN** 下载任务 SHALL 保存至浏览器常规默认下载目录而非敏感子目录
 
 #### Scenario: Show thumbnails for originals and Ugoira GIFs
 - **WHEN** 用户打开下载列表，其中包含一张原图记录与一条已完成的动图 GIF 记录

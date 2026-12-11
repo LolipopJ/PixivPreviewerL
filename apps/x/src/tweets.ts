@@ -2,12 +2,18 @@ import { createLru } from "@previewer/core/infra/lru";
 import { interceptNetwork } from "@previewer/core/infra/network-interceptor";
 
 import type { Photo } from "#photos";
-import { readPhoto, withDimensions } from "#photos";
+import {
+  extractSensitiveMediaWarning,
+  mergePhotoWarnings,
+  readPhoto,
+  withDimensions,
+} from "#photos";
 
 interface TweetRecord {
   id: string;
   favoriteCount?: number;
   favorited?: boolean;
+  possiblySensitive?: boolean;
   likeOverride?: boolean;
   /** 本站操作前观察到的 X 原生收藏状态。 */
   likeBase?: boolean;
@@ -65,6 +71,9 @@ function parse(node: Record<string, unknown>): TweetRecord | undefined {
   const tweet: TweetRecord = { id };
   if (typeof favoriteCount === "number") tweet.favoriteCount = favoriteCount;
   if (typeof favorited === "boolean") tweet.favorited = favorited;
+  if (typeof legacy.possibly_sensitive === "boolean") {
+    tweet.possiblySensitive = legacy.possibly_sensitive;
+  }
   if (Array.isArray(media)) {
     tweet.photos = media.flatMap((entity) => {
       const item = object(entity);
@@ -76,17 +85,17 @@ function parse(node: Record<string, unknown>): TweetRecord | undefined {
       );
       if (!photo) return [];
       const originalInfo = object(item.original_info);
-      return [
-        withDimensions(
-          photo,
-          typeof originalInfo?.width === "number"
-            ? originalInfo.width
-            : undefined,
-          typeof originalInfo?.height === "number"
-            ? originalInfo.height
-            : undefined
-        ),
-      ];
+      const sensitiveWarning = extractSensitiveMediaWarning(item);
+      const sized = withDimensions(
+        photo,
+        typeof originalInfo?.width === "number"
+          ? originalInfo.width
+          : undefined,
+        typeof originalInfo?.height === "number"
+          ? originalInfo.height
+          : undefined
+      );
+      return [sensitiveWarning ? { ...sized, sensitiveWarning } : sized];
     });
   }
   return tweet;
@@ -157,7 +166,13 @@ export function createTweetIndex(capacity = 1_000) {
         const tweet = parse(node);
         if (tweet) {
           const existing = index.get(tweet.id);
-          const record = { ...existing, ...tweet };
+          const record = {
+            ...existing,
+            ...tweet,
+            ...(tweet.photos || existing?.photos
+              ? { photos: mergePhotoWarnings(tweet.photos, existing?.photos) }
+              : {}),
+          };
           if (existing?.likeOverride) {
             if (
               tweet.favorited !== undefined &&

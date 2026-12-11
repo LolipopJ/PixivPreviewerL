@@ -89,4 +89,17 @@ export default {
   removeDownload: "%1 の履歴を削除",
   downloadFailed: "ダウンロードに失敗しました（%1）",
   downloadNetworkError: "ネットワークエラー",
+  separateSensitiveDownloads: "センシティブなメディアを別フォルダに保存",
+  separateSensitiveDownloadsDesc:
+    "センシティブ・過激なメディアをブラウザのデフォルトダウンロード先配下のサブフォルダに保存します。Tampermonkey の「ブラウザ API」ダウンロードモードが必要です。",
+  sensitiveDownloadDirectory: "センシティブ保存先フォルダ",
+  sensitiveDownloadDirectoryDesc:
+    "デフォルトダウンロード先からの相対パス（例: sensitive、nsfw）。空欄時は sensitive を使用します。",
+  extremeDownloadDirectory: "過激コンテンツ保存先フォルダ",
+  extremeDownloadDirectoryDesc:
+    "R-18G や暴力描写メディア用の相対パス。空欄時は extreme を使用します。",
+  errBrowserApiDownloadModeRequired:
+    "Tampermonkey の「ブラウザ API」ダウンロードモードが必要です。管理画面 → 設定 → 設定モードを「高度」→ ダウンロード BETA → ダウンロードモードを「ブラウザ API」に変更し、ページを再読み込みしてください。",
+  errDownloadDirectory:
+    "有効な相対フォルダパスを入力してください（先頭スラッシュ、ドライブ文字、「..」、使用不可文字は不可）。",
 };

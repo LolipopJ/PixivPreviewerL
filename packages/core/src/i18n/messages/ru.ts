@@ -90,4 +90,18 @@ export default {
   removeDownload: "Удалить запись %1",
   downloadFailed: "Ошибка загрузки: %1",
   downloadNetworkError: "Ошибка сети",
+  separateSensitiveDownloads:
+    "Сохранять чувствительный контент в отдельные папки",
+  separateSensitiveDownloadsDesc:
+    "Сохраняет чувствительные и экстремальные медиа в подпапки стандартной папки загрузок браузера. Требуется режим загрузки Tampermonkey «API браузера».",
+  sensitiveDownloadDirectory: "Папка для чувствительного контента",
+  sensitiveDownloadDirectoryDesc:
+    "Относительный путь внутри папки загрузок (например, sensitive или nsfw). Оставьте пустым для «sensitive».",
+  extremeDownloadDirectory: "Папка для экстремального контента",
+  extremeDownloadDirectoryDesc:
+    "Относительный путь для R-18G или сцен насилия. Оставьте пустым для «extreme».",
+  errBrowserApiDownloadModeRequired:
+    "Требуется режим загрузки Tampermonkey «API браузера». Откройте панель Tampermonkey → Настройки → Режим конфигурации: Продвинутый → Загрузки BETA → Режим загрузки: API браузера, затем обновите страницу.",
+  errDownloadDirectory:
+    "Введите корректный относительный путь к папке (без начального слеша, буквы диска, «..» и запрещённых символов).",
 };

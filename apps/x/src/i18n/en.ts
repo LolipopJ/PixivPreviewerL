@@ -6,4 +6,8 @@ export default {
   showFavoriteCount: "Show like count",
   tags: "Hashtags",
   autoFavoriteOnDownload: "Auto-like on original download",
+  includePossiblySensitiveDownloads:
+    "Include possibly_sensitive posts in sensitive folder",
+  includePossiblySensitiveDownloadsDesc:
+    "Also save posts flagged only with tweet-level possibly_sensitive (without per-media warnings) into the sensitive media folder.",
 } satisfies Messages;

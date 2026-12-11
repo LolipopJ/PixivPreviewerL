@@ -6,4 +6,7 @@ export default {
   showFavoriteCount: "显示爱心数",
   tags: "话题",
   autoFavoriteOnDownload: "下载原图时自动喜欢",
+  includePossiblySensitiveDownloads: "将 possibly_sensitive 推文归入敏感目录",
+  includePossiblySensitiveDownloadsDesc:
+    "开启敏感内容分目录后，将仅带推文级 possibly_sensitive 标记（无媒体级分类警告）的推文图片也保存到敏感内容目录。",
 } satisfies Messages;

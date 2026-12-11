@@ -6,4 +6,8 @@ export default {
   showFavoriteCount: "좋아요 수 표시",
   tags: "해시태그",
   autoFavoriteOnDownload: "원본 다운로드 시 자동 좋아요",
+  includePossiblySensitiveDownloads:
+    "possibly_sensitive 게시물도 민감한 미디어 폴더에 저장",
+  includePossiblySensitiveDownloadsDesc:
+    "미디어별 경고 없이 게시물 수준의 possibly_sensitive만 표시된 이미지도 민감한 미디어 폴더에 저장합니다.",
 } satisfies Messages;

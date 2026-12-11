@@ -201,6 +201,8 @@ export interface PreviewGalleryItem {
   previewUrl?: string;
   filename?: string;
   recordLink?: string;
+  /** 延迟解析下载子目录；返回 undefined 时保存到默认下载目录。 */
+  resolveDirectory?: () => string | undefined;
   /** 下载与重试时依次尝试的原始地址；`filename` 与地址一一对应。 */
   downloadSources?: DownloadSource[];
   /** Known source dimensions, used to size the window before the first image loads. */
@@ -239,7 +241,11 @@ export interface PreviewFavorite {
 
 export interface PreviewMeta {
   favorite?: PreviewFavorite;
-  badges?: { text: string; background?: string }[];
+  badges?: {
+    text: string;
+    background?: string;
+    position?: "before" | "after";
+  }[];
 }
 
 export interface PreviewFavoriteToggle<Context = unknown> {
@@ -788,8 +794,13 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       if (label) badge.setAttribute("aria-label", label);
       meta.append(badge);
     }
-    for (const badge of data?.badges ?? [])
-      add(i18n.t(badge.text), badge.background);
+    const beforeBadges = (data?.badges ?? []).filter(
+      (badge) => badge.position !== "after"
+    );
+    const afterBadges = (data?.badges ?? []).filter(
+      (badge) => badge.position === "after"
+    );
+    for (const badge of beforeBadges) add(i18n.t(badge.text), badge.background);
     const currentSettings = options.settings();
     if (data?.favorite && currentSettings.showFavoriteCount) {
       const favorite = data.favorite;
@@ -843,6 +854,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         meta.append(badge);
       }
     }
+    for (const badge of afterBadges) add(i18n.t(badge.text), badge.background);
   }
 
   async function toggleFavorite(
@@ -1310,6 +1322,9 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         sources.find((source) => source.url === url)?.filename ??
         new URL(url).pathname.split("/").pop()!,
       recordLink: item.recordLink,
+      ...(item.resolveDirectory
+        ? { resolveDirectory: item.resolveDirectory }
+        : {}),
       ...(alternates.length ? { alternates } : {}),
     };
     win.clearTimeout(noticeTimer);

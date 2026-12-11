@@ -456,7 +456,8 @@ pixiv-icon[name="24/Play"] {
                     filename: `${gallery.id}_ugoira.${format}`,
                     recordLink: `https://www.pixiv.net/artworks/${gallery.id}`,
                     thumbnail: cover,
-                    resolveDirectory: () => getDownloadDirectory(tags ?? []),
+                    resolveDirectory: () =>
+                      getDownloadDirectory(tags ?? [], getSettings()),
                     createBlob: (report, signal) =>
                       createUgoiraAnimation({
                         tools,
@@ -506,7 +507,8 @@ pixiv-icon[name="24/Play"] {
       return downloadManager.start(
         {
           ...input,
-          resolveDirectory: () => getDownloadDirectory(tags ?? []),
+          resolveDirectory: () =>
+            getDownloadDirectory(tags ?? [], getSettings()),
         },
         onProgress
       );

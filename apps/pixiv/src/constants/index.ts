@@ -20,11 +20,6 @@ export const SORT_NEXT_PAGE_EVENT_NAME = "PIXIV_PREVIEWER_JUMP_TO_NEXT_PAGE";
 export const PREVIEW_STYLE_ID = "pp-preview-styles";
 export const LOCAL_TAGS_STYLE_ID = "pp-local-tags-styles";
 
-/** R18 作品原图下载目录 */
-export const R18_DOWNLOAD_DIRECTORY = "r18";
-/** R18G 作品原图下载目录 */
-export const R18G_DOWNLOAD_DIRECTORY = "r18-g";
-
 /** R18 标签列表，全小写 */
 export const R18_TAGS = ["r-18", "r18"];
 /** R18G 标签列表，全小写 */
