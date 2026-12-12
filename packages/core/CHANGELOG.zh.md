@@ -6,11 +6,14 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 新增可配置的敏感内容分目录下载策略（`createSensitiveDownloadSettings`、`resolveSensitiveDownloadDirectory`、`normalizeDownloadDirectory`、`isBrowserApiDownloadMode`），默认关闭，开启时校验 Tampermonkey「浏览器 API」下载模式并支持自定义 `sensitive` / `extreme` 相对子目录。
+
 ## [2026.1211.0] - 2026-12-11
 
 ### 新增
 
-- 新增可配置的敏感内容分目录下载策略（`createSensitiveDownloadSettings`、`resolveSensitiveDownloadDirectory`、`normalizeDownloadDirectory`、`isBrowserApiDownloadMode`），默认关闭，开启时校验 Tampermonkey「浏览器 API」下载模式并支持自定义 `sensitive` / `extreme` 相对子目录。
 - 在 `createPreviewEngine` 中优化竖长图预览体验：以高宽比达到阈值且高度超出可用视口判定长图，三态采用统一的定宽滚动容器（悬浮态顶部清晰展示并附底部渐隐提示；锁定态与全屏态支持滚轮和 `↑`/`↓` 纵向滚动且到边界停住，翻页交由 `←`/`→` 或点击；全屏按视口宽度分档居中展示：`>= 1024px` 取 `min(原图宽, 0.4 * 视口宽)`、`>= 768px` 取 `0.6 * 视口宽`、`>= 640px` 取 `0.8 * 视口宽`、`< 640px` 取 `视口宽`），并在高级设置中新增 `longImageAspectRatio` 阈值配置（默认 `3.0`，下限 `2.5`，支持全部 8 种语言）。
 - 在 `createPreviewEngine` 中为收藏/点赞角标新增交互与状态切换动画（按下回弹、请求进行中呼吸脉冲、点赞时的弹性放大与角标高光扫过动画，以及取消点赞时的轻柔收缩复原，并兼容 `prefers-reduced-motion`）。
 

@@ -8,6 +8,10 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ## [Unreleased]
 
+### Changed
+
+- Raise the default long-image aspect ratio threshold (`longImageAspectRatio`) from `3` to `4`.
+
 ## [2026.1209.0] - 2026-12-09
 
 ### Added

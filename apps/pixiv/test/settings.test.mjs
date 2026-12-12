@@ -53,6 +53,7 @@ describe("pixiv settings schema", () => {
       schema.defaults.orderType,
       enumsMod.IllustSortOrder.BY_BOOKMARK_COUNT
     );
+    assert.equal(schema.defaults.longImageAspectRatio, 4);
     assert.equal(schema.defaults.newIllustrationNoCacheMs, 1000 * 60 * 60 * 12);
     assert.equal(schema.defaults.requestMaxAttempts, null);
   });

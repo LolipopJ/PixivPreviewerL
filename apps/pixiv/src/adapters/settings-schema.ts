@@ -69,6 +69,9 @@ const [
     description: "settings_field_autoFavoriteOnDownload_desc",
     defaultValue: false,
   },
+  longImageAspectRatio: {
+    defaultValue: 4,
+  },
 });
 
 export const generalSettingsFields = [

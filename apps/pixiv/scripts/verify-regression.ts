@@ -292,7 +292,7 @@ assert.equal(
 );
 assert.equal(pixivSettingsSchema.defaults.showFavoriteCount, true);
 assert.equal(pixivSettingsSchema.defaults.autoFavoriteOnDownload, false);
-assert.equal(pixivSettingsSchema.defaults.longImageAspectRatio, 3);
+assert.equal(pixivSettingsSchema.defaults.longImageAspectRatio, 4);
 assert.equal(pixivSettingsSchema.defaults.separateSensitiveDownloads, false);
 assert.equal(pixivSettingsSchema.defaults.sensitiveDownloadDirectory, "");
 assert.equal(pixivSettingsSchema.defaults.extremeDownloadDirectory, "");
