@@ -1,5 +1,7 @@
 import type { WeiboPicture } from "#media";
 
+const canPlayFallbackMs = 800;
+
 export function renderLivePhoto(
   container: HTMLElement,
   picture: WeiboPicture,
@@ -13,23 +15,34 @@ export function renderLivePhoto(
   video.loop = true;
   video.playsInline = true;
   video.preload = "auto";
-  video.autoplay = true;
   video.draggable = false;
-  video.src = picture.animatedUrl;
+  let starting = false;
   let settled = false;
   let disposed = false;
+  let fallbackTimer: number | undefined;
+
+  const clearFallback = () => {
+    if (fallbackTimer !== undefined) {
+      window.clearTimeout(fallbackTimer);
+      fallbackTimer = undefined;
+    }
+  };
 
   const fail = () => {
     if (settled || disposed || signal.aborted) return;
     settled = true;
+    clearFallback();
     onError();
   };
 
   const play = () => {
-    if (settled || disposed || signal.aborted) return;
+    if (starting || settled || disposed || signal.aborted) return;
     const width = video.videoWidth;
     const height = video.videoHeight;
     if (!width || !height) return;
+    starting = true;
+    clearFallback();
+    if (video.parentElement !== container) container.append(video);
     void video
       .play()
       .then(() => {
@@ -40,15 +53,30 @@ export function renderLivePhoto(
       .catch(fail);
   };
 
-  video.addEventListener("loadedmetadata", play);
-  video.addEventListener("canplay", play);
+  const onCanPlay = () => {
+    if (starting || settled || disposed || signal.aborted) return;
+    if (video.readyState >= 4) {
+      play();
+      return;
+    }
+    if (fallbackTimer === undefined) {
+      fallbackTimer = window.setTimeout(play, canPlayFallbackMs);
+    }
+  };
+
+  video.addEventListener("canplaythrough", play);
+  video.addEventListener("canplay", onCanPlay);
   video.addEventListener("error", fail);
+  video.src = picture.animatedUrl;
+  video.load();
+
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    clearFallback();
     signal.removeEventListener("abort", dispose);
-    video.removeEventListener("loadedmetadata", play);
-    video.removeEventListener("canplay", play);
+    video.removeEventListener("canplaythrough", play);
+    video.removeEventListener("canplay", onCanPlay);
     video.removeEventListener("error", fail);
     video.pause();
     video.removeAttribute("src");
@@ -56,6 +84,5 @@ export function renderLivePhoto(
     video.remove();
   };
   signal.addEventListener("abort", dispose, { once: true });
-  container.append(video);
   return dispose;
 }

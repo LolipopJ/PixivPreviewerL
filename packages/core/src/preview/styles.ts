@@ -8,6 +8,7 @@ export const previewStyle = `
     background: rgba(31, 31, 31, 0.8);
     text-align: center;
     pointer-events: none;
+    contain: layout style;
   }
   .hover-preview.interactive { pointer-events: auto; }
   .hover-preview.fullscreen {
@@ -96,6 +97,7 @@ export const previewStyle = `
     box-sizing: border-box;
     padding: 12px;
     animation: pp-spin 1s linear infinite;
+    will-change: transform;
   }
   .preview-loading[data-overlay="true"] {
     position: absolute;
@@ -128,8 +130,8 @@ export const previewStyle = `
     left: 0;
     width: 40%;
     background: linear-gradient(90deg, rgb(0, 150, 250), #8fd8ff);
-    box-shadow: 0 0 6px rgba(120, 205, 255, 0.8);
     animation: pp-progress 1.1s ease-in-out infinite;
+    will-change: transform;
   }
   .preview-retry {
     display: grid;

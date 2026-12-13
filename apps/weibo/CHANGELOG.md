@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- Eliminate frame drops while hovering loading Weibo Live photos by scoping the native dock observer to the mounted back-to-top control without layout thrashing and buffering Live videos off-DOM until ready for a single playback start.
 - Fix like state not being recorded after triggering a like on `s.weibo.com` by parsing JSON payloads from `text/html` XHR responses, recognizing `/ajax_Mblog/likeAdd` as a toggle endpoint for both liking and unliking (alongside other search-page like endpoints), and reading liked state from the wrapping `a[action-type="feed_list_like"]` element.
 
 ## [2026.1209.0] - 2026-12-09

@@ -13,6 +13,7 @@
 
 ### 修复
 
+- 降低 `createPreviewEngine` 悬浮热路径开销：缓存同一目标上的重复 `pointermove` 识别，在同 ID 媒体节点替换时保留当前预览会话，并隔离预览面板布局与加载动画重绘。
 - 允许 `interceptNetwork` 对已显式命中 URL 规则的响应在服务端返回非 JSON `Content-Type`（如旧接口返回 `text/html`）时仍解析并派发 JSON 数据。
 
 ## [2026.1211.0] - 2026-12-11

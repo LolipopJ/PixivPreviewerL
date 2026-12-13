@@ -423,6 +423,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
 
   let target: Target | null = null;
   let targetId: string | null = null;
+  let lastEventTarget: EventTarget | null = null;
   let hover: AbortController | undefined;
   let page: AbortController | undefined;
   let disposeMedia: (() => void) | undefined;
@@ -730,6 +731,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     clearPage();
     hover?.abort();
     target = targetId = null;
+    lastEventTarget = null;
     stage.replaceChildren();
     meta.replaceChildren();
     pinned = false;
@@ -1262,6 +1264,18 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   function changeTarget(candidate: Target | null) {
     const id = candidate ? adapter.getTargetId(candidate) : null;
     if (candidate === target && id === targetId) return;
+    if (
+      candidate &&
+      id !== null &&
+      id === targetId &&
+      target &&
+      (!target.isConnected ||
+        (candidate.parentElement !== null &&
+          candidate.parentElement === target.parentElement))
+    ) {
+      target = candidate;
+      return;
+    }
     dismiss();
     if (!candidate || id === null) return;
     target = candidate;
@@ -1418,7 +1432,15 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       originX = pointerX;
       originY = pointerY;
       if (!event.composedPath().includes(panel)) {
-        changeTarget(adapter.findTarget(resolveEventTarget(event)));
+        const resolved = resolveEventTarget(event);
+        if (
+          resolved !== lastEventTarget ||
+          (target !== null &&
+            (!target.isConnected || adapter.getTargetId(target) !== targetId))
+        ) {
+          changeTarget(adapter.findTarget(resolved));
+          lastEventTarget = resolved;
+        }
       }
       if (!panel.hidden) schedulePosition();
     },

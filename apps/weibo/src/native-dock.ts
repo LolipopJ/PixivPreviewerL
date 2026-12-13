@@ -50,16 +50,53 @@ function findLegacyAnchor(panel: HTMLElement) {
 export function mountNativeDock(dock: HTMLElement, doc = document) {
   const view = doc.defaultView ?? window;
   let frame: number | undefined;
+  let cachedLegacyPanel: HTMLElement | null = null;
+  let cachedBackTop: HTMLElement | null = null;
+  let observedBackTop: HTMLElement | null = null;
+  let backTopObserver: MutationObserver | undefined;
+  const applied = {
+    position: "",
+    left: "",
+    right: "",
+    bottom: "",
+    zIndex: "",
+    visibility: "",
+  };
+
+  const setStyle = (key: keyof typeof applied, value: string) => {
+    if (applied[key] === value) return;
+    applied[key] = value;
+    dock.style[key] = value;
+  };
+
+  const watchBackTop = (element: HTMLElement | null) => {
+    if (element === observedBackTop) return;
+    backTopObserver?.disconnect();
+    backTopObserver = undefined;
+    observedBackTop = element;
+    if (!element) return;
+    backTopObserver = new MutationObserver(schedule);
+    backTopObserver.observe(element, {
+      attributes: true,
+      attributeFilter: ["class", "style", "hidden"],
+    });
+  };
 
   const sync = () => {
-    const legacyPanel = doc.querySelector<HTMLElement>(legacyPanelSelector);
+    const legacyPanel = cachedLegacyPanel?.isConnected
+      ? cachedLegacyPanel
+      : doc.querySelector<HTMLElement>(legacyPanelSelector);
+    cachedLegacyPanel = legacyPanel;
     const legacyAnchor = legacyPanel ? findLegacyAnchor(legacyPanel) : null;
     if (legacyPanel && legacyAnchor) {
-      dock.style.position = "relative";
-      dock.style.left = "";
-      dock.style.bottom = "";
-      dock.style.zIndex = "";
-      dock.style.visibility = "visible";
+      watchBackTop(null);
+      cachedBackTop = null;
+      setStyle("position", "relative");
+      setStyle("left", "");
+      setStyle("right", "");
+      setStyle("bottom", "");
+      setStyle("zIndex", "");
+      setStyle("visibility", "visible");
       if (
         dock.parentElement !== legacyPanel ||
         dock.nextElementSibling !== legacyAnchor
@@ -69,35 +106,39 @@ export function mountNativeDock(dock: HTMLElement, doc = document) {
       return;
     }
 
-    const backTop = doc.querySelector<HTMLElement>(backTopSelector);
+    const backTop = cachedBackTop?.isConnected
+      ? cachedBackTop
+      : doc.querySelector<HTMLElement>(backTopSelector);
+    cachedBackTop = backTop;
+    watchBackTop(backTop);
     if (!backTop) {
-      dock.style.visibility = "hidden";
+      setStyle("visibility", "hidden");
       return;
     }
     if (dock.parentElement !== doc.body) doc.body.append(dock);
     const rect = backTop.getBoundingClientRect();
     const style = view.getComputedStyle(backTop);
-    dock.style.position = "fixed";
-    dock.style.zIndex = "99";
     const dockWidth = dock.offsetWidth || 40;
     const backTopVisible =
       rect.width > 0 &&
       rect.height > 0 &&
       style.display !== "none" &&
       style.visibility !== "hidden";
+    setStyle("position", "fixed");
+    setStyle("zIndex", "99");
     if (backTopVisible) {
-      dock.style.right = "";
-      dock.style.left = `${rect.left + rect.width / 2 - dockWidth / 2}px`;
-      dock.style.bottom = `${Math.max(0, view.innerHeight - rect.top + 6)}px`;
-      dock.style.visibility = "visible";
+      setStyle("right", "");
+      setStyle("left", `${rect.left + rect.width / 2 - dockWidth / 2}px`);
+      setStyle("bottom", `${Math.max(0, view.innerHeight - rect.top + 6)}px`);
+      setStyle("visibility", "visible");
     } else if (backTop.matches(".m-gotop")) {
       // s.weibo.com 在页面顶部会隐藏 .m-gotop，仍保留右下角下载入口。
-      dock.style.left = "";
-      dock.style.right = "20px";
-      dock.style.bottom = "72px";
-      dock.style.visibility = "visible";
+      setStyle("left", "");
+      setStyle("right", "20px");
+      setStyle("bottom", "72px");
+      setStyle("visibility", "visible");
     } else {
-      dock.style.visibility = "hidden";
+      setStyle("visibility", "hidden");
     }
   };
 
@@ -116,13 +157,18 @@ export function mountNativeDock(dock: HTMLElement, doc = document) {
       )
     )
       return;
+    if (
+      (cachedLegacyPanel?.isConnected &&
+        dock.parentElement === cachedLegacyPanel) ||
+      observedBackTop?.isConnected
+    ) {
+      return;
+    }
     schedule();
   });
   observer.observe(doc.body, {
     childList: true,
     subtree: true,
-    attributes: true,
-    attributeFilter: ["class", "style", "hidden"],
   });
   const stopUrlChange = onUrlChange(schedule, view);
   view.addEventListener("scroll", schedule, { passive: true });
@@ -132,6 +178,7 @@ export function mountNativeDock(dock: HTMLElement, doc = document) {
     sync,
     disconnect() {
       observer.disconnect();
+      backTopObserver?.disconnect();
       stopUrlChange();
       view.removeEventListener("scroll", schedule);
       view.removeEventListener("resize", schedule);

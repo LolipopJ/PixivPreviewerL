@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { renderLivePhoto } from "../src/live-photo.ts";
 import { createWeiboPreviewAdapter } from "../src/preview.ts";
 import { createStatusIndex } from "../src/status-index.ts";
 
@@ -767,5 +768,94 @@ test("search page comment photos (.card-review) preview within the comment witho
     );
   } finally {
     env.restore();
+  }
+});
+
+test("renderLivePhoto buffers off-DOM until ready and starts playback once", async () => {
+  const origDocument = globalThis.document;
+  const origWindow = globalThis.window;
+  const listeners = new Map();
+  const appended = [];
+  let playCalls = 0;
+  let loadCalls = 0;
+  const video = {
+    muted: false,
+    loop: false,
+    playsInline: false,
+    preload: "",
+    draggable: true,
+    src: "",
+    videoWidth: 720,
+    videoHeight: 960,
+    readyState: 2,
+    parentElement: null,
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    load() {
+      loadCalls += 1;
+    },
+    play() {
+      playCalls += 1;
+      return Promise.resolve();
+    },
+    pause() {},
+    removeAttribute(name) {
+      if (name === "src") this.src = "";
+    },
+    remove() {
+      this.parentElement = null;
+    },
+  };
+  const container = {
+    append(node) {
+      node.parentElement = this;
+      appended.push(node);
+    },
+  };
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, "video");
+      return video;
+    },
+  };
+  globalThis.window = {
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+  };
+  try {
+    const controller = new AbortController();
+    const ready = [];
+    const dispose = renderLivePhoto(
+      container,
+      {
+        id: "live1",
+        url: "https://wx1.sinaimg.cn/large/live1.jpg",
+        animatedUrl: "https://f.video.weibocdn.com/live1.mov",
+      },
+      controller.signal,
+      (w, h) => ready.push([w, h]),
+      () => assert.fail("unexpected error")
+    );
+    assert.equal(typeof dispose, "function");
+    assert.equal(loadCalls, 1);
+    assert.equal(appended.length, 0);
+    assert.equal(playCalls, 0);
+
+    video.readyState = 4;
+    for (const fn of listeners.get("canplaythrough") ?? []) fn();
+    for (const fn of listeners.get("canplay") ?? []) fn();
+    await Promise.resolve();
+    assert.equal(appended.length, 1);
+    assert.equal(playCalls, 1);
+    assert.deepEqual(ready, [[720, 960]]);
+    controller.abort();
+  } finally {
+    globalThis.document = origDocument;
+    globalThis.window = origWindow;
   }
 });

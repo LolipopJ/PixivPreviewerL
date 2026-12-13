@@ -2862,3 +2862,88 @@ test("long image preview scrolls vertically on wheel and Up/Down while Left/Righ
     restore();
   }
 });
+
+test("pointermove caches repeated target hits and keeps session across same-id node swap", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const container = new FakeElement("div");
+    const imgTarget = new FakeElement("img");
+    const videoTarget = new FakeElement("video");
+    container.append(imgTarget);
+    let activeTarget = imgTarget;
+    let findTargetCalls = 0;
+    let resolveGalleryCalls = 0;
+
+    createPreviewEngine(
+      host,
+      {
+        findTarget(el) {
+          findTargetCalls += 1;
+          return el === imgTarget || el === videoTarget ? el : null;
+        },
+        getTargetId(el) {
+          return el === imgTarget || el === videoTarget ? "same-id" : null;
+        },
+        resolveGallery() {
+          resolveGalleryCalls += 1;
+          return {
+            id: "g-swap",
+            items: [
+              {
+                originalUrl: "https://example.com/live.jpg",
+                loadImage: async () =>
+                  Object.assign(new FakeElement("img"), {
+                    naturalWidth: 200,
+                    naturalHeight: 200,
+                  }),
+              },
+            ],
+          };
+        },
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          holdDelay: 450,
+          overlayDelay: 150,
+          downloadNoticeMs: 1500,
+          showFavoriteCount: false,
+        }),
+        subscribeSettings: () => () => {},
+      }
+    );
+
+    const move = (el, x, y) => {
+      const event = Object.assign(new Event("pointermove"), {
+        pointerType: "mouse",
+        clientX: x,
+        clientY: y,
+        ctrlKey: false,
+        metaKey: false,
+      });
+      Object.defineProperty(event, "target", { value: el });
+      doc.dispatchEvent(event);
+    };
+
+    move(activeTarget, 100, 100);
+    move(activeTarget, 102, 102);
+    move(activeTarget, 105, 105);
+    assert.equal(findTargetCalls, 1);
+
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(resolveGalleryCalls, 1);
+
+    // Replace img with video inside the same container keeping the same targetId
+    imgTarget.remove();
+    imgTarget.isConnected = false;
+    container.append(videoTarget);
+    activeTarget = videoTarget;
+    move(activeTarget, 106, 106);
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(resolveGalleryCalls, 1);
+  } finally {
+    restore();
+  }
+});
