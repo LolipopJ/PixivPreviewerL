@@ -20,6 +20,7 @@
     "test": "node --test"
   },
   "imports": {
+    "#ajax": "./src/ajax.ts",
     "#dom": "./src/dom.ts",
     "#i18n": "./src/i18n/index.ts",
     "#likes": "./src/likes.ts",

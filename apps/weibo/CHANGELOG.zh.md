@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 支持微博搜索页（`s.weibo.com`）：识别 `.media-piclist` / `.media-pic` 配图、`.card-comment` 转发卡片与 `.card-review` 评论配图；通过 `GM_xmlhttpRequest` 拉取完整画廊、Live 图与点赞信息；支持搜索页原生点赞按钮代理点击（兼容搜索页点赞接口与 `code: "100000"` 确认）及跨域 `setStatusLike` 回退（自动从 `weibo.com` 响应头提取 `XSRF-TOKEN`）；同时将下载管理按钮挂载在 `#pl_common_scrollToTop .m-gotop` 上方并在页面顶部隐藏 `.m-gotop` 时保留右下角入口。
+
+### 修复
+
+- 修复在 `s.weibo.com` 触发点赞后无法记录点赞状态的问题：兼容搜索页以 `text/html` 返回 JSON 的点赞响应、将 `/ajax_Mblog/likeAdd` 同时识别为点赞与取消点赞的切换接口（以及其余搜索页点赞路径），并同步读取外层 `a[action-type="feed_list_like"]` 的已赞标题与类名状态。
+
 ## [2026.1209.0] - 2026-12-09
 
 ### 新增

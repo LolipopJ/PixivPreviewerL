@@ -4,7 +4,7 @@ import { onUrlChange } from "@previewer/core/infra/navigation";
 const legacyPanelSelector =
   '.woo-panel-main[node-type="scrollToTop"], #pl_common_scrollToTop .woo-panel-main, .m-gotop.woo-panel-main';
 const backTopSelector =
-  '.woo-panel-main[class*="_backTop_"], .woo-panel-main[class*="_backtop_"], .woo-panel-main[class*="_backTop"]';
+  '.woo-panel-main[class*="_backTop_"], .woo-panel-main[class*="_backtop_"], .woo-panel-main[class*="_backTop"], #pl_common_scrollToTop .m-gotop, .m-gotop';
 
 /** 复用微博原生浮动项的尺寸、配色和 woo-font 图标。 */
 export const nativeDockStyle = `
@@ -80,15 +80,25 @@ export function mountNativeDock(dock: HTMLElement, doc = document) {
     dock.style.position = "fixed";
     dock.style.zIndex = "99";
     const dockWidth = dock.offsetWidth || 40;
-    dock.style.left = `${rect.left + rect.width / 2 - dockWidth / 2}px`;
-    dock.style.bottom = `${Math.max(0, view.innerHeight - rect.top + 6)}px`;
-    dock.style.visibility =
+    const backTopVisible =
       rect.width > 0 &&
       rect.height > 0 &&
       style.display !== "none" &&
-      style.visibility !== "hidden"
-        ? "visible"
-        : "hidden";
+      style.visibility !== "hidden";
+    if (backTopVisible) {
+      dock.style.right = "";
+      dock.style.left = `${rect.left + rect.width / 2 - dockWidth / 2}px`;
+      dock.style.bottom = `${Math.max(0, view.innerHeight - rect.top + 6)}px`;
+      dock.style.visibility = "visible";
+    } else if (backTop.matches(".m-gotop")) {
+      // s.weibo.com 在页面顶部会隐藏 .m-gotop，仍保留右下角下载入口。
+      dock.style.left = "";
+      dock.style.right = "20px";
+      dock.style.bottom = "72px";
+      dock.style.visibility = "visible";
+    } else {
+      dock.style.visibility = "hidden";
+    }
   };
 
   const schedule = () => {

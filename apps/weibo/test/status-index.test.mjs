@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createStatusIndex, isWeiboAjax } from "../src/status-index.ts";
+import {
+  createStatusIndex,
+  isWeiboAjax,
+  requestWeiboStatus,
+} from "../src/status-index.ts";
 
 test("the session index resolves ids, aliases, and pictures", () => {
   const index = createStatusIndex();
@@ -247,4 +251,48 @@ test("setLike updates the original status through aliases and notifies subscribe
   assert.equal(index.get("400")?.liked, true);
   assert.equal(index.get("400")?.likeCount, 562);
   assert.deepEqual(seen.at(-1), { id: "400", liked: true, count: 562 });
+});
+
+test("requestWeiboStatus uses GM_xmlhttpRequest against weibo.com on s.weibo.com", async () => {
+  const originalLocation = globalThis.location;
+  const originalGm = globalThis.GM_xmlhttpRequest;
+  const gmCalls = [];
+  Object.defineProperty(globalThis, "location", {
+    configurable: true,
+    value: { origin: "https://s.weibo.com", hostname: "s.weibo.com" },
+  });
+  globalThis.GM_xmlhttpRequest = (details) => {
+    gmCalls.push(details);
+    details.onload?.({
+      status: 200,
+      responseText: JSON.stringify({ ok: 1, mid: "777", pic_ids: ["p1"] }),
+    });
+    return { abort() {} };
+  };
+  try {
+    const payload = await requestWeiboStatus("777");
+    assert.deepEqual(payload, { ok: 1, mid: "777", pic_ids: ["p1"] });
+    assert.equal(gmCalls.length, 1);
+    assert.equal(gmCalls[0].method, "GET");
+    assert.equal(
+      gmCalls[0].url,
+      "https://weibo.com/ajax/statuses/show?id=777&locale=zh-CN&isGetLongText=true"
+    );
+    assert.equal(gmCalls[0].anonymous, false);
+    assert.equal(gmCalls[0].headers.Referer, "https://weibo.com/");
+  } finally {
+    if (originalLocation === undefined) {
+      delete globalThis.location;
+    } else {
+      Object.defineProperty(globalThis, "location", {
+        configurable: true,
+        value: originalLocation,
+      });
+    }
+    if (originalGm === undefined) {
+      delete globalThis.GM_xmlhttpRequest;
+    } else {
+      globalThis.GM_xmlhttpRequest = originalGm;
+    }
+  }
 });

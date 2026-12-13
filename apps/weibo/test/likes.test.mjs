@@ -22,6 +22,7 @@ globalThis.fetch = async (url, options) => {
   return nextResponse(url, options);
 };
 
+const { resetCachedWeiboCsrfToken } = await import("../src/ajax.ts");
 const {
   clickNativeLikeButton,
   isWeiboLikeMutationUrl,
@@ -595,4 +596,226 @@ test("readWeiboLikeButtonState recognizes liked buttons even when title stays �
     ]
   );
   assert.equal(readWeiboLikeButtonState(unlikedSvg), false);
+});
+
+test("s.weibo.com supports native like proxy-click, legacy endpoints, and Set-Cookie XSRF-TOKEN fallback", async () => {
+  const originalLocation = globalThis.location;
+  const originalCookie = globalThis.document.cookie;
+  const originalGm = globalThis.GM_xmlhttpRequest;
+  const gmCalls = [];
+  resetCachedWeiboCsrfToken();
+  Object.defineProperty(globalThis, "location", {
+    configurable: true,
+    value: { origin: "https://s.weibo.com", hostname: "s.weibo.com" },
+  });
+  globalThis.document.cookie = "SUB=secret";
+
+  try {
+    assert.equal(
+      isWeiboLikeMutationUrl(
+        "https://s.weibo.com/ajax_Mblog/likeAdd",
+        "setLike"
+      ),
+      true
+    );
+    assert.equal(
+      isWeiboLikeMutationUrl(
+        "https://s.weibo.com/ajax_Mblog/likeDel",
+        "cancelLike"
+      ),
+      true
+    );
+    assert.equal(
+      isWeiboLikeMutationUrl("https://s.weibo.com/aj/v6/like/add", "setLike"),
+      true
+    );
+
+    // Native button inside search card resolves and confirms code 100000 without s.weibo.com XSRF cookie
+    const card = new FakeElement("div", {
+      class: "card-wrap",
+      "action-type": "feed_list_item",
+      mid: "555666",
+    });
+    const target = card.append(new FakeElement("img"));
+    const likeBtn = card.append(
+      new FakeElement("button", { class: "woo-like-main", title: "赞" })
+    );
+    const matched = resolveNativeLikeButton(target, "555666", false);
+    assert.equal(matched?.status, "ready");
+    assert.equal(matched?.button, likeBtn);
+
+    const page = createFakePage(async (url) =>
+      createJsonResponse({ code: "100000" }, url)
+    );
+    likeBtn.onClick = () => {
+      likeBtn.setAttribute("class", "woo-like-main woo-like-liked");
+      void page.fetch("https://s.weibo.com/ajax_Mblog/likeAdd");
+    };
+    await clickNativeLikeButton(likeBtn, true, new AbortController().signal, {
+      page,
+      settleDelayMs: 10,
+    });
+
+    // Direct fallback on s.weibo.com captures XSRF-TOKEN from weibo.com Set-Cookie response header
+    globalThis.GM_xmlhttpRequest = (details) => {
+      gmCalls.push(details);
+      if (details.method === "GET") {
+        details.onload?.({
+          status: 200,
+          responseText: JSON.stringify({ ok: 1 }),
+          responseHeaders: "set-cookie: XSRF-TOKEN=from-header%3D9; Path=/\r\n",
+        });
+      } else {
+        details.onload?.({
+          status: 200,
+          responseText: JSON.stringify({ ok: 1 }),
+          responseHeaders: "",
+        });
+      }
+      return { abort() {} };
+    };
+    await setStatusLike("123456", true, new AbortController().signal);
+    assert.equal(gmCalls.length, 2);
+    assert.equal(gmCalls[0].method, "GET");
+    assert.equal(gmCalls[1].method, "POST");
+    assert.equal(gmCalls[1].url, "https://weibo.com/ajax/statuses/setLike");
+    assert.equal(gmCalls[1].anonymous, false);
+    assert.equal(gmCalls[1].data, "id=123456");
+    assert.equal(gmCalls[1].headers["X-XSRF-TOKEN"], "from-header=9");
+    assert.equal(gmCalls[1].headers.Referer, "https://weibo.com/");
+  } finally {
+    resetCachedWeiboCsrfToken();
+    globalThis.document.cookie = originalCookie;
+    Object.defineProperty(globalThis, "location", {
+      configurable: true,
+      value: originalLocation,
+    });
+    if (originalGm === undefined) {
+      delete globalThis.GM_xmlhttpRequest;
+    } else {
+      globalThis.GM_xmlhttpRequest = originalGm;
+    }
+  }
+});
+
+test("s.weibo.com records like state from text/html XHR responses and parent anchor title/class updates", async () => {
+  const originalLocation = globalThis.location;
+  const originalCookie = globalThis.document.cookie;
+  Object.defineProperty(globalThis, "location", {
+    configurable: true,
+    value: { origin: "https://s.weibo.com", hostname: "s.weibo.com" },
+  });
+  globalThis.document.cookie = "SUB=secret";
+
+  try {
+    assert.equal(
+      isWeiboLikeMutationUrl("https://s.weibo.com/ajax_Mblog/like", "setLike"),
+      true
+    );
+    assert.equal(
+      isWeiboLikeMutationUrl(
+        "https://s.weibo.com/ajax_Mblog/like",
+        "cancelLike"
+      ),
+      true
+    );
+
+    const card = new FakeElement("div", {
+      class: "card-wrap",
+      "action-type": "feed_list_item",
+      mid: "777888",
+    });
+    const target = card.append(new FakeElement("img"));
+    const anchor = card.append(
+      new FakeElement("a", {
+        "action-type": "feed_list_like",
+        "action-data": "mid=777888",
+        title: "赞",
+      })
+    );
+    const likeBtn = anchor.append(
+      new FakeElement("button", { class: "woo-like-main" })
+    );
+
+    assert.equal(readWeiboLikeButtonState(likeBtn), false);
+    const matched = resolveNativeLikeButton(target, "777888", false);
+    assert.equal(matched?.status, "ready");
+    assert.equal(matched?.button, likeBtn);
+
+    class FakeXhr extends EventTarget {
+      responseURL = "https://s.weibo.com/ajax_Mblog/likeAdd";
+      responseType = "";
+      responseText = JSON.stringify({ code: "100000", msg: "" });
+      getResponseHeader(name) {
+        return name.toLowerCase() === "content-type"
+          ? "text/html; charset=utf-8"
+          : null;
+      }
+      send() {
+        this.dispatchEvent(new Event("load"));
+      }
+    }
+    const page = {
+      fetch: async () => createJsonResponse({}, "https://s.weibo.com/"),
+      XMLHttpRequest: FakeXhr,
+    };
+    likeBtn.onClick = () => {
+      anchor.setAttribute("title", "取消赞");
+      const xhr = new page.XMLHttpRequest();
+      xhr.send();
+    };
+
+    await clickNativeLikeButton(likeBtn, true, new AbortController().signal, {
+      page,
+      settleDelayMs: 10,
+    });
+    assert.equal(readWeiboLikeButtonState(likeBtn), true);
+
+    // s.weibo.com 取消点赞同样请求 /ajax_Mblog/likeAdd 并返回 data.is_del: 1
+    assert.equal(
+      isWeiboLikeMutationUrl(
+        "https://s.weibo.com/ajax_Mblog/likeAdd?__rnd=1797161624182",
+        "cancelLike"
+      ),
+      true
+    );
+    class FakeUnlikeXhr extends EventTarget {
+      responseURL =
+        "https://s.weibo.com/ajax_Mblog/likeAdd?__rnd=1797161624182";
+      responseType = "";
+      responseText = JSON.stringify({
+        code: "100000",
+        data: { is_del: 1 },
+        msg: "",
+      });
+      getResponseHeader(name) {
+        return name.toLowerCase() === "content-type"
+          ? "text/html; charset=utf-8"
+          : null;
+      }
+      send() {
+        this.dispatchEvent(new Event("load"));
+      }
+    }
+    const unlikePage = {
+      fetch: async () => createJsonResponse({}, "https://s.weibo.com/"),
+      XMLHttpRequest: FakeUnlikeXhr,
+    };
+    likeBtn.onClick = () => {
+      anchor.setAttribute("title", "赞");
+      const xhr = new unlikePage.XMLHttpRequest();
+      xhr.send();
+    };
+    await clickNativeLikeButton(likeBtn, false, new AbortController().signal, {
+      page: unlikePage,
+      settleDelayMs: 10,
+    });
+    assert.equal(readWeiboLikeButtonState(likeBtn), false);
+  } finally {
+    globalThis.document.cookie = originalCookie;
+    Object.defineProperty(globalThis, "location", {
+      configurable: true,
+      value: originalLocation,
+    });
+  }
 });

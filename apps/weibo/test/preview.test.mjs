@@ -43,7 +43,7 @@ function installDomEnv(pathname = "/u/2") {
       let current = this;
       while (current) {
         if (
-          selector === ".woo-picture-main" &&
+          selector.includes(".woo-picture-main") &&
           current.className.includes("woo-picture-main")
         ) {
           return current;
@@ -61,9 +61,10 @@ function installDomEnv(pathname = "/u/2") {
           return current;
         }
         if (
-          selector === ".retweet, [class*='_retweet_']" &&
+          selector.includes(".retweet") &&
           (current.className.split(/\s+/).includes("retweet") ||
-            current.className.includes("_retweet_"))
+            current.className.includes("_retweet_") ||
+            current.className.split(/s+/).includes("card-comment"))
         ) {
           return current;
         }
@@ -509,7 +510,7 @@ test("findTarget and resolveGallery preview playing Live photo video elements", 
     const picMain = new env.FakeElement({
       className: "woo-picture-main",
       queryResults: {
-        "img.woo-picture-img, img[class*='_focusImg_'], img[class*='_customPoster_'], video[poster]":
+        "img.woo-picture-img, img[class*='_focusImg_'], img[class*='_customPoster_'], .media-piclist img, .media-pic img, video[poster]":
           [placeholderImg, liveVideo],
       },
     });
@@ -520,7 +521,7 @@ test("findTarget and resolveGallery preview playing Live photo video elements", 
       attrs: { mid: "5373191310282199" },
       matches: (selector) => selector.includes("article"),
       queryResults: {
-        "img.woo-picture-img, img[class*='_focusImg_'], img[class*='_customPoster_'], video[poster]":
+        "img.woo-picture-img, img[class*='_focusImg_'], img[class*='_customPoster_'], .media-piclist img, .media-pic img, video[poster]":
           [placeholderImg, liveVideo],
       },
     });
@@ -571,4 +572,200 @@ test("loadMeta still returns like state when showFavoriteCount is off but autoFa
   assert.deepEqual(meta, {
     favorite: { count: 12, favorited: false },
   });
+});
+
+test("search page cards (.media-piclist li) preview photos, overlays, and retweets (.card-comment)", async () => {
+  const env = installDomEnv("/weibo");
+  try {
+    const resolvedIds = [];
+    const index = createStatusIndex({
+      requestDetail: async (id) => {
+        resolvedIds.push(id);
+        if (id === "501") {
+          return {
+            ok: 1,
+            mid: "501",
+            mblogid: "Search501",
+            attitudes_status: 0,
+            attitudes_count: 18,
+            pic_ids: ["s1", "s2"],
+            pic_infos: {
+              s1: { largest: { url: "https://wx1.sinaimg.cn/large/s1.jpg" } },
+              s2: { largest: { url: "https://wx1.sinaimg.cn/large/s2.jpg" } },
+            },
+          };
+        }
+        return {
+          ok: 1,
+          mid: "602",
+          mblogid: "Orig602",
+          attitudes_status: 1,
+          attitudes_count: 42,
+          pic_ids: ["r1"],
+          pic_infos: {
+            r1: { largest: { url: "https://wx2.sinaimg.cn/large/r1.jpg" } },
+          },
+        };
+      },
+    });
+    const adapter = createWeiboPreviewAdapter(index);
+
+    const img1 = new env.FakeHTMLImageElement(
+      "https://wx1.sinaimg.cn/orj360/s1.jpg",
+      { matches: (selector) => selector.includes(".media-piclist img") }
+    );
+    const img2 = new env.FakeHTMLImageElement(
+      "https://wx1.sinaimg.cn/orj360/s2.jpg",
+      { matches: (selector) => selector.includes(".media-piclist img") }
+    );
+    const overlay = new env.FakeElement({ className: "icon-live" });
+    const li1 = new env.FakeElement({
+      matches: (selector) => selector.includes(".media-piclist li"),
+      queryResults: {
+        "img.woo-picture-img, img[class*='_focusImg_'], img[class*='_customPoster_'], .media-piclist img, .media-pic img, video[poster]":
+          [img1],
+      },
+    });
+    const li2 = new env.FakeElement({
+      matches: (selector) => selector.includes(".media-piclist li"),
+      queryResults: {
+        "img.woo-picture-img, img[class*='_focusImg_'], img[class*='_customPoster_'], .media-piclist img, .media-pic img, video[poster]":
+          [img2],
+      },
+    });
+    const card = new env.FakeElement({
+      className: "card-wrap",
+      attrs: { "action-type": "feed_list_item", mid: "501" },
+      matches: (selector) => selector.includes("feed_list_item"),
+      queryResults: {
+        "img.woo-picture-img, img[class*='_focusImg_'], img[class*='_customPoster_'], .media-piclist img, .media-pic img, video[poster]":
+          [img1, img2],
+      },
+    });
+    li1.parentElement = card;
+    li2.parentElement = card;
+    img1.parentElement = li1;
+    img2.parentElement = li2;
+    overlay.parentElement = li2;
+
+    assert.equal(adapter.findTarget(img1), img1);
+    assert.equal(adapter.findTarget(overlay), img2);
+
+    const gallery = await adapter.resolveGallery(
+      img2,
+      new AbortController().signal
+    );
+    assert.ok(gallery);
+    assert.deepEqual(resolvedIds, ["501"]);
+    assert.equal(gallery.id, "501");
+    assert.equal(gallery.initialIndex, 1);
+    assert.deepEqual(
+      gallery.items.map((item) => item.originalUrl),
+      [
+        "https://wx1.sinaimg.cn/large/s1.jpg",
+        "https://wx1.sinaimg.cn/large/s2.jpg",
+      ]
+    );
+
+    // Retweet inside .card-comment resolves original status via its link instead of outer mid
+    const retweetImg = new env.FakeHTMLImageElement(
+      "https://wx2.sinaimg.cn/orj360/r1.jpg",
+      { matches: (selector) => selector.includes(".media-piclist img") }
+    );
+    const retweetLi = new env.FakeElement({
+      matches: (selector) => selector.includes(".media-piclist li"),
+      queryResults: {
+        "img.woo-picture-img, img[class*='_focusImg_'], img[class*='_customPoster_'], .media-piclist img, .media-pic img, video[poster]":
+          [retweetImg],
+      },
+    });
+    const retweetLink = { href: "https://weibo.com/999/Orig602?refer_flag=1" };
+    const cardComment = new env.FakeElement({
+      className: "card-comment",
+      queryResults: {
+        "a[href]": [retweetLink],
+        "img.woo-picture-img, img[class*='_focusImg_'], img[class*='_customPoster_'], .media-piclist img, .media-pic img, video[poster]":
+          [retweetImg],
+      },
+    });
+    const outerRepost = new env.FakeElement({
+      className: "card-wrap",
+      attrs: { "action-type": "feed_list_item", mid: "9999" },
+      matches: (selector) => selector.includes("feed_list_item"),
+    });
+    cardComment.parentElement = outerRepost;
+    retweetLi.parentElement = cardComment;
+    retweetImg.parentElement = retweetLi;
+
+    assert.equal(adapter.findTarget(retweetImg), retweetImg);
+    const retweetGallery = await adapter.resolveGallery(
+      retweetImg,
+      new AbortController().signal
+    );
+    assert.ok(retweetGallery);
+    assert.deepEqual(resolvedIds, ["501", "Orig602"]);
+    assert.equal(retweetGallery.id, "602");
+    assert.equal(
+      retweetGallery.items[0].originalUrl,
+      "https://wx2.sinaimg.cn/large/r1.jpg"
+    );
+  } finally {
+    env.restore();
+  }
+});
+
+test("search page comment photos (.card-review) preview within the comment without post likes", async () => {
+  const env = installDomEnv("/weibo");
+  try {
+    const index = createStatusIndex();
+    index.add({ mid: "501", attitudes_status: 1, attitudes_count: 99 });
+    const adapter = createWeiboPreviewAdapter(index);
+    const commentImg = new env.FakeHTMLImageElement(
+      "https://wx3.sinaimg.cn/orj360/c1.jpg",
+      { matches: (selector) => selector.includes(".media-piclist img") }
+    );
+    const li = new env.FakeElement({
+      matches: (selector) => selector.includes(".media-piclist li"),
+      queryResults: {
+        "img.woo-picture-img, img[class*='_focusImg_'], img[class*='_customPoster_'], .media-piclist img, .media-pic img, video[poster]":
+          [commentImg],
+      },
+    });
+    const review = new env.FakeElement({
+      className: "card-review",
+      matches: (selector) => selector.includes(".card-review"),
+      queryResults: {
+        "img.woo-picture-img, img[class*='_focusImg_'], img[class*='_customPoster_'], .media-piclist img, .media-pic img, video[poster]":
+          [commentImg],
+      },
+    });
+    const card = new env.FakeElement({
+      className: "card-wrap",
+      attrs: { "action-type": "feed_list_item", mid: "501" },
+      matches: (selector) => selector.includes("feed_list_item"),
+    });
+    review.parentElement = card;
+    li.parentElement = review;
+    commentImg.parentElement = li;
+
+    assert.equal(adapter.findTarget(commentImg), commentImg);
+    const gallery = await adapter.resolveGallery(
+      commentImg,
+      new AbortController().signal
+    );
+    assert.ok(gallery);
+    assert.equal(gallery.context?.comment, true);
+    assert.equal(gallery.items.length, 1);
+    assert.equal(
+      await adapter.loadMeta(
+        commentImg,
+        gallery.id,
+        new AbortController().signal,
+        gallery.context
+      ),
+      null
+    );
+  } finally {
+    env.restore();
+  }
 });

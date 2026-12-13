@@ -1,6 +1,7 @@
 import { createLru } from "@previewer/core/infra/lru";
 import { interceptNetwork } from "@previewer/core/infra/network-interceptor";
 
+import { requestWeiboAjaxJson } from "#ajax";
 import type { WeiboStatusRecord } from "#media";
 import { collectStatuses } from "#media";
 
@@ -20,22 +21,15 @@ interface AlbumState {
   byPid: Map<string, string>;
 }
 
-async function requestWeiboStatus(id: string, signal?: AbortSignal) {
-  const page = typeof unsafeWindow === "undefined" ? window : unsafeWindow;
-  const request = page.fetch.bind(page);
-  const response = await request(
-    `${page.location.origin}/ajax/statuses/show?id=${encodeURIComponent(id)}&locale=zh-CN&isGetLongText=true`,
-    {
-      credentials: "same-origin",
-      signal,
-      headers: {
-        Accept: "application/json, text/plain, */*",
-        "X-Requested-With": "XMLHttpRequest",
-      },
-    }
-  );
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response.json();
+export async function requestWeiboStatus(id: string, signal?: AbortSignal) {
+  return requestWeiboAjaxJson({
+    path: `/ajax/statuses/show?id=${encodeURIComponent(id)}&locale=zh-CN&isGetLongText=true`,
+    signal,
+    headers: {
+      Accept: "application/json, text/plain, */*",
+      "X-Requested-With": "XMLHttpRequest",
+    },
+  });
 }
 
 export function createStatusIndex(options: StatusIndexOptions = {}) {

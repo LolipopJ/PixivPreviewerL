@@ -7,7 +7,7 @@
 ## Requirements
 
 ### Requirement: Weibo userscript entry and supported surfaces
-独立的微博 Tampermonkey 用户脚本 SHALL 在桌面 `weibo.com` 上为渲染微博信息流的页面（包括首页、推荐、分组、用户主页和详情页）与用户相册提供图片预览和快捷按钮，并在站内导航或信息流挂载/卸载后按当前页面更新这些功能。信息流页面 SHALL 依据页面渲染的微博条目自动识别，而不是依赖固定路由清单。预览的触发目标 SHALL 是这些页面中的微博配图缩略图。
+独立的微博 Tampermonkey 用户脚本 SHALL 在桌面 `weibo.com`（包括首页、推荐、分组、用户主页、详情页与用户相册）以及微博搜索页 `s.weibo.com` 上提供图片预览和快捷按钮，并在站内导航或信息流挂载/卸载后按当前页面更新这些功能。信息流页面 SHALL 依据页面渲染的微博条目自动识别，而不是依赖固定路由清单。预览的触发目标 SHALL 是这些页面中的微博配图缩略图。
 
 #### Scenario: Enter and leave a feed page in the same tab
 - **WHEN** 用户通过站内导航进入任一信息流页面或用户相册，再切换到没有微博条目的页面

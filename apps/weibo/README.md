@@ -19,9 +19,9 @@ WeiboPreviewer adds hover previews for Weibo photos: open a post's original gall
 
 ## Page support
 
-- Feed pages are detected from page markup rather than a route list: the script enables previews and shortcuts when the page renders Weibo posts (`article`, `[action-type='feed_list_item']`, or `.vue-feed-item`), covering the home feed, hot feed, group feeds such as `/mygroups?gid=...`, profile feeds, and post detail pages.
+- Feed pages are detected from page markup rather than a route list: the script enables previews and shortcuts when the page renders Weibo posts (`article`, `[action-type='feed_list_item']`, or `.vue-feed-item`), covering the home feed, hot feed, group feeds such as `/mygroups?gid=...`, profile feeds, post detail pages, and Weibo search pages (`s.weibo.com`).
 - Album pages are profile URLs with `?tabtype=album`, including `/u/<uid>?tabtype=album`.
-- Gallery items are `img.woo-picture-img`, focus-cropped `img[class*="_focusImg_"]`, animated-poster `img[class*="_customPoster_"]`, or autoplaying GIF `video[poster]` elements inside `.woo-picture-main`. Avatars, play overlays, and standalone videos never open a preview.
+- Gallery items are `img.woo-picture-img`, focus-cropped `img[class*="_focusImg_"]`, animated-poster `img[class*="_customPoster_"]`, or autoplaying GIF `video[poster]` elements inside `.woo-picture-main`, as well as `.media-piclist img` items inside `.media-piclist li` on `s.weibo.com` search result cards. Avatars, play overlays, and standalone videos never open a preview.
 - Album image-wall tiles are matched to one `mid` each in display order. The script reads a status detail once for the full gallery, Live photo motion, and like state.
 - Media and like state come from Weibo JSON (`pic_ids`/`pic_infos`, Live photo `video`, and `attitudes_status`).
 - Comment photos preview inside their own comment: paging only covers that comment's images, and the preview hides like metadata, keeping just the page counter and download button.
@@ -39,7 +39,7 @@ WeiboPreviewer adds hover previews for Weibo photos: open a post's original gall
 
 ## Compatibility
 
-Requires Chrome 107 or newer. Supports desktop `weibo.com`.
+Requires Chrome 107 or newer. Supports desktop `weibo.com` and Weibo search (`s.weibo.com`).
 
 ## Installation
 

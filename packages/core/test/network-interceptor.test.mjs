@@ -64,3 +64,35 @@ test("skips non-JSON and unmatched responses", async () => {
   await new Promise(setImmediate);
   assert.deepEqual(seen, []);
 });
+
+test("parses JSON bodies on matched URLs even when Content-Type is text/html", async () => {
+  const page = {
+    fetch: async () =>
+      new Response(JSON.stringify({ code: "100000" }), {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      }),
+    XMLHttpRequest: class extends EventTarget {
+      responseURL = url;
+      responseType = "";
+      responseText = JSON.stringify({ code: "100000", from: "xhr" });
+      getResponseHeader() {
+        return "text/html; charset=utf-8";
+      }
+      send() {
+        this.dispatchEvent(new Event("load"));
+      }
+    },
+  };
+  const seen = [];
+  interceptNetwork(
+    page,
+    (target) => target === url,
+    (data) => seen.push(data)
+  );
+  await page.fetch(url);
+  await new Promise(setImmediate);
+  const request = new page.XMLHttpRequest();
+  request.send();
+  await new Promise(setImmediate);
+  assert.deepEqual(seen, [{ code: "100000" }, { code: "100000", from: "xhr" }]);
+});

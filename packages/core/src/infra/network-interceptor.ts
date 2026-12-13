@@ -10,6 +10,18 @@ function jsonType(contentType: string | null) {
   return /[/+]json$/i.test(contentType?.split(";")[0].trim() ?? "");
 }
 
+function parseJsonText(text: string, isJsonContentType: boolean): unknown {
+  const trimmed = text.trimStart();
+  if (
+    !isJsonContentType &&
+    !trimmed.startsWith("{") &&
+    !trimmed.startsWith("[")
+  ) {
+    return undefined;
+  }
+  return JSON.parse(text);
+}
+
 function matching(subscribers: Set<Subscriber>, url: string) {
   return Array.from(subscribers).filter(({ matches }) => {
     try {
@@ -32,7 +44,6 @@ function install(page: PageNetwork, subscribers: Set<Subscriber>) {
     const result = Reflect.apply(fetch, this, args);
     void result
       .then(async (response: Response) => {
-        if (!jsonType(response.headers.get("content-type"))) return;
         const input = args[0];
         const url =
           response.url ||
@@ -40,8 +51,16 @@ function install(page: PageNetwork, subscribers: Set<Subscriber>) {
             ? input.url
             : String(input));
         const receivers = matching(subscribers, url);
-        if (receivers.length)
+        if (!receivers.length) return;
+        const isJson = jsonType(response.headers.get("content-type"));
+        if (isJson) {
           await dispatch(receivers, await response.clone().json(), url);
+          return;
+        }
+        const clone = response.clone();
+        if (typeof clone.text !== "function") return;
+        const parsed = parseJsonText(await clone.text(), false);
+        if (parsed !== undefined) await dispatch(receivers, parsed, url);
       })
       .catch(() => {});
     return result;
@@ -55,16 +74,18 @@ function install(page: PageNetwork, subscribers: Set<Subscriber>) {
       this.addEventListener("load", () => {
         try {
           const url = this.responseURL;
-          if (!jsonType(this.getResponseHeader("content-type"))) return;
           const receivers = matching(subscribers, url);
           if (!receivers.length) return;
+          const isJson = jsonType(this.getResponseHeader("content-type"));
           const kind = this.responseType;
           const response: unknown =
             kind === "" || kind === "text" ? this.responseText : this.response;
           void Promise.resolve()
             .then(async () => {
               if (kind === "json") {
-                await dispatch(receivers, structuredClone(response), url);
+                if (response !== null && response !== undefined) {
+                  await dispatch(receivers, structuredClone(response), url);
+                }
               } else {
                 const text =
                   response instanceof Blob
@@ -72,8 +93,12 @@ function install(page: PageNetwork, subscribers: Set<Subscriber>) {
                     : response instanceof ArrayBuffer
                       ? new TextDecoder().decode(response)
                       : response;
-                if (typeof text === "string")
-                  await dispatch(receivers, JSON.parse(text), url);
+                if (typeof text === "string") {
+                  const parsed = parseJsonText(text, isJson);
+                  if (parsed !== undefined) {
+                    await dispatch(receivers, parsed, url);
+                  }
+                }
               }
             })
             .catch(() => {});

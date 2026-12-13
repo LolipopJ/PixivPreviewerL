@@ -6,6 +6,14 @@ import {
 } from "@previewer/core/infra/native-favorite";
 
 import {
+  ensureWeiboCsrfToken,
+  isMainWeiboHost,
+  isMainWeiboOrigin,
+  isWeiboSearchHost,
+  readCookieCsrfToken,
+  requestWeiboAjaxJson,
+} from "#ajax";
+import {
   findAlbumScope,
   findCommentScope,
   findPostScope,
@@ -13,7 +21,6 @@ import {
   findStatusKey,
 } from "#dom";
 
-const weiboHosts = new Set(["weibo.com", "www.weibo.com"]);
 const defaultLikeTimeoutMs = 8_000;
 
 export type NativeLikeButtonMatch = NativeFavoriteButtonMatch;
@@ -24,22 +31,8 @@ export interface NativeLikeClickOptions {
   settleDelayMs?: number;
 }
 
-function csrfToken() {
-  const raw = document.cookie
-    .split(";")
-    .map((entry) => entry.trim())
-    .find((entry) => entry.startsWith("XSRF-TOKEN="))
-    ?.slice("XSRF-TOKEN=".length);
-  if (!raw) return;
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return raw;
-  }
-}
-
 function requireCsrfToken() {
-  const token = csrfToken();
+  const token = readCookieCsrfToken();
   if (!token) throw new Error("Weibo likes require a signed-in session.");
   return token;
 }
@@ -52,7 +45,7 @@ function assertLikePayload(
     typeof payload === "object" && payload !== null && !Array.isArray(payload)
       ? (payload as Record<string, unknown>)
       : undefined;
-  if (body?.ok !== 1) {
+  if (body?.ok !== 1 && String(body?.code ?? "") !== "100000") {
     const detail =
       typeof body?.msg === "string" && body.msg.trim()
         ? body.msg.trim()
@@ -73,10 +66,22 @@ export function isWeiboLikeMutationUrl(
 ) {
   try {
     const url = new URL(input, location.origin);
-    return (
-      weiboHosts.has(url.hostname) &&
-      url.pathname === `/ajax/statuses/${operation}`
-    );
+    if (isMainWeiboHost(url.hostname)) {
+      return url.pathname === `/ajax/statuses/${operation}`;
+    }
+    if (isWeiboSearchHost(url.hostname)) {
+      if (url.pathname === "/ajax/statuses/" + operation) return true;
+      // s.weibo.com 点赞与取消点赞均走 /ajax_Mblog/likeAdd 切换接口（取消时返回 data.is_del: 1）。
+      if (/\/ajax_Mblog\/likeAdd(?:\/|$)/i.test(url.pathname)) return true;
+      return operation === "setLike"
+        ? /\/(?:ajax_Mblog\/(?:like|addLike|setLike|attitude(?:Add)?|praise(?:Add)?)|aj\/v6\/like\/(?:add|objectlike)|ajax\/like\/(?:add|setLike|like))(?:\/|$)/i.test(
+            url.pathname
+          )
+        : /\/(?:ajax_Mblog\/(?:like(?:Del|Cancel)?|delLike|cancelLike|unlike|attitude(?:Del|Cancel)?|praise(?:Del|Cancel)?)|aj\/v6\/like\/(?:del|cancel|objectlike)|ajax\/like\/(?:del|cancel|cancelLike|unlike))(?:\/|$)/i.test(
+            url.pathname
+          );
+    }
+    return false;
   } catch {
     return false;
   }
@@ -120,6 +125,14 @@ function collectScopeStatusKeys(scope: Element, excludeRetweet: boolean) {
     if (attr) keys.add(attr);
   }
 
+  for (const node of scope.querySelectorAll("[action-data]")) {
+    if (isInsideComment(node, scope)) continue;
+    if (excludeRetweet && isInsideRetweet(node, scope)) continue;
+    const data = node.getAttribute("action-data") ?? "";
+    const match = /(?:^|&)mid=([A-Za-z0-9]+)(?:&|$)/.exec(data);
+    if (match?.[1]) keys.add(match[1]);
+  }
+
   for (const link of scope.querySelectorAll("a[href]")) {
     if (isInsideComment(link, scope)) continue;
     if (excludeRetweet && isInsideRetweet(link, scope)) continue;
@@ -149,7 +162,7 @@ function normalizeExpectedKeys(
 function isNativeLikeButtonElement(button: Element): boolean {
   if (button.tagName !== "BUTTON") return false;
   return (
-    button.matches(".woo-like-main") ||
+    button.matches('.woo-like-main, a[action-type="feed_list_like"]') ||
     Boolean(button.querySelector(".woo-like-iconWrap"))
   );
 }
@@ -162,6 +175,14 @@ function findWeiboLikeButtons(scope: Element, excludeRetweet: boolean) {
     if (excludeRetweet && isInsideRetweet(button, scope)) continue;
     candidates.push(button as HTMLElement);
   }
+  if (candidates.length) return candidates;
+  for (const anchor of scope.querySelectorAll(
+    'a[action-type="feed_list_like"]'
+  )) {
+    if (isInsideComment(anchor, scope)) continue;
+    if (excludeRetweet && isInsideRetweet(anchor, scope)) continue;
+    candidates.push(anchor as HTMLElement);
+  }
   return candidates;
 }
 
@@ -171,7 +192,11 @@ const unlikedTokenRe = /unliked/i;
 
 function hasLikedClassName(element: Element | null | undefined): boolean {
   if (!element) return false;
-  if (element.matches(".woo-like-liked, .woo-like-an, .woo-font--liked")) {
+  if (
+    element.matches(
+      '.woo-like-liked, .woo-like-an, .woo-font--liked, a[action-type="feed_list_like"].cur'
+    )
+  ) {
     return true;
   }
   const raw = element.getAttribute("class") ?? "";
@@ -267,8 +292,15 @@ export function readWeiboLikeButtonState(button: Element): boolean | undefined {
   const pressedState =
     pressed === "true" ? true : pressed === "false" ? false : undefined;
 
-  const title = (button.getAttribute("title") ?? "").trim();
-  const titleLiked = title === "取消赞" || title.toLowerCase() === "unlike";
+  const parentTitle = (
+    button.parentElement?.getAttribute("title") ?? ""
+  ).trim();
+  const title = (button.getAttribute("title") ?? "").trim() || parentTitle;
+  const titleLiked =
+    title === "取消赞" ||
+    title.toLowerCase() === "unlike" ||
+    parentTitle === "取消赞" ||
+    parentTitle.toLowerCase() === "unlike";
   const titleUnliked = title === "赞" || title.toLowerCase() === "like";
 
   // 桌面版微博已赞按钮的 title 往往仍为 "赞"，因此仅将显式 "取消赞" 视为已赞信号，
@@ -349,7 +381,13 @@ export async function clickNativeLikeButton(
     page,
     label: operation,
     ensureSession: () => {
-      requireCsrfToken();
+      if (
+        isMainWeiboOrigin(
+          typeof location === "undefined" ? undefined : location
+        )
+      ) {
+        requireCsrfToken();
+      }
     },
     matchesUrl: (url) => isWeiboLikeMutationUrl(url, operation),
     confirmPayload: (payload) => {
@@ -380,16 +418,14 @@ export async function setStatusLike(
   if (!/^\d+$/.test(statusId)) {
     throw new Error("Weibo likes require a numeric status id.");
   }
-  const token = requireCsrfToken();
+  const token = await ensureWeiboCsrfToken(signal, statusId);
 
   const operation = liked ? "setLike" : "cancelLike";
-  const page = typeof unsafeWindow === "undefined" ? globalThis : unsafeWindow;
-  const request = page.fetch.bind(page);
-  const origin = page.location?.origin ?? location.origin;
-  const response = await request(`${origin}/ajax/statuses/${operation}`, {
+  const payload = await requestWeiboAjaxJson({
     method: "POST",
-    credentials: "same-origin",
+    path: `/ajax/statuses/${operation}`,
     signal,
+    errorPrefix: operation,
     headers: {
       Accept: "application/json, text/plain, */*",
       "Content-Type": "application/x-www-form-urlencoded",
@@ -398,15 +434,5 @@ export async function setStatusLike(
     },
     body: new URLSearchParams({ id: statusId }).toString(),
   });
-  if (!response.ok) {
-    throw new Error(`${operation} failed with HTTP ${response.status}`);
-  }
-
-  let payload: unknown;
-  try {
-    payload = await response.json();
-  } catch {
-    throw new Error(`${operation} returned an unreadable response.`);
-  }
   assertLikePayload(payload, operation);
 }

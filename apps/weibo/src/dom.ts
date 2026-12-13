@@ -1,12 +1,13 @@
 import { normalizeImageUrl, toLargeImageUrl } from "#media";
 
 export const pictureImageSelector =
-  "img.woo-picture-img, img[class*='_focusImg_'], img[class*='_customPoster_']";
+  "img.woo-picture-img, img[class*='_focusImg_'], img[class*='_customPoster_'], .media-piclist img, .media-pic img";
 const pictureTargetSelector = `${pictureImageSelector}, video[poster]`;
-const pictureContainerSelector = ".woo-picture-main";
+const pictureContainerSelector =
+  ".woo-picture-main, .media-piclist li, .media-pic";
 const postSelector = "article, [action-type='feed_list_item'], .vue-feed-item";
-const retweetSelector = ".retweet, [class*='_retweet_']";
-const commentSelector = ".item1 .con1";
+const retweetSelector = ".retweet, [class*='_retweet_'], .card-comment";
+const commentSelector = ".item1 .con1, .card-review";
 
 export type WeiboPictureTarget = HTMLImageElement | HTMLVideoElement;
 
@@ -45,7 +46,7 @@ function isPictureTarget(element: Element): element is WeiboPictureTarget {
 export function isVideoCover(container: Element) {
   return Boolean(
     container.querySelector(
-      '[class*="_videotime_"], [class*="_videobox_"], [class*="woo-picture-video"], .woo-font--play'
+      '[class*="_videotime_"], [class*="_videobox_"], [class*="woo-picture-video"], .woo-font--play, .media-video, .wbpv-poster, .icon-play'
     )
   );
 }
@@ -65,6 +66,14 @@ function readStatusAttribute(holder: Element | null) {
   const attribute =
     holder?.getAttribute("mid") ?? holder?.getAttribute("data-mid");
   return attribute && /^[A-Za-z0-9]+$/.test(attribute) ? attribute : undefined;
+}
+
+function readActionDataMid(scope: ParentNode) {
+  for (const node of scope.querySelectorAll("[action-data]")) {
+    const data = node.getAttribute("action-data") ?? "";
+    const match = /(?:^|&)mid=([A-Za-z0-9]+)(?:&|$)/.exec(data);
+    if (match?.[1]) return match[1];
+  }
 }
 
 function readStatusLink(scope: ParentNode, direct?: HTMLAnchorElement | null) {
@@ -95,7 +104,8 @@ export function findStatusKey(element: Element) {
 
   const directLink = element.closest<HTMLAnchorElement>("a[href]");
   if (retweet) {
-    const retweetKey = readStatusLink(retweet, directLink);
+    const retweetKey =
+      readStatusLink(retweet, directLink) ?? readActionDataMid(retweet);
     if (retweetKey) return retweetKey;
   }
 
@@ -103,7 +113,7 @@ export function findStatusKey(element: Element) {
   if (fallbackAttribute) return fallbackAttribute;
 
   const scope =
-    element.closest("article") ??
+    findPostScope(element) ??
     element.closest(pictureContainerSelector) ??
     element;
   return readStatusLink(scope, directLink);
@@ -131,7 +141,8 @@ export function findAlbumUid(
 export function hasFeedSurface(scope: ParentNode = document) {
   return Boolean(
     scope.querySelector('[class*="_album_"]') ??
-    scope.querySelector(postSelector)
+    scope.querySelector(postSelector) ??
+    scope.querySelector(".media-piclist")
   );
 }
 
@@ -152,8 +163,19 @@ export function findGalleryScope(
 export function collectPostImages(image: WeiboPictureTarget, album: boolean) {
   if (album) return [image];
   const scope = findGalleryScope(image, album);
+  const inRetweet = Boolean(findRetweetScope(image));
   return Array.from(scope.querySelectorAll(pictureTargetSelector))
     .filter((candidate) => {
+      if (!inRetweet) {
+        const nestedRetweet = findRetweetScope(candidate);
+        if (
+          nestedRetweet &&
+          nestedRetweet !== scope &&
+          scope.contains(nestedRetweet)
+        ) {
+          return false;
+        }
+      }
       const container = candidate.closest(pictureContainerSelector);
       return (
         !container || (!isVideoCover(container) && isPictureTarget(candidate))

@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Support Weibo search pages (`s.weibo.com`): recognize `.media-piclist` / `.media-pic` photos, `.card-comment` retweets, and `.card-review` comment photos; fetch full status details (including Live photos and like counts) via `GM_xmlhttpRequest`; proxy-click native search like buttons (confirming legacy search endpoints and `code: "100000"`) with cross-origin `setStatusLike` fallback using `weibo.com` `XSRF-TOKEN` headers; and keep the downloads dock button accessible above `#pl_common_scrollToTop .m-gotop` (including when `.m-gotop` is hidden at the top of the page).
+
+### Fixed
+
+- Fix like state not being recorded after triggering a like on `s.weibo.com` by parsing JSON payloads from `text/html` XHR responses, recognizing `/ajax_Mblog/likeAdd` as a toggle endpoint for both liking and unliking (alongside other search-page like endpoints), and reading liked state from the wrapping `a[action-type="feed_list_like"]` element.
+
 ## [2026.1209.0] - 2026-12-09
 
 ### Added
