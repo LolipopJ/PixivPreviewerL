@@ -361,7 +361,10 @@ export function photoSensitivity(
   return "none";
 }
 
-export function buildSensitiveBadges(photos: readonly Photo[] | undefined) {
+export function buildSensitiveBadges(
+  photos: readonly Photo[] | undefined,
+  possiblySensitive?: boolean
+) {
   let hasExtreme = false;
   let hasNsfw = false;
   let hasSensitive = false;
@@ -378,6 +381,9 @@ export function buildSensitiveBadges(photos: readonly Photo[] | undefined) {
   }
   if (hasSensitive) {
     return [{ text: "SENSITIVE", background: "rgb(180, 83, 9)" }];
+  }
+  if (possiblySensitive) {
+    return [{ text: "POTENTIAL", background: "rgb(161, 98, 7)" }];
   }
   return [];
 }

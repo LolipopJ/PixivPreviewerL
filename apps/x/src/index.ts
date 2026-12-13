@@ -166,7 +166,10 @@ const preview: PreviewAdapter<
       captured?.photos,
       readPostPhotos(target, id)
     );
-    const badges = buildSensitiveBadges(photos);
+    const possiblySensitive =
+      readPostTweet(target, id)?.possibly_sensitive ??
+      captured?.possiblySensitive;
+    const badges = buildSensitiveBadges(photos, possiblySensitive);
     const favorite =
       count !== undefined && favorited !== undefined
         ? { count, favorited }

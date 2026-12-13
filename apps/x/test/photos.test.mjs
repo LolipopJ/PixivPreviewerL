@@ -180,6 +180,12 @@ test("sensitive warning parsing, sensitivity routing, and badge priority", () =>
   assert.deepEqual(buildSensitiveBadges([otherPhoto]), [
     { text: "SENSITIVE", background: "rgb(180, 83, 9)" },
   ]);
+  assert.deepEqual(buildSensitiveBadges([otherPhoto], true), [
+    { text: "SENSITIVE", background: "rgb(180, 83, 9)" },
+  ]);
+  assert.deepEqual(buildSensitiveBadges([plainPhoto], true), [
+    { text: "POTENTIAL", background: "rgb(161, 98, 7)" },
+  ]);
   assert.deepEqual(buildSensitiveBadges([plainPhoto]), []);
 
   // Empty sensitive_media_warning should not shadow ext_sensitive_media_warning or nested ext/media_results

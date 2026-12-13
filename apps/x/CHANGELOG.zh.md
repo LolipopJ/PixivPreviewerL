@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 为仅带 `possibly_sensitive` 标记（无媒体级敏感警告）的推文在悬浮预览顶部显示 `POTENTIAL` 标签（背景色 `rgb(161, 98, 7)`）。
+
 ### 变更
 
 - 将 **将 possibly_sensitive 推文归入敏感目录**（`includePossiblySensitiveDownloads`）默认设为开启，开启敏感内容分目录后默认将 `possibly_sensitive` 推文保存到配置的 `sensitive` 文件夹。

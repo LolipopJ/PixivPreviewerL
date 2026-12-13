@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Show a `POTENTIAL` badge (`rgb(161, 98, 7)`) in the hover preview header for `possibly_sensitive` posts without per-media sensitive warnings.
+
 ### Changed
 
 - Enable **Include possibly_sensitive posts in sensitive folder** (`includePossiblySensitiveDownloads`) by default so `possibly_sensitive` posts are saved into the configured `sensitive` folder when sensitive subdirectory routing is turned on.
