@@ -21,6 +21,7 @@ export default {
   favoriteColorThreshold: "Threshold (≤)",
   favoriteColorPicker: "Badge color",
   autoFavoriteOnDownload: "Auto-favorite on original download",
+  longImage: "Long image",
   longImageAspectRatio: "Long image aspect ratio",
   longImageAspectRatioDesc:
     "Images with height/width at or above this ratio (and taller than the viewport) use top-aligned scrollable preview.",

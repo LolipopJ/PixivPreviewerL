@@ -22,6 +22,7 @@ export default {
   favoriteColorPicker: "Couleur du badge",
   autoFavoriteOnDownload:
     "Ajouter aux favoris lors du téléchargement de l'original",
+  longImage: "Image longue",
   longImageAspectRatio: "Ratio des images longues",
   longImageAspectRatioDesc:
     "Les images dont le ratio hauteur/largeur atteint ce seuil (et dépassent la fenêtre) utilisent un aperçu aligné en haut et défilable.",

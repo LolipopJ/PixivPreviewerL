@@ -2755,6 +2755,7 @@ test("long image preview scrolls vertically on wheel and Up/Down while Left/Righ
     stage.scrollHeight = 4000;
     stage.clientHeight = 800;
     const header = panel.children[3];
+    const meta = header.children[0];
     const counter = header.children[2];
     const pageNumber = counter.children[0];
 
@@ -2771,6 +2772,10 @@ test("long image preview scrolls vertically on wheel and Up/Down while Left/Righ
 
     assert.equal(panel.hidden, false);
     assert.equal(panel.dataset.longImage, "true");
+    assert.equal(meta.children.length, 1);
+    assert.equal(meta.children[0].dataset.longImageBadge, "true");
+    assert.equal(meta.children[0].textContent, "longImage");
+    assert.equal(meta.children[0].style.background, "rgb(14, 116, 144)");
     assert.equal(panel.style.getPropertyValue("width"), "800px");
     assert.equal(panel.style.getPropertyValue("height"), "800px");
     assert.equal(pageNumber.textContent, "1/2");
@@ -2838,6 +2843,7 @@ test("long image preview scrolls vertically on wheel and Up/Down while Left/Righ
     await new Promise((resolve) => setTimeout(resolve, 25));
     assert.equal(pageNumber.textContent, "2/2");
     assert.equal(panel.dataset.longImage, "false");
+    assert.equal(meta.children.length, 0);
     assert.equal(stage.scrollTop, 0);
 
     // On non-long page, wheel turns back to page 1 normally
@@ -2850,6 +2856,8 @@ test("long image preview scrolls vertically on wheel and Up/Down while Left/Righ
     await new Promise((resolve) => setTimeout(resolve, 25));
     assert.equal(pageNumber.textContent, "1/2");
     assert.equal(panel.dataset.longImage, "true");
+    assert.equal(meta.children.length, 1);
+    assert.equal(meta.children[0].dataset.longImageBadge, "true");
   } finally {
     restore();
   }

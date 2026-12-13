@@ -21,6 +21,7 @@ export default {
   favoriteColorThreshold: "阈值（≤）",
   favoriteColorPicker: "徽章颜色",
   autoFavoriteOnDownload: "下载原图时自动收藏",
+  longImage: "长图",
   longImageAspectRatio: "长图高宽比阈值",
   longImageAspectRatioDesc:
     "高宽比达到或超过此值且高度超出视口的竖图，将启用顶部清晰预览与纵向滚动浏览。",

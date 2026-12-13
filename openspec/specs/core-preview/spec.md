@@ -147,7 +147,7 @@
 
 ### Requirement: Fullscreen large-image preview and vertical long-image scrollable viewing
 预览引擎 SHALL 提供全屏大图预览模式：用户点击右上角全屏按钮，或在按住 `Ctrl`/`Meta` 键或处于单手固定模式时按 `Shift` 键，即可切换至覆盖全视口、纯黑不透明背景（`#000`）的全屏视图并在进入时自动锁定；再次按 `Shift`、点击退出全屏按钮、按 `Escape` 或点击黑色留白背景可退出。针对静态图片，当同时满足 `naturalHeight / naturalWidth >= longImageAspectRatio` 且按可读宽度渲染后的高度超出当前可用视口高度时，引擎 SHALL 进入竖长图阅读模式，并在悬浮态、锁定态与全屏态共用定宽滚动容器模型（不放大超出 `100%` 原图宽度，也不影响 Ugoira 或 Live Photo 等自定义媒体）：
-- **悬浮态（未锁定）**：预览框按 `min(原图宽, 可用侧栏宽)` 与可用高度顶部对齐展示图片最上方区域（`scrollTop = 0`），并在底部叠加轻量渐隐遮罩提示下方仍有内容。
+- **悬浮态（未锁定）**：预览框按 `min(原图宽, 可用侧栏宽)` 与可用高度顶部对齐展示图片最上方区域（`scrollTop = 0`），在底部叠加轻量渐隐遮罩提示下方仍有内容，并在左上角徽标区域显示本地化的「长图」标签（非长图时隐藏）。
 - **锁定态（非全屏）**：保持与悬浮态一致的窗口尺寸且开启容器内纵向滚动（`overflow-y: auto; overscroll-behavior: contain;`），顶部操作栏固定在预览框顶部。
 - **全屏态**：图片水平居中、顶部对齐按原比例自然展开并整屏纵向滚动，最大显示宽度按 Tailwind CSS 断点分档：`lg`（`>= 1024px`）取 `min(原图宽, 0.4 * 视口宽)`、`md`（`>= 768px`）取 `min(原图宽, 0.6 * 视口宽)`、`sm`（`>= 640px`）取 `min(原图宽, 0.8 * 视口宽)`、基础档（`< 640px`）取 `min(原图宽, 视口宽)`。
 - **交互优先级**：竖长图处于锁定或全屏态时，鼠标滚轮与 `ArrowUp`/`ArrowDown`/`PageUp`/`PageDown`/`Home`/`End` SHALL 专责容器内纵向滚动并在顶部/底部边界停住，阻止宿主页面滚动或浏览器缩放且 SHALL NOT 自动翻页；`ArrowLeft`/`ArrowRight`、点击图片与点击右上角页码计数器 SHALL 继续执行多图翻页，并在切页、切换全屏或关闭预览时重置 `scrollTop = 0`。非长图 SHALL 保持原有等比缩放与滚轮/方向键翻页行为不变。
@@ -155,7 +155,7 @@
 
 #### Scenario: Clear top preview for vertical long image without affecting normal portraits
 - **WHEN** 用户悬停在一张高宽比达到阈值且高度超出视口的竖长图上（如 `800x4000`），以及悬停在普通竖图（如 9:16、9:21）或 1:1 可完整放进视口的细长小图上
-- **THEN** 竖长图 SHALL 按可读宽度顶部对齐展示并显示底部渐隐提示；普通竖图与未超出视口高度的小图 SHALL 保持原有整图等比缩放布局
+- **THEN** 竖长图 SHALL 按可读宽度顶部对齐展示、在左上角显示本地化的「长图」徽章并显示底部渐隐提示；普通竖图与未超出视口高度的小图 SHALL 保持原有整图等比缩放布局且不显示「长图」徽章
 
 #### Scenario: Responsive fullscreen width follows Tailwind CSS breakpoints
 - **WHEN** 竖长图进入全屏大图预览且视口宽度分别处于 `>= 1024px`（`lg`）、`768px–1023px`（`md`）、`640px–767px`（`sm`）与 `< 640px`

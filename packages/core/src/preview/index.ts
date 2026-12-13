@@ -472,6 +472,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     longImage = next;
     panel.dataset.longImage = String(next);
     if (!next) stage.scrollTop = 0;
+    updateMeta();
   }
 
   function scrollLongImage(deltaY: number) {
@@ -793,6 +794,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       if (background) badge.style.background = background;
       if (label) badge.setAttribute("aria-label", label);
       meta.append(badge);
+      return badge;
     }
     const beforeBadges = (data?.badges ?? []).filter(
       (badge) => badge.position !== "after"
@@ -801,6 +803,10 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       (badge) => badge.position === "after"
     );
     for (const badge of beforeBadges) add(i18n.t(badge.text), badge.background);
+    if (longImage) {
+      const badge = add(i18n.t("longImage"), "rgb(14, 116, 144)");
+      badge.dataset.longImageBadge = "true";
+    }
     const currentSettings = options.settings();
     if (data?.favorite && currentSettings.showFavoriteCount) {
       const favorite = data.favorite;

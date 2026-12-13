@@ -21,6 +21,7 @@ export default {
   favoriteColorThreshold: "Schwellenwert (≤)",
   favoriteColorPicker: "Badge-Farbe",
   autoFavoriteOnDownload: "Beim Original-Download automatisch favorisieren",
+  longImage: "Langes Bild",
   longImageAspectRatio: "Seitenverhältnis für lange Bilder",
   longImageAspectRatioDesc:
     "Bilder mit Höhe/Breite ab diesem Wert (und höher als der Ansichtsbereich) nutzen eine oben ausgerichtete, scrollbare Vorschau.",

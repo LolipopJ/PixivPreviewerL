@@ -45,8 +45,8 @@ export default defineConfig({
 // @compatible          chrome 107+
 // @updateURL           ${updateUrl}
 // @downloadURL         ${updateUrl}
-// @match               https://weibo.com/*
-// @match               https://www.weibo.com/*
+// @match               *://*.weibo.com/*
+// @match               *://t.cn/*
 // @run-at              document-start
 // @noframes
 // @grant               unsafeWindow

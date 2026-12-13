@@ -8,6 +8,7 @@ This file records notable changes to `@previewer/core`, the shared foundation us
 
 ### Added
 
+- Show a localized **Long image** badge (`longImage`, e.g. `长图`) in the top-left badge area of `createPreviewEngine` when previewing a vertical long image across all 8 languages.
 - Add configurable sensitive content subdirectory routing (`createSensitiveDownloadSettings`, `resolveSensitiveDownloadDirectory`, `normalizeDownloadDirectory`, `isBrowserApiDownloadMode`) with default-off toggle, Browser API download mode enable guard, and customizable `sensitive` / `extreme` relative subdirectories.
 
 ## [2026.1211.0] - 2026-12-11

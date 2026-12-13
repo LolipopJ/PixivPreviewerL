@@ -8,6 +8,7 @@
 
 ### 新增
 
+- 在 `createPreviewEngine` 预览竖长图时，于左上角徽标区显示多语言「长图」标签（`longImage`，覆盖全部 8 种语言）以提示用户可纵向浏览长图。
 - 新增可配置的敏感内容分目录下载策略（`createSensitiveDownloadSettings`、`resolveSensitiveDownloadDirectory`、`normalizeDownloadDirectory`、`isBrowserApiDownloadMode`），默认关闭，开启时校验 Tampermonkey「浏览器 API」下载模式并支持自定义 `sensitive` / `extreme` 相对子目录。
 
 ## [2026.1211.0] - 2026-12-11
