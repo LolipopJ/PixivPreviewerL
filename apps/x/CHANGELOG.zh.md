@@ -10,6 +10,7 @@
 
 ### 变更
 
+- 收窄原生 Dock 的 DOM 监听范围至当前浮动锚点按钮并复用计算样式，降低滚动与媒体播放期间的样式与布局开销，并为返回顶部按钮的滚动监听增加 rAF 节流与状态比对。
 - 将 **将 possibly_sensitive 推文归入敏感目录**（`includePossiblySensitiveDownloads`）默认设为开启，开启敏感内容分目录后默认将 `possibly_sensitive` 推文保存到配置的 `sensitive` 文件夹。
 
 ## [2026.1211.0] - 2026-12-11

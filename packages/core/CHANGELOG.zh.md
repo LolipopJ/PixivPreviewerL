@@ -8,6 +8,7 @@
 
 ### 新增
 
+- 在 `@previewer/core/infra/debounce` 新增通用 `throttle` 与 `rafThrottle` 工具（并为 `debounce` 增加 `maxWait` 支持），同时为预览窗口缩放定位、下载面板缩放与并发进度重绘及取色器拖动回调接入 rAF 合并节流。
 - 在 `createPreviewEngine` 预览竖长图时，于左上角徽标区显示多语言「长图」标签（`longImage`，覆盖全部 8 种语言）以提示用户可纵向浏览长图。
 - 新增可配置的敏感内容分目录下载策略（`createSensitiveDownloadSettings`、`resolveSensitiveDownloadDirectory`、`normalizeDownloadDirectory`、`isBrowserApiDownloadMode`），默认关闭，开启时校验 Tampermonkey「浏览器 API」下载模式并支持自定义 `sensitive` / `extreme` 相对子目录。
 

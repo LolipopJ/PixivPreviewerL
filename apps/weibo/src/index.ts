@@ -18,7 +18,7 @@ import {
   mountSettingsPanel,
 } from "@previewer/core/settings";
 
-import { hasFeedSurface } from "#dom";
+import { findFeedSurface } from "#dom";
 import { messages } from "#i18n";
 import { normalizeImageUrl, toThumbnailUrl } from "#media";
 import {
@@ -113,16 +113,22 @@ onDomReady(() => {
   );
 
   const dock = mountNativeDock(dockHost);
+  let feedSurface: Element | null = null;
   const syncDock = () => {
-    const supported = hasFeedSurface();
+    feedSurface = findFeedSurface();
+    const supported = Boolean(feedSurface);
     dockHost.hidden = !supported;
     dockHost.style.display = supported ? "flex" : "none";
     if (!supported) preview.dismiss();
     dock.sync();
   };
-  onUrlChange(syncDock, unsafeWindow);
+  onUrlChange(() => {
+    feedSurface = null;
+    syncDock();
+  }, unsafeWindow);
   let dockTimer: number | undefined;
   new MutationObserver(() => {
+    if (feedSurface?.isConnected) return;
     window.clearTimeout(dockTimer);
     dockTimer = window.setTimeout(syncDock, 250);
   }).observe(document.body, { childList: true, subtree: true });

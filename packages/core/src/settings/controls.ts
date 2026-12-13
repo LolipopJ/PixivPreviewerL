@@ -1,5 +1,6 @@
 import { restoreDefaultIcon, undoIcon } from "@previewer/core/host/icons";
 import type { I18n } from "@previewer/core/i18n";
+import { rafThrottle } from "@previewer/core/infra/debounce";
 
 import type { SettingField, SettingsStore } from "#settings-store";
 import { formatSettingInput } from "#settings-store";
@@ -237,6 +238,11 @@ function createColorTiersEditor(
       overflowColor: state.overflowColor,
     });
   }
+  const emitColor = rafThrottle(emit, doc.defaultView, { leading: true });
+  function emitImmediate() {
+    emitColor.cancel();
+    emit();
+  }
 
   function updateRowTranslations() {
     const pickerLabel = i18n.t("favoriteColorPicker");
@@ -275,7 +281,7 @@ function createColorTiersEditor(
     colorInput.setAttribute("aria-label", i18n.t("favoriteColorPicker"));
     colorInput.addEventListener("input", () => {
       tier.color = colorInput.value.toLowerCase();
-      emit();
+      emitColor();
     });
 
     const op = doc.createElement("span");
@@ -291,7 +297,7 @@ function createColorTiersEditor(
     maxInput.setAttribute("aria-label", i18n.t("favoriteColorThreshold"));
     maxInput.addEventListener("input", () => {
       tier.max = maxInput.value;
-      emit();
+      emitImmediate();
     });
 
     const removeButton = doc.createElement("button");
@@ -305,7 +311,7 @@ function createColorTiersEditor(
       const index = state.tiers.indexOf(tier);
       if (index !== -1) state.tiers.splice(index, 1);
       tierRow.remove();
-      emit();
+      emitImmediate();
     });
 
     tierRow.append(colorInput, op, maxInput);
@@ -322,7 +328,7 @@ function createColorTiersEditor(
 
   overflowColorInput.addEventListener("input", () => {
     state.overflowColor = overflowColorInput.value.toLowerCase();
-    emit();
+    emitColor();
   });
 
   addButton.addEventListener("click", () => {
@@ -339,7 +345,7 @@ function createColorTiersEditor(
     const tier: DraftColorTier = { max: nextMax, color: nextColor };
     state.tiers.push(tier);
     appendTierRow(tier, true);
-    emit();
+    emitImmediate();
   });
 
   registerTranslation(updateRowTranslations);
@@ -347,6 +353,7 @@ function createColorTiersEditor(
   return {
     element: container,
     write(value: unknown) {
+      emitColor.cancel();
       state = normalizeDraftColorTiers(value, field.defaultValue);
       list.replaceChildren();
       for (const tier of state.tiers) appendTierRow(tier);

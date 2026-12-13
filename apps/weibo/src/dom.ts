@@ -138,12 +138,16 @@ export function findAlbumUid(
   return /^\/(?:u\/)?(\d+)(?:\/|$)/.exec(pathname)?.[1];
 }
 
-export function hasFeedSurface(scope: ParentNode = document) {
-  return Boolean(
+export function findFeedSurface(scope: ParentNode = document) {
+  return (
     scope.querySelector('[class*="_album_"]') ??
     scope.querySelector(postSelector) ??
     scope.querySelector(".media-piclist")
   );
+}
+
+export function hasFeedSurface(scope: ParentNode = document) {
+  return Boolean(findFeedSurface(scope));
 }
 
 export function findGalleryScope(

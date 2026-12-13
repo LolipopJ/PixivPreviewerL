@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { findFeedSurface, hasFeedSurface } from "../src/dom.ts";
 import { renderLivePhoto } from "../src/live-photo.ts";
 import { createWeiboPreviewAdapter } from "../src/preview.ts";
 import { createStatusIndex } from "../src/status-index.ts";
@@ -858,4 +859,23 @@ test("renderLivePhoto buffers off-DOM until ready and starts playback once", asy
     globalThis.document = origDocument;
     globalThis.window = origWindow;
   }
+});
+
+test("findFeedSurface returns the matched element so SPA unmounts invalidate cached support", () => {
+  const feedNode = { isConnected: true };
+  const scope = {
+    querySelector(selector) {
+      if (selector === ".media-piclist")
+        return feedNode.isConnected ? feedNode : null;
+      return null;
+    },
+  };
+  const matched = findFeedSurface(scope);
+  assert.equal(matched, feedNode);
+  assert.equal(hasFeedSurface(scope), true);
+
+  feedNode.isConnected = false;
+  assert.equal(matched.isConnected, false);
+  assert.equal(findFeedSurface(scope), null);
+  assert.equal(hasFeedSurface(scope), false);
 });

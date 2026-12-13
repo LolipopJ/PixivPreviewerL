@@ -5,10 +5,15 @@ import { pixivI18n } from "./i18n";
 
 export function hideFavoritedArtworks(doc: Document = document) {
   const view = doc.defaultView ?? window;
-  for (const svg of doc.querySelectorAll("svg")) {
-    if (view.getComputedStyle(svg).color !== "rgb(255, 64, 96)") continue;
+  const itemsToHide = new Set<HTMLElement>();
+  for (const svg of doc.querySelectorAll("li svg, div.col-span-2 svg")) {
     const item = svg.closest<HTMLElement>("li, div.col-span-2");
-    if (!item) continue;
+    if (!item || item.dataset.ppFavHidden === "true" || itemsToHide.has(item))
+      continue;
+    if (view.getComputedStyle(svg).color !== "rgb(255, 64, 96)") continue;
+    itemsToHide.add(item);
+  }
+  for (const item of itemsToHide) {
     item.hidden = true;
     item.style.setProperty("display", "none", "important");
     item.dataset.ppFavHidden = "true";

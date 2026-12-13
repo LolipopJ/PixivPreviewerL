@@ -1593,7 +1593,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   win.addEventListener("resize", () => {
     viewportWidth = doc.documentElement.clientWidth;
     viewportHeight = doc.documentElement.clientHeight;
-    if (!panel.hidden) position();
+    if (!panel.hidden) schedulePosition();
   });
   win.addEventListener("blur", () => {
     resetHold();

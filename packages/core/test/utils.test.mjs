@@ -6,6 +6,7 @@ import {
   execLimitConcurrentPromises,
 } from "../src/infra/async.ts";
 import { createReadThroughCache } from "../src/infra/cache.ts";
+import debounce, { rafThrottle, throttle } from "../src/infra/debounce.ts";
 import { formatBytes } from "../src/infra/format.ts";
 import { onUrlChange } from "../src/infra/navigation.ts";
 import { convertObjectKeysFromSnakeToCamel } from "../src/infra/object.ts";
@@ -113,4 +114,103 @@ test("onUrlChange listens to history and page navigation once per URL", () => {
   page.location.href = "https://example.com/d";
   page.dispatchEvent(new Event("popstate"));
   assert.equal(calls, 2);
+});
+
+test("debounce maxWait flushes continuous bursts and throttle/rafThrottle coalesce calls", async () => {
+  let debouncedCount = 0;
+  const debounced = debounce(
+    () => {
+      debouncedCount += 1;
+    },
+    30,
+    { maxWait: 50 }
+  );
+  debounced();
+  await new Promise((r) => setTimeout(r, 20));
+  debounced();
+  await new Promise((r) => setTimeout(r, 20));
+  debounced();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(debouncedCount >= 1, true);
+  debounced.cancel();
+
+  const throttledArgs = [];
+  const throttled = throttle((v) => {
+    throttledArgs.push(v);
+  }, 20);
+  throttled("a");
+  throttled("b");
+  throttled("c");
+  assert.equal(throttled.isPending(), true);
+  await new Promise((r) => setTimeout(r, 35));
+  assert.deepEqual(throttledArgs, ["c"]);
+  assert.equal(throttled.isPending(), false);
+
+  const frames = [];
+  const fakeHost = {
+    requestAnimationFrame(cb) {
+      frames.push(cb);
+      return frames.length;
+    },
+    cancelAnimationFrame() {},
+  };
+  const rafValues = [];
+  const leadingRaf = rafThrottle((v) => rafValues.push(v), fakeHost, {
+    leading: true,
+  });
+  leadingRaf(1);
+  leadingRaf(2);
+  leadingRaf(3);
+  assert.deepEqual(rafValues, [1]);
+  assert.equal(frames.length, 1);
+  frames.shift()();
+  assert.deepEqual(rafValues, [1, 3]);
+});
+
+test("rafThrottle leading guards against reentrant calls and cleans up on throw", () => {
+  const frames = new Map();
+  let nextId = 1;
+  const cancelled = [];
+  const fakeHost = {
+    requestAnimationFrame(cb) {
+      const id = nextId++;
+      frames.set(id, cb);
+      return id;
+    },
+    cancelAnimationFrame(id) {
+      cancelled.push(id);
+      frames.delete(id);
+    },
+  };
+
+  const seen = [];
+  const reentrant = rafThrottle(
+    (v) => {
+      seen.push(v);
+      if (v === 1) reentrant(2);
+    },
+    fakeHost,
+    { leading: true }
+  );
+  reentrant(1);
+  assert.deepEqual(seen, [1]);
+  assert.equal(reentrant.isPending(), true);
+  assert.equal(frames.size, 1);
+  const [frameId, cb] = [...frames.entries()][0];
+  frames.delete(frameId);
+  cb();
+  assert.deepEqual(seen, [1, 2]);
+  assert.equal(reentrant.isPending(), false);
+
+  const throwing = rafThrottle(
+    () => {
+      throw new Error("boom");
+    },
+    fakeHost,
+    { leading: true }
+  );
+  assert.throws(() => throwing(), /boom/);
+  assert.equal(throwing.isPending(), false);
+  assert.equal(frames.size, 0);
+  assert.equal(cancelled.length, 1);
 });

@@ -193,7 +193,10 @@ export const loadLocalTags = () => {
         hidePopover();
       strips.mountEntries();
     },
-    () => getSettings().localTagRenderDebounceMs
+    () => getSettings().localTagRenderDebounceMs,
+    {
+      maxWait: () => Math.max(500, getSettings().localTagRenderDebounceMs * 3),
+    }
   );
   const observer = new MutationObserver(debouncedObserver);
   observer.observe($("body").get(0)!, { childList: true, subtree: true });

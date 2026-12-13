@@ -7,6 +7,7 @@ import {
   trashIcon,
 } from "@previewer/core/host/icons";
 import type { I18n } from "@previewer/core/i18n";
+import { rafThrottle } from "@previewer/core/infra/debounce";
 import { addShadowStyle } from "@previewer/core/infra/dom";
 import { formatBytes } from "@previewer/core/infra/format";
 
@@ -522,6 +523,8 @@ export function mountDownloadPanel(
     }
   }
 
+  const scheduleDraw = rafThrottle(draw, win, { leading: true });
+
   function translate() {
     labelButton(toggle, i18n.t("downloads"));
     title.textContent = i18n.t("downloads");
@@ -535,6 +538,7 @@ export function mountDownloadPanel(
     dismiss.textContent = i18n.t("clearRetryable");
     dismiss.title = i18n.t("clearRetryableHelp");
     list.setAttribute("aria-label", i18n.t("downloadList"));
+    scheduleDraw.cancel();
     draw();
   }
 
@@ -561,6 +565,7 @@ export function mountDownloadPanel(
     options.onOpen?.();
     panel.hidden = false;
     toggle.setAttribute("aria-expanded", "true");
+    scheduleDraw.cancel();
     draw();
     positionPanel();
     closeButton.focus();
@@ -581,16 +586,19 @@ export function mountDownloadPanel(
       close(true);
     }
   });
-  new ResizeObserver(() => {
+  const schedulePositionPanel = rafThrottle(() => {
     positionPanel();
     if (preview && previewAnchor && !preview.hidden) positionPreview();
-  }).observe(panel, { box: "border-box" });
+  }, win);
+  new ResizeObserver(schedulePositionPanel).observe(panel, {
+    box: "border-box",
+  });
   list.addEventListener("scroll", hidePreview, { passive: true });
   win.addEventListener("resize", hidePreview);
-  win.addEventListener("resize", positionPanel);
+  win.addEventListener("resize", schedulePositionPanel);
   manager.subscribe((snapshot) => {
     records = snapshot;
-    draw();
+    scheduleDraw();
   });
   i18n.subscribe(translate);
   translate();

@@ -1,4 +1,5 @@
 import type { DockButtonIcon } from "@previewer/core/host";
+import { throttle } from "@previewer/core/infra/debounce";
 import { onUrlChange } from "@previewer/core/infra/navigation";
 
 const legacyPanelSelector =
@@ -170,8 +171,9 @@ export function mountNativeDock(dock: HTMLElement, doc = document) {
     childList: true,
     subtree: true,
   });
+  const scheduleScroll = throttle(schedule, 180, view);
   const stopUrlChange = onUrlChange(schedule, view);
-  view.addEventListener("scroll", schedule, { passive: true });
+  view.addEventListener("scroll", scheduleScroll, { passive: true });
   view.addEventListener("resize", schedule);
   sync();
   return {
@@ -180,8 +182,9 @@ export function mountNativeDock(dock: HTMLElement, doc = document) {
       observer.disconnect();
       backTopObserver?.disconnect();
       stopUrlChange();
-      view.removeEventListener("scroll", schedule);
+      view.removeEventListener("scroll", scheduleScroll);
       view.removeEventListener("resize", schedule);
+      scheduleScroll.cancel();
       if (frame !== undefined) view.cancelAnimationFrame(frame);
     },
   };

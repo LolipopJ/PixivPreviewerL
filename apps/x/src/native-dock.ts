@@ -2,6 +2,14 @@ import type { UiHost } from "@previewer/core/host";
 import { addShadowStyle } from "@previewer/core/infra/dom";
 import { onUrlChange } from "@previewer/core/infra/navigation";
 
+const floatingDrawerSelector = [
+  '[data-testid="GrokDrawer"]',
+  '[data-testid="GrokDrawerHeader"]',
+  '[data-testid="chat-drawer-root"]',
+  '[data-testid="chat-drawer-main"]',
+  '[data-testid="DMDrawer"]',
+].join(", ");
+
 const floatingButtonSelector = [
   '[data-testid="GrokDrawer"] button',
   '[data-testid="GrokDrawerHeader"]',
@@ -50,22 +58,41 @@ function hoverBackground(background: string) {
 
 function findFloatingButton(doc: Document, page: Window) {
   const viewportHeight = doc.documentElement.clientHeight;
-  let anchor: { button: HTMLElement; rect: DOMRect } | undefined;
+  let anchor:
+    | { button: HTMLElement; rect: DOMRect; style: CSSStyleDeclaration }
+    | undefined;
   for (const button of doc.querySelectorAll<HTMLElement>(
     floatingButtonSelector
   )) {
     const rect = button.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) continue;
     if (rect.bottom <= 0 || rect.top >= viewportHeight) continue;
-    if (page.getComputedStyle(button).visibility === "hidden") continue;
-    if (!anchor || rect.top < anchor.rect.top) anchor = { button, rect };
+    const style = page.getComputedStyle(button);
+    if (style.visibility === "hidden") continue;
+    if (!anchor || rect.top < anchor.rect.top) anchor = { button, rect, style };
   }
   return anchor;
 }
 
+function containsFloatingDrawer(nodes: Iterable<Node>) {
+  for (const node of nodes) {
+    if (node.nodeType !== 1) continue;
+    const element = node as Element;
+    if (
+      element.matches(floatingDrawerSelector) ||
+      element.querySelector(floatingDrawerSelector) !== null
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function setVar(element: HTMLElement, name: string, value: string | undefined) {
   if (value === undefined) {
-    element.style.removeProperty(name);
+    if (element.style.getPropertyValue(name) !== "") {
+      element.style.removeProperty(name);
+    }
   } else if (element.style.getPropertyValue(name) !== value) {
     element.style.setProperty(name, value);
   }
@@ -80,11 +107,39 @@ export function mountNativeDock(host: UiHost, page: Window = window) {
   const root = host.root.host as HTMLElement;
   addShadowStyle(host.dockRoot, nativeDockStyle);
   let timer: number | undefined;
+  let observedAnchor: HTMLElement | null = null;
+  let anchorObserver: MutationObserver | undefined;
+  let anchorResizeObserver: ResizeObserver | undefined;
+
+  const watchAnchor = (element: HTMLElement | null) => {
+    if (element === observedAnchor) return;
+    anchorObserver?.disconnect();
+    anchorObserver = undefined;
+    anchorResizeObserver?.disconnect();
+    anchorResizeObserver = undefined;
+    observedAnchor = element;
+    if (!element) return;
+    anchorObserver = new MutationObserver(schedule);
+    anchorObserver.observe(element, {
+      attributes: true,
+      attributeFilter: ["class", "style", "hidden"],
+    });
+    const ResizeObserverCtor =
+      (page as Window & { ResizeObserver?: typeof ResizeObserver })
+        .ResizeObserver ?? globalThis.ResizeObserver;
+    if (typeof ResizeObserverCtor === "function") {
+      anchorResizeObserver = new ResizeObserverCtor(schedule);
+      anchorResizeObserver.observe(element);
+    }
+  };
 
   const sync = () => {
     const anchor = findFloatingButton(doc, page);
+    watchAnchor(anchor?.button ?? null);
     if (!anchor) {
-      root.dataset.dockPlacement = "default";
+      if (root.dataset.dockPlacement !== "default") {
+        root.dataset.dockPlacement = "default";
+      }
       for (const name of [
         "--dock-size",
         "--dock-radius",
@@ -99,14 +154,15 @@ export function mountNativeDock(host: UiHost, page: Window = window) {
       return;
     }
 
-    const { button, rect } = anchor;
-    const style = page.getComputedStyle(button);
+    const { rect, style } = anchor;
     const background = transparentBackground.test(style.backgroundColor)
       ? fallbackBackground
       : style.backgroundColor;
     const viewportWidth = doc.documentElement.clientWidth;
     const viewportHeight = doc.documentElement.clientHeight;
-    root.dataset.dockPlacement = "native";
+    if (root.dataset.dockPlacement !== "native") {
+      root.dataset.dockPlacement = "native";
+    }
     setVar(
       root,
       "--dock-right",
@@ -138,15 +194,24 @@ export function mountNativeDock(host: UiHost, page: Window = window) {
   };
 
   const isOurs = (target: Node) => target === root || root.contains(target);
+  const affectsFloatingDrawer = (records: MutationRecord[]) =>
+    records.some(
+      (record) =>
+        (record.target.nodeType === 1 &&
+          Boolean(
+            (record.target as Element).closest(floatingDrawerSelector)
+          )) ||
+        containsFloatingDrawer(record.addedNodes) ||
+        containsFloatingDrawer(record.removedNodes)
+    );
   const observer = new MutationObserver((records) => {
     if (records.every(({ target }) => isOurs(target))) return;
+    if (observedAnchor?.isConnected && !affectsFloatingDrawer(records)) return;
     schedule();
   });
   observer.observe(doc.body, {
     childList: true,
     subtree: true,
-    attributes: true,
-    attributeFilter: ["class", "style", "hidden"],
   });
   const stopUrlChange = onUrlChange(sync, page);
   page.addEventListener("resize", schedule);
@@ -156,6 +221,8 @@ export function mountNativeDock(host: UiHost, page: Window = window) {
     sync,
     disconnect() {
       observer.disconnect();
+      anchorObserver?.disconnect();
+      anchorResizeObserver?.disconnect();
       stopUrlChange();
       page.removeEventListener("resize", schedule);
       page.clearTimeout(timer);

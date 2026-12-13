@@ -5,6 +5,7 @@ import {
   formatFieldError,
   formatFieldLabel,
   readControlValue,
+  renderSettingFieldRow,
   writeControlValue,
 } from "../src/settings/controls.ts";
 import {
@@ -355,4 +356,152 @@ test("color-tiers field validates custom tiers, order, hex colors, and tracks di
   assert.equal(draft.isDefault("colors"), true);
   assert.equal((await draft.save()).ok, true);
   assert.deepEqual(store.value.colors, defaults);
+});
+
+test("color-tiers editor cancels pending rAF color emit on write and immediate edits", () => {
+  const frames = new Map();
+  let nextFrame = 1;
+  const cancelled = [];
+  const fakeWindow = {
+    requestAnimationFrame(cb) {
+      const id = nextFrame++;
+      frames.set(id, cb);
+      return id;
+    },
+    cancelAnimationFrame(id) {
+      cancelled.push(id);
+      frames.delete(id);
+    },
+  };
+
+  const makeEl = (tag) => {
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      type: "",
+      className: "",
+      classList: {
+        add() {},
+        remove() {},
+        toggle() {},
+      },
+      value: "",
+      textContent: "",
+      hidden: false,
+      disabled: false,
+      dataset: {},
+      children: [],
+      attrs: new Map(),
+      setAttribute(k, v) {
+        this.attrs.set(k, String(v));
+      },
+      removeAttribute(k) {
+        this.attrs.delete(k);
+      },
+      append(...nodes) {
+        this.children.push(...nodes);
+      },
+      prepend(...nodes) {
+        this.children.unshift(...nodes);
+      },
+      replaceChildren(...nodes) {
+        this.children = [...nodes];
+      },
+      remove() {},
+      focus() {},
+      addEventListener(type, fn) {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      dispatch(type) {
+        for (const fn of listeners.get(type) ?? []) fn();
+      },
+      querySelectorAll(cls) {
+        const result = [];
+        const walk = (node) => {
+          if (node.className === cls) result.push(node);
+          for (const child of node.children ?? []) walk(child);
+        };
+        walk(this);
+        return result;
+      },
+      querySelector(sel) {
+        const cls = sel.startsWith(".") ? sel.slice(1) : sel;
+        return this.querySelectorAll(cls)[0] ?? null;
+      },
+    };
+    return el;
+  };
+
+  const doc = {
+    defaultView: fakeWindow,
+    createElement: makeEl,
+  };
+
+  const commits = [];
+  const session = {
+    get: () => ({
+      tiers: [{ max: 100, color: "#111111" }],
+      overflowColor: "#222222",
+    }),
+    set(_key, value) {
+      commits.push(value);
+    },
+    dirty: () => false,
+    isDefault: () => true,
+    undo() {},
+    restore() {},
+  };
+
+  const { entry, syncInput } = renderSettingFieldRow({
+    doc,
+    root: { activeElement: null },
+    field: {
+      key: "colors",
+      kind: "color-tiers",
+      defaultValue: {
+        tiers: [{ max: 100, color: "#111111" }],
+        overflowColor: "#222222",
+      },
+    },
+    i18n: { t: (k) => k },
+    translate() {},
+    registerTranslation() {},
+    getSession: () => session,
+    onClearStatus() {},
+    onSyncAdvancedState() {},
+  });
+
+  syncInput();
+
+  const colorInput = entry.input.querySelector(".pp-color-input");
+  // First drag fires leading emit and schedules rAF; second drag queues trailing emit
+  colorInput.value = "#333333";
+  colorInput.dispatch("input");
+  colorInput.value = "#444444";
+  colorInput.dispatch("input");
+  assert.equal(commits.length, 1);
+  assert.equal(frames.size, 1);
+
+  // External write() must cancel the pending trailing rAF so no stale commit fires
+  syncInput();
+  assert.equal(frames.size, 0);
+  assert.equal(cancelled.length, 1);
+
+  // Trigger another pending trailing rAF, then perform an immediate threshold edit
+  const colorInput2 = entry.input.querySelector(".pp-color-input");
+  const maxInput = entry.input.querySelector(".pp-color-tier-max");
+  colorInput2.value = "#555555";
+  colorInput2.dispatch("input");
+  colorInput2.value = "#666666";
+  colorInput2.dispatch("input");
+  assert.equal(commits.length, 2);
+  assert.equal(frames.size, 1);
+
+  maxInput.value = "250";
+  maxInput.dispatch("input");
+  assert.equal(commits.length, 3);
+  assert.equal(frames.size, 0);
+  assert.equal(cancelled.length, 2);
 });
