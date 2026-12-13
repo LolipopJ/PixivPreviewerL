@@ -6,7 +6,7 @@
 
 ### Added
 
-- Show a `POTENTIAL` badge (`rgb(161, 98, 7)`) in the hover preview header for `possibly_sensitive` posts without per-media sensitive warnings.
+- Show a localized `POTENTIAL` badge (`rgb(161, 98, 7)`) in the hover preview header for `possibly_sensitive` posts without per-media sensitive warnings, and localize all sensitivity badges (`EXTREME`, `NSFW`, `SENSITIVE`, `POTENTIAL`) across all 8 languages.
 
 ### Changed
 

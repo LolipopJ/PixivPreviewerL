@@ -6,7 +6,7 @@
 
 ### 新增
 
-- 为仅带 `possibly_sensitive` 标记（无媒体级敏感警告）的推文在悬浮预览顶部显示 `POTENTIAL` 标签（背景色 `rgb(161, 98, 7)`）。
+- 为仅带 `possibly_sensitive` 标记（无媒体级敏感警告）的推文在悬浮预览顶部显示多语言 `POTENTIAL` 标签（背景色 `rgb(161, 98, 7)`），并为全部敏感内容标签（`EXTREME`、`NSFW`、`SENSITIVE`、`POTENTIAL`）补充 8 种语言翻译。
 
 ### 变更
 

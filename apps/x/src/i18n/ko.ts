@@ -10,4 +10,8 @@ export default {
     "possibly_sensitive 게시물도 민감한 미디어 폴더에 저장",
   includePossiblySensitiveDownloadsDesc:
     "미디어별 경고 없이 게시물 수준의 possibly_sensitive만 표시된 이미지도 민감한 미디어 폴더에 저장합니다.",
+  badgeExtreme: "과격",
+  badgeNsfw: "성인",
+  badgeSensitive: "민감",
+  badgePotential: "민감 추정",
 } satisfies Messages;

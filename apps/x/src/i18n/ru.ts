@@ -11,4 +11,8 @@ export default {
     "Включать посты possibly_sensitive в папку чувствительного контента",
   includePossiblySensitiveDownloadsDesc:
     "Также сохранять в папку чувствительного контента изображения из постов, отмеченных только флагом possibly_sensitive (без предупреждений у отдельных медиа).",
+  badgeExtreme: "НАСИЛИЕ",
+  badgeNsfw: "NSFW",
+  badgeSensitive: "ДЕЛИКАТНО",
+  badgePotential: "ВОЗМОЖНО",
 } satisfies Messages;

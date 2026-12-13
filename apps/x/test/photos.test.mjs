@@ -172,19 +172,19 @@ test("sensitive warning parsing, sensitivity routing, and badge priority", () =>
   );
 
   assert.deepEqual(buildSensitiveBadges([extremePhoto, otherPhoto]), [
-    { text: "EXTREME", background: "rgb(185, 28, 28)" },
+    { text: "badgeExtreme", background: "rgb(185, 28, 28)" },
   ]);
   assert.deepEqual(buildSensitiveBadges([nsfwPhoto, otherPhoto]), [
-    { text: "NSFW", background: "rgb(255, 64, 96)" },
+    { text: "badgeNsfw", background: "rgb(255, 64, 96)" },
   ]);
   assert.deepEqual(buildSensitiveBadges([otherPhoto]), [
-    { text: "SENSITIVE", background: "rgb(180, 83, 9)" },
+    { text: "badgeSensitive", background: "rgb(180, 83, 9)" },
   ]);
   assert.deepEqual(buildSensitiveBadges([otherPhoto], true), [
-    { text: "SENSITIVE", background: "rgb(180, 83, 9)" },
+    { text: "badgeSensitive", background: "rgb(180, 83, 9)" },
   ]);
   assert.deepEqual(buildSensitiveBadges([plainPhoto], true), [
-    { text: "POTENTIAL", background: "rgb(161, 98, 7)" },
+    { text: "badgePotential", background: "rgb(161, 98, 7)" },
   ]);
   assert.deepEqual(buildSensitiveBadges([plainPhoto]), []);
 

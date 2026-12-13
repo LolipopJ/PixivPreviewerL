@@ -11,4 +11,8 @@ export default {
     "Inclure les posts possibly_sensitive dans le dossier sensible",
   includePossiblySensitiveDownloadsDesc:
     "Enregistre également les images des posts marqués uniquement par possibly_sensitive (sans avertissement par média) dans le dossier des médias sensibles.",
+  badgeExtreme: "EXTRÊME",
+  badgeNsfw: "NSFW",
+  badgeSensitive: "SENSIBLE",
+  badgePotential: "POTENTIEL",
 } satisfies Messages;

@@ -10,4 +10,8 @@ export default {
     "Include possibly_sensitive posts in sensitive folder",
   includePossiblySensitiveDownloadsDesc:
     "Also save posts flagged only with tweet-level possibly_sensitive (without per-media warnings) into the sensitive media folder.",
+  badgeExtreme: "EXTREME",
+  badgeNsfw: "NSFW",
+  badgeSensitive: "SENSITIVE",
+  badgePotential: "POTENTIAL",
 } satisfies Messages;

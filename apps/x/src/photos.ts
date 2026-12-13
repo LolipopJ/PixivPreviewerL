@@ -374,16 +374,16 @@ export function buildSensitiveBadges(
     if (photo.sensitiveWarning?.other) hasSensitive = true;
   }
   if (hasExtreme) {
-    return [{ text: "EXTREME", background: "rgb(185, 28, 28)" }];
+    return [{ text: "badgeExtreme", background: "rgb(185, 28, 28)" }];
   }
   if (hasNsfw) {
-    return [{ text: "NSFW", background: "rgb(255, 64, 96)" }];
+    return [{ text: "badgeNsfw", background: "rgb(255, 64, 96)" }];
   }
   if (hasSensitive) {
-    return [{ text: "SENSITIVE", background: "rgb(180, 83, 9)" }];
+    return [{ text: "badgeSensitive", background: "rgb(180, 83, 9)" }];
   }
   if (possiblySensitive) {
-    return [{ text: "POTENTIAL", background: "rgb(161, 98, 7)" }];
+    return [{ text: "badgePotential", background: "rgb(161, 98, 7)" }];
   }
   return [];
 }

@@ -9,4 +9,8 @@ export default {
   includePossiblySensitiveDownloads: "将 possibly_sensitive 推文归入敏感目录",
   includePossiblySensitiveDownloadsDesc:
     "开启敏感内容分目录后，将仅带推文级 possibly_sensitive 标记（无媒体级分类警告）的推文图片也保存到敏感内容目录。",
+  badgeExtreme: "暴力血腥",
+  badgeNsfw: "成人",
+  badgeSensitive: "敏感",
+  badgePotential: "疑似敏感",
 } satisfies Messages;
