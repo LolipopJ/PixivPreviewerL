@@ -3,19 +3,17 @@ import {
   createDownloadManager,
   mountDownloadPanel,
   resolveSensitiveDownloadDirectory,
-  sensitiveDownloadSettings,
 } from "@previewer/core/downloads";
 import { createFavoriteFilter } from "@previewer/core/fav-filter";
 import { createUiHost } from "@previewer/core/host";
-import { createI18n, languageOptions } from "@previewer/core/i18n";
+import { createI18n } from "@previewer/core/i18n";
 import { addShadowStyle, onDomReady } from "@previewer/core/infra/dom";
 import type {
   PreviewAdapter,
   PreviewGalleryItem,
 } from "@previewer/core/preview";
-import { createPreviewEngine, previewSettings } from "@previewer/core/preview";
+import { createPreviewEngine } from "@previewer/core/preview";
 import {
-  composeSettingsSchema,
   createSettingsStore,
   mountSettingsPanel,
 } from "@previewer/core/settings";
@@ -44,6 +42,7 @@ import {
   withDimensions,
 } from "./photos";
 import { createBackToTop } from "./scroll-top";
+import { xSettingsSchema } from "./settings";
 import { captureTweets } from "./tweets";
 
 const isDirectMedia = location.hostname === "pbs.twimg.com";
@@ -56,27 +55,8 @@ const badgeBaselineStyle = `
   .preview-header .preview-badge > svg { transform: translateY(-1px); }
 `;
 
-const schema = composeSettingsSchema([
-  {
-    key: "language",
-    kind: "select",
-    defaultValue: "auto",
-    options: languageOptions,
-  },
-  ...previewSettings,
-  ...sensitiveDownloadSettings,
-  {
-    key: "includePossiblySensitiveDownloads",
-    kind: "boolean",
-    group: "downloads",
-    section: "common",
-    label: "includePossiblySensitiveDownloads",
-    description: "includePossiblySensitiveDownloadsDesc",
-    defaultValue: false,
-  },
-]);
-
-let getActiveSettings: () => typeof schema.defaults = () => schema.defaults;
+let getActiveSettings: () => typeof xSettingsSchema.defaults = () =>
+  xSettingsSchema.defaults;
 
 function item(
   photo: Photo,
@@ -250,7 +230,7 @@ function downloadImages(record: DownloadRecord) {
 }
 
 onDomReady(() => {
-  const settings = createSettingsStore("xpreviewer", schema);
+  const settings = createSettingsStore("xpreviewer", xSettingsSchema);
   getActiveSettings = () => settings.value;
   const i18n = createI18n(settings.value.language, messages);
   settings.subscribe(() => i18n.setLanguage(settings.value.language));

@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Enable **Include possibly_sensitive posts in sensitive folder** (`includePossiblySensitiveDownloads`) by default so `possibly_sensitive` posts are saved into the configured `sensitive` folder when sensitive subdirectory routing is turned on.
+
 ## [2026.1211.0] - 2026-12-11
 
 ### Fixed

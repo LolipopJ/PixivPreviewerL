@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 变更
+
+- 将 **将 possibly_sensitive 推文归入敏感目录**（`includePossiblySensitiveDownloads`）默认设为开启，开启敏感内容分目录后默认将 `possibly_sensitive` 推文保存到配置的 `sensitive` 文件夹。
+
 ## [2026.1211.0] - 2026-12-11
 
 ### 修复

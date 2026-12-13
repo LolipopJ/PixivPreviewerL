@@ -83,7 +83,7 @@ X 适配器 SHALL 仅在用户主页照片页（`/<handle>/media`）路由显示
 - **THEN** 右下角过滤已爱心按钮 SHALL 自动隐藏
 
 ### Requirement: X original downloads and schema-driven settings panel
-`apps/x` SHALL 使用匿名请求模式（`anonymous: true`）通过底座下载引擎下载 `pbs.twimg.com` 原图并配置 30 秒进度停滞超时，并接入底座可配置敏感内容分目录策略（默认关闭，需在设置页面开启且满足浏览器 API 下载模式，支持自定义相对子目录名，留空分别使用默认 `sensitive` 与 `extreme`）：媒体含 `graphic_violence` 时映射为 `extreme`，含 `adult_content` 或 `other` 时映射为 `sensitive`（同时命中时 `extreme` 优先）；仅推文级 `possibly_sensitive: true` 而无上述明确媒体警告的图片默认映射为 `none` 并下载至常规默认目录，但 X 设置面板 SHALL 提供默认关闭的独立开关 `includePossiblySensitiveDownloads`，开启后将此类图片也映射为 `sensitive`；`pbs.twimg.com` 直链页始终映射为 `none`；下载列表 SHALL 为 `pbs.twimg.com` 记录显示 360×360 缩略图，并在悬浮缩略图时预览 `name=large` 大图；Tampermonkey「设置」菜单 SHALL 打开统一配置面板，仅展示 X 平台实际接入的设置项（语言、启用预览、悬停延迟、长按时长、显示爱心数、敏感内容分目录配置等）。
+`apps/x` SHALL 使用匿名请求模式（`anonymous: true`）通过底座下载引擎下载 `pbs.twimg.com` 原图并配置 30 秒进度停滞超时，并接入底座可配置敏感内容分目录策略（默认关闭，需在设置页面开启且满足浏览器 API 下载模式，支持自定义相对子目录名，留空分别使用默认 `sensitive` 与 `extreme`）：媒体含 `graphic_violence` 时映射为 `extreme`，含 `adult_content` 或 `other` 时映射为 `sensitive`（同时命中时 `extreme` 优先）；X 设置面板 SHALL 提供默认开启的独立开关 `includePossiblySensitiveDownloads`：开启时仅推文级 `possibly_sensitive: true` 而无上述明确媒体警告的图片也映射为 `sensitive` 并保存至配置好的 `sensitive` 子目录，关闭时映射为 `none` 并下载至常规默认目录；`pbs.twimg.com` 直链页始终映射为 `none`；下载列表 SHALL 为 `pbs.twimg.com` 记录显示 360×360 缩略图，并在悬浮缩略图时预览 `name=large` 大图；Tampermonkey「设置」菜单 SHALL 打开统一配置面板，仅展示 X 平台实际接入的设置项（语言、启用预览、悬停延迟、长按时长、显示爱心数、敏感内容分目录配置等）。
 
 #### Scenario: Open settings panel on X
 - **WHEN** 用户点击 Tampermonkey 菜单中的设置入口
@@ -95,7 +95,7 @@ X 适配器 SHALL 仅在用户主页照片页（`/<handle>/media`）路由显示
 
 #### Scenario: Control possibly_sensitive tweet routing via dedicated X toggle
 - **WHEN** 用户已开启敏感内容单独存放，并下载仅带推文级 `possibly_sensitive: true` 但无明确媒体敏感警告的图片
-- **THEN** 当 `includePossiblySensitiveDownloads` 处于默认关闭状态时 SHALL 保存至常规默认下载目录；当用户手动开启该开关时 SHALL 保存至配置好的 `sensitive` 子目录
+- **THEN** 当 `includePossiblySensitiveDownloads` 处于默认开启状态时 SHALL 保存至配置好的 `sensitive` 子目录；当用户手动关闭该开关时 SHALL 保存至常规默认下载目录
 
 ### Requirement: Native-aware dock buttons and back-to-top on X
 X 的垂直 Dock SHALL 在检测到站点右下角浮动按钮（Grok、聊天、私信）时，对齐显示在这些按钮上方 12 像素处，并沿用其按钮尺寸、圆角、背景色、图标颜色与阴影；找不到这些按钮时 SHALL 退回与 Pixiv 相同的 48 像素圆形按钮样式，固定在右下角（右侧 28 像素、底部偏移 48 像素）。过滤已爱心按钮 SHALL 位于下载管理按钮之上，Dock 底部 SHALL 始终显示回到顶部按钮，页面向下滚动一定距离前保持置灰且不可点击，可点击时点击后平滑滚动至页面顶部。
