@@ -258,8 +258,7 @@ test("supports dynamic stall timeout, dynamic limits, completedAt, empty MIME, a
   retryableLimit = 1;
   stallTimeoutMs = 2_000;
   const active = manager.start(item("e"));
-  await Promise.resolve();
-  await Promise.resolve();
+  await flush();
 
   const snapshot = await manager.records();
   assert.equal(snapshot.filter((r) => r.status === "sent").length, 1);
@@ -1139,4 +1138,63 @@ test("download panel shows indeterminate progress bar and downloaded size only w
   assert.equal(progress.hasAttribute("value"), true);
   assert.equal(progress.value, 37);
   assert.equal(status.textContent, "Downloading 37% · 1.5 KB / 4.0 KB");
+});
+
+test("batch retry coalesces full store refreshes and history trims", async () => {
+  const { pending, item } = arrange();
+  const manager = createDownloadManager({ namespace: "batch-retry" });
+  const failedRuns = [];
+  for (let index = 0; index < 20; index++) {
+    failedRuns.push(manager.start(item("batch-" + index)));
+  }
+  await flush();
+  while (pending.length) pending.shift().fail();
+  for (let round = 0; round < 5; round++) {
+    await flush();
+    while (pending.length) pending.shift().fail();
+  }
+  await Promise.all(failedRuns);
+
+  const failed = (await manager.records()).filter(
+    (record) => record.status === "failed"
+  );
+  assert.equal(failed.length, 20);
+
+  let fullReads = 0;
+  let recordsRead = 0;
+  const rawListValues = globalThis.GM_listValues;
+  const rawGetValues = globalThis.GM_getValues;
+  globalThis.GM_listValues = () => {
+    fullReads += 1;
+    return rawListValues();
+  };
+  globalThis.GM_getValues = (keys) => {
+    if (keys.length > 1) recordsRead += keys.length;
+    return rawGetValues(keys);
+  };
+
+  let notifications = 0;
+  const unsubscribe = manager.subscribe(() => {
+    notifications += 1;
+  });
+  await flush();
+  fullReads = 0;
+  recordsRead = 0;
+  notifications = 0;
+
+  const retries = failed.map(({ id }) => manager.retry(id));
+  await flush();
+
+  assert.equal(pending.length, 5);
+  assert.equal(fullReads, 2);
+  assert.equal(recordsRead, 40);
+  assert.equal(notifications, 1);
+
+  while (pending.length) pending.shift().complete();
+  for (let round = 0; round < 5; round++) {
+    await flush();
+    while (pending.length) pending.shift().complete();
+  }
+  assert.deepEqual(await Promise.all(retries), Array(20).fill("completed"));
+  unsubscribe();
 });

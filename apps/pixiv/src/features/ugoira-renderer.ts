@@ -1,4 +1,7 @@
-import { createPendingPromiseCache } from "@previewer/core/infra/async";
+import {
+  createPendingPromiseCache,
+  raceWithSignal,
+} from "@previewer/core/infra/async";
 import { createLru } from "@previewer/core/infra/lru";
 
 import { getSettings } from "../adapters/settings";
@@ -18,25 +21,6 @@ import ZipImagePlayer from "../utils/ugoira-player";
 const ugoiraMetaCache = createLru<GetUgoiraMetaResponseData>(100);
 const pendingUgoiraMeta =
   createPendingPromiseCache<GetUgoiraMetaResponseData>();
-
-function raceWithSignal<T>(promise: Promise<T>, signal?: AbortSignal) {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (error) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      }
-    );
-  });
-}
 
 export function setUgoiraMetaCacheMaxEntries(maxEntries: number) {
   ugoiraMetaCache.setMaxSize(maxEntries);

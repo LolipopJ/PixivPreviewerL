@@ -10,6 +10,7 @@
 
 ### 变更
 
+- 在 Pixiv 预览适配器与动图渲染器中复用 `@previewer/core/infra/async` 的 `raceWithSignal`，移除重复实现。
 - 将隐藏已收藏作品的样式读取与 DOM 隐藏拆分为两阶段批处理，避免逐项触发强制同步回流，并为本地标签 DOM 监听防抖增加 `maxWait` 上限，避免连续滚动期间长期不挂载。
 - 将识别为竖长图的默认高宽比阈值（`longImageAspectRatio`）从 `3` 调整为 `4`。
 

@@ -8,12 +8,14 @@
 
 ### 新增
 
+- 在 `@previewer/core/infra/async` 新增 `raceWithSignal`，使单个调用方可在不中止共享 Promise 的前提下响应 `AbortSignal`。
 - 在 `@previewer/core/infra/debounce` 新增通用 `throttle` 与 `rafThrottle` 工具（并为 `debounce` 增加 `maxWait` 支持），同时为预览窗口缩放定位、下载面板缩放与并发进度重绘及取色器拖动回调接入 rAF 合并节流。
 - 在 `createPreviewEngine` 预览竖长图时，于左上角徽标区显示多语言「长图」标签（`longImage`，覆盖全部 8 种语言）以提示用户可纵向浏览长图。
 - 新增可配置的敏感内容分目录下载策略（`createSensitiveDownloadSettings`、`resolveSensitiveDownloadDirectory`、`normalizeDownloadDirectory`、`isBrowserApiDownloadMode`），默认关闭，开启时校验 Tampermonkey「浏览器 API」下载模式并支持自定义 `sensitive` / `extreme` 相对子目录。
 
 ### 修复
 
+- 合并同一轮状态变更触发的下载记录全量刷新与历史裁剪，避免批量重试时对存储的读取量随记录数平方增长。
 - 预览打开时没有元数据，也能显示随后收到的收藏或点赞数。
 - 下载开始后立即关闭预览，仍会按设置自动收藏，同一作品不会重复发起并发收藏请求。
 - 悬浮延迟或画廊解析期间，预览会跟随同 ID 的替换节点。

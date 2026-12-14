@@ -1,6 +1,9 @@
 import type { DownloadManager } from "@previewer/core/downloads";
 import type { UiHost } from "@previewer/core/host";
-import { createPendingPromiseCache } from "@previewer/core/infra/async";
+import {
+  createPendingPromiseCache,
+  raceWithSignal,
+} from "@previewer/core/infra/async";
 import { injectStyle } from "@previewer/core/infra/dom";
 import { createLru } from "@previewer/core/infra/lru";
 import {
@@ -190,25 +193,6 @@ pixiv-icon[name="24/Play"] {
   const pagesCache = createLru<IllustPages>(initialCacheMax);
   const pendingIllustPages = createPendingPromiseCache<IllustPages | null>();
   setUgoiraMetaCacheMaxEntries(initialCacheMax);
-
-  function raceWithSignal<T>(promise: Promise<T>, signal?: AbortSignal) {
-    if (!signal) return promise;
-    if (signal.aborted) return Promise.reject(signal.reason);
-    return new Promise<T>((resolve, reject) => {
-      const onAbort = () => reject(signal.reason);
-      signal.addEventListener("abort", onAbort, { once: true });
-      promise.then(
-        (value) => {
-          signal.removeEventListener("abort", onAbort);
-          resolve(value);
-        },
-        (error) => {
-          signal.removeEventListener("abort", onAbort);
-          reject(error);
-        }
-      );
-    });
-  }
 
   async function loadIllustPages(illustId: string, signal?: AbortSignal) {
     const memoryCached = pagesCache.get(illustId);

@@ -85,7 +85,14 @@ export function createDownloadStore(options: DownloadStoreOptions) {
 
   const listeners = new Set<(records: DownloadRecord[]) => void>();
   let expiry: ReturnType<typeof setTimeout> | undefined;
-  let updateId = 0;
+  let refreshPromise: Promise<void> | undefined;
+  let refreshScheduled = false;
+  let refreshDirty = false;
+  let trimPromise: Promise<void> | undefined;
+  let trimScheduled = false;
+  let trimDirty = false;
+  let pendingTrimLimits:
+    { completedLimit: number; retryableLimit: number } | undefined;
 
   const recordKey = (id: string) => prefix + id;
 
@@ -110,21 +117,44 @@ export function createDownloadStore(options: DownloadStoreOptions) {
       .sort((a, b) => b.createdAt - a.createdAt);
   }
 
-  async function refresh() {
-    const id = ++updateId;
-    clearTimeout(expiry);
-    if (!listeners.size) return;
-    const snapshot = await records();
-    if (id !== updateId || !listeners.size) return;
-    // 其他标签页的传输只能通过它的锁判断存活，因此正在下载的记录要定期复查。
-    if (
-      snapshot.some(
-        (record) =>
-          record.status === "downloading" && !isLocalPending(record.id)
-      )
-    )
-      expiry = setTimeout(refresh, lockPollMs);
-    for (const listener of listeners) listener(snapshot);
+  function refresh() {
+    if (!listeners.size) {
+      clearTimeout(expiry);
+      return Promise.resolve();
+    }
+    if (refreshScheduled) return refreshPromise!;
+    if (refreshPromise) {
+      refreshDirty = true;
+      return refreshPromise;
+    }
+    refreshScheduled = true;
+    refreshPromise = Promise.resolve().then(async () => {
+      try {
+        do {
+          refreshScheduled = false;
+          refreshDirty = false;
+          clearTimeout(expiry);
+          if (!listeners.size) return;
+          const snapshot = await records();
+          if (!listeners.size) return;
+          if (refreshDirty) continue;
+          // 其他标签页的传输只能通过它的锁判断存活，因此正在下载的记录要定期复查。
+          if (
+            snapshot.some(
+              (record) =>
+                record.status === "downloading" && !isLocalPending(record.id)
+            )
+          )
+            expiry = setTimeout(() => void refresh(), lockPollMs);
+          for (const listener of listeners) listener(snapshot);
+        } while (refreshDirty);
+      } finally {
+        refreshScheduled = false;
+        refreshDirty = false;
+        refreshPromise = undefined;
+      }
+    });
+    return refreshPromise;
   }
 
   function write(record: DownloadRecord) {
@@ -176,22 +206,43 @@ export function createDownloadStore(options: DownloadStoreOptions) {
     }
   }
 
-  async function trimHistory(completedLimit: number, retryableLimit: number) {
-    const snapshot = await records();
-    const excess = [
-      ...snapshot
-        .filter((record) => !isLocalPending(record.id))
-        .filter((record) => isFinished(record.status))
-        .slice(completedLimit),
-      ...snapshot
-        .filter((record) => !isLocalPending(record.id))
-        .filter(
-          (record) =>
-            record.status !== "downloading" && !isFinished(record.status)
-        )
-        .slice(retryableLimit),
-    ];
-    if (excess.length) await forget(excess);
+  function trimHistory(completedLimit: number, retryableLimit: number) {
+    pendingTrimLimits = { completedLimit, retryableLimit };
+    if (trimScheduled) return trimPromise!;
+    if (trimPromise) {
+      trimDirty = true;
+      return trimPromise;
+    }
+    trimScheduled = true;
+    trimPromise = Promise.resolve().then(async () => {
+      try {
+        do {
+          trimScheduled = false;
+          trimDirty = false;
+          const limits = pendingTrimLimits!;
+          const snapshot = await records();
+          const excess = [
+            ...snapshot
+              .filter((record) => !isLocalPending(record.id))
+              .filter((record) => isFinished(record.status))
+              .slice(limits.completedLimit),
+            ...snapshot
+              .filter((record) => !isLocalPending(record.id))
+              .filter(
+                (record) =>
+                  record.status !== "downloading" && !isFinished(record.status)
+              )
+              .slice(limits.retryableLimit),
+          ];
+          if (excess.length) await forget(excess);
+        } while (trimDirty);
+      } finally {
+        trimScheduled = false;
+        trimDirty = false;
+        trimPromise = undefined;
+      }
+    });
+    return trimPromise;
   }
 
   GM_addValueChangeListener(changed, (_key, _old, _new, remote) => {

@@ -8,12 +8,14 @@ This file records notable changes to `@previewer/core`, the shared foundation us
 
 ### Added
 
+- Add `raceWithSignal` to `@previewer/core/infra/async` so callers can react to an `AbortSignal` without aborting a shared promise.
 - Add shared `throttle` and `rafThrottle` utilities (plus optional `maxWait` support in `debounce`) in `@previewer/core/infra/debounce`, and apply rAF coalescing to preview resize positioning, download panel resize/progress redraws, and color-tier picker drag updates.
 - Show a localized **Long image** badge (`longImage`, e.g. `长图`) in the top-left badge area of `createPreviewEngine` when previewing a vertical long image across all 8 languages.
 - Add configurable sensitive content subdirectory routing (`createSensitiveDownloadSettings`, `resolveSensitiveDownloadDirectory`, `normalizeDownloadDirectory`, `isBrowserApiDownloadMode`) with default-off toggle, Browser API download mode enable guard, and customizable `sensitive` / `extreme` relative subdirectories.
 
 ### Fixed
 
+- Coalesce burst download store refreshes and history trims so batch retries perform constant full-storage reads instead of scanning all records per task.
 - Show favorite counts that arrive after a preview opens without metadata.
 - Finish checking whether to favorite a download after the preview closes, and prevent duplicate requests for the same gallery.
 - Follow a replacement element with the same ID during the hover delay and while resolving a gallery.
