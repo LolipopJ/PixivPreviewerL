@@ -26,6 +26,7 @@ const defaultLikeTimeoutMs = 8_000;
 export type NativeLikeButtonMatch = NativeFavoriteButtonMatch;
 
 export interface NativeLikeClickOptions {
+  statusId: string;
   page?: NativeFavoritePage;
   timeoutMs?: number;
   settleDelayMs?: number;
@@ -363,7 +364,7 @@ export async function clickNativeLikeButton(
   button: HTMLElement,
   liked: boolean,
   signal: AbortSignal,
-  options: NativeLikeClickOptions = {}
+  options: NativeLikeClickOptions
 ): Promise<void> {
   const operation = liked ? "setLike" : "cancelLike";
   const page =
@@ -390,6 +391,7 @@ export async function clickNativeLikeButton(
       }
     },
     matchesUrl: (url) => isWeiboLikeMutationUrl(url, operation),
+    matchesBody: ({ id, mid }) => String(mid ?? id) === options.statusId,
     confirmPayload: (payload) => {
       assertLikePayload(payload, operation);
     },

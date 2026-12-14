@@ -14,7 +14,6 @@ export {
 export {
   type CachedIllustrationDetails,
   cacheIllustPages,
-  cacheIllustrationDetails,
   deleteCachedIllustrationDetails,
   discardPendingIllustrationDetailsCache,
   enqueueIllustrationDetailsCache,

@@ -31,6 +31,7 @@ import {
   getIllustrationDetailsWithCache,
 } from "../services";
 import {
+  applyBookmarkState,
   clickNativeBookmarkButton,
   resolveNativeBookmarkButton,
   subscribeBookmark,
@@ -91,18 +92,10 @@ function applyBookmark(
   details: IllustrationDetails,
   bookmarkId: string | undefined
 ): PreviewFavorite {
-  const wasBookmarked = Boolean(details.bookmarkId);
-  const bookmarked = Boolean(bookmarkId);
-  details.bookmarkId = bookmarkId;
-  if (bookmarked !== wasBookmarked) {
-    details.bookmarkUserTotal = Math.max(
-      0,
-      details.bookmarkUserTotal + (bookmarked ? 1 : -1)
-    );
-  }
+  applyBookmarkState(details, bookmarkId);
   return {
     count: details.bookmarkUserTotal,
-    favorited: bookmarked,
+    favorited: Boolean(bookmarkId),
   };
 }
 
@@ -385,7 +378,7 @@ pixiv-icon[name="24/Play"] {
             nativeMatch.button,
             nextBookmarked,
             signal,
-            { page: unsafeWindow }
+            { page: unsafeWindow, targetId: details.bookmarkId || details.id }
           );
           return applyBookmark(
             details,

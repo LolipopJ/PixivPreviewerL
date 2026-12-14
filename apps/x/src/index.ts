@@ -191,6 +191,7 @@ const preview: PreviewAdapter<
     );
     if (nativeMatch?.status === "ready") {
       await clickNativeLikeButton(nativeMatch.button, favorited, signal, {
+        tweetId: gallery.id,
         page: unsafeWindow,
       });
       const current = context?.target

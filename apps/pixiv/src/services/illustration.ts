@@ -11,7 +11,13 @@ import {
 } from "../databases";
 import type { IllustrationDetails } from "../types";
 import { iLog } from "../utils/logger";
-import { getBookmarkVersion, reconcileBookmark } from "./bookmark";
+import {
+  applyBookmarkState,
+  getBookmarkVersion,
+  getIllustrationCacheKey,
+  newerBookmark,
+  reconcileBookmark,
+} from "./bookmark";
 import request, {
   type PixivStandardResponse,
   type RequestControls,
@@ -71,11 +77,12 @@ const readNewIllustrationCache = (
 };
 
 const writeNewIllustrationCache = (
+  cacheKey: string,
   details: IllustrationDetails,
   now: number = Date.now()
 ) => {
   if (typeof sessionStorage === "undefined") return;
-  const key = getNewIllustrationCacheKey(details.id);
+  const key = getNewIllustrationCacheKey(cacheKey);
   const entry: NewIllustrationCacheEntry = {
     version: NEW_ILLUSTRATION_CACHE_VERSION,
     cachedAt: now,
@@ -118,7 +125,7 @@ const patchNewIllustrationBookmark = (
   if (bookmarkId) nextDetails.bookmarkId = bookmarkId;
   else delete nextDetails.bookmarkId;
   // 标脏时间戳以便下次按需刷新收藏数，同时保留静态字段与 stale 兜底
-  writeNewIllustrationCache(nextDetails, 0);
+  writeNewIllustrationCache(id, nextDetails, 0);
 };
 
 /** 清理 Session Storage 中缓存的新作品详情，供“清除缓存”使用 */
@@ -133,17 +140,19 @@ export const clearNewIllustrationsCache = () => {
 export const invalidateIllustrationDetailsCache = (
   id: string
 ): Promise<boolean> => {
-  deleteNewIllustrationCache(id);
-  return deleteCachedIllustrationDetails([id]);
+  const cacheKey = getIllustrationCacheKey(id);
+  if (!cacheKey) return Promise.resolve(false);
+  deleteNewIllustrationCache(cacheKey);
+  return deleteCachedIllustrationDetails([cacheKey]);
 };
 
 /** 收藏状态变更后原地更新 IndexedDB 与 Session Storage 中的缓存记录 */
 export const patchIllustrationBookmarkCache = (
-  id: string,
+  cacheKey: string,
   bookmarkId: string | undefined
 ): Promise<boolean> => {
-  patchNewIllustrationBookmark(id, bookmarkId);
-  return patchCachedIllustrationBookmark(id, bookmarkId);
+  patchNewIllustrationBookmark(cacheKey, bookmarkId);
+  return patchCachedIllustrationBookmark(cacheKey, bookmarkId);
 };
 
 /** 请求指定作品的详细信息 */
@@ -152,7 +161,6 @@ const requestIllustrationDetails = async (
   retry?: RequestControls
 ) => {
   const requestUrl = `/touch/ajax/illust/details?illust_id=${id}`;
-  const startVersion = getBookmarkVersion();
   const getIllustDetailsRes = retry
     ? await requestWithRetry({
         ...retry,
@@ -169,15 +177,13 @@ const requestIllustrationDetails = async (
 
   if (getIllustDetailsRes.status !== 200) return null;
   // 解析作品详细信息，统一最外层键命名为小驼峰（例如 bookmark_user_total -> bookmarkUserTotal）
-  const details = convertObjectKeysFromSnakeToCamel(
+  return convertObjectKeysFromSnakeToCamel(
     (
       getIllustDetailsRes.response as PixivStandardResponse<{
         illust_details: IllustrationDetails;
       }>
     ).body.illust_details
   );
-  if (details) reconcileBookmark(details.id, details.bookmarkId, startVersion);
-  return details;
 };
 
 /**
@@ -194,18 +200,23 @@ export const getIllustrationDetailsWithCache = (
   { maxStale = 0, retry }: { maxStale?: number; retry?: RequestControls } = {}
 ): Promise<IllustrationDetails | null> => {
   const signal = retry?.signal;
+  const cacheKey = getIllustrationCacheKey(id);
+  const key = cacheKey ?? id;
+  const startVersion = getBookmarkVersion();
   const getDetails = async () => {
     signal?.throwIfAborted();
     const { illustrationMutableCacheTtlMs, newIllustrationNoCacheMs } =
       getSettings();
     const now = Date.now();
     const mutableMaxAge = illustrationMutableCacheTtlMs + maxStale;
-    let cached: CachedIllustrationDetails | null =
-      await getCachedIllustrationDetails(id, now, mutableMaxAge);
+    let cached: CachedIllustrationDetails | null = cacheKey
+      ? await getCachedIllustrationDetails(cacheKey, now, mutableMaxAge)
+      : null;
     signal?.throwIfAborted();
+    if (getIllustrationCacheKey(id) !== cacheKey) return null;
 
-    if (!cached) {
-      const sessionEntry = readNewIllustrationCache(id);
+    if (!cached && cacheKey) {
+      const sessionEntry = readNewIllustrationCache(cacheKey);
       if (sessionEntry) {
         cached = {
           details: sessionEntry.details,
@@ -214,24 +225,39 @@ export const getIllustrationDetailsWithCache = (
       }
     }
 
+    const cachedDetails = () => {
+      if (!cached) return null;
+      const newer = newerBookmark(key, startVersion);
+      if (newer) applyBookmarkState(cached.details, newer.bookmarkId);
+      return cached.details;
+    };
+
     if (cached?.mutableFresh) {
       iLog.d(`Use cached details of illustration ${id}`, cached.details);
-      return cached.details;
+      return cachedDetails();
     }
 
     try {
       const illustDetails = await requestIllustrationDetails(id, retry);
       signal?.throwIfAborted();
+      if (getIllustrationCacheKey(id) !== cacheKey) return null;
       if (illustDetails) {
+        const bookmarkId = reconcileBookmark(
+          key,
+          illustDetails.bookmarkId,
+          startVersion
+        );
+        applyBookmarkState(illustDetails, bookmarkId);
+        if (!cacheKey) return illustDetails;
         const fetchedAt = Date.now();
         if (
           fetchedAt - illustDetails.uploadTimestamp * 1000 <=
           newIllustrationNoCacheMs
         ) {
-          writeNewIllustrationCache(illustDetails, fetchedAt);
+          writeNewIllustrationCache(cacheKey, illustDetails, fetchedAt);
         } else {
-          deleteNewIllustrationCache(id);
-          enqueueIllustrationDetailsCache(illustDetails);
+          deleteNewIllustrationCache(cacheKey);
+          enqueueIllustrationDetailsCache(cacheKey, illustDetails);
         }
         return illustDetails;
       }
@@ -247,18 +273,14 @@ export const getIllustrationDetailsWithCache = (
       }
     }
 
-    if (cached) {
-      iLog.d(`Use stale cached details of illustration ${id}`, cached.details);
-      return cached.details;
-    }
-    return null;
+    return getIllustrationCacheKey(id) === cacheKey ? cachedDetails() : null;
   };
 
   // 可中断的请求由当前排序独占，避免中断其它调用方共享的详情请求。
   // 不同的 maxStale 对缓存新鲜度要求不同，因此分别去重。
-  return retry
+  return retry || !cacheKey
     ? getDetails()
-    : pendingIllustrationDetails.run(`${id}|${maxStale}`, getDetails);
+    : pendingIllustrationDetails.run(`${cacheKey}|${maxStale}`, getDetails);
 };
 
 /** 获取用户发布的所有作品，按照发布时间倒叙 */

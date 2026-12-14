@@ -17,6 +17,7 @@ export interface PixivSession {
 }
 
 export interface NativeBookmarkClickOptions {
+  targetId: string;
   page?: NativeFavoritePage;
   timeoutMs?: number;
   settleDelayMs?: number;
@@ -32,11 +33,9 @@ interface PixivBookmarkPayload {
   };
 }
 
-export function readPixivSession(
-  signInMessage = "Pixiv bookmarks require a signed-in session."
-): PixivSession {
-  const rawPageData = document.getElementById("__NEXT_DATA__")?.textContent;
-  if (!rawPageData) throw new Error(signInMessage);
+function readPageProps(element: HTMLElement | null) {
+  const rawPageData = element?.textContent;
+  if (!rawPageData) return;
   let pageData: {
     props?: {
       pageProps?: {
@@ -49,9 +48,32 @@ export function readPixivSession(
   try {
     pageData = JSON.parse(rawPageData);
   } catch {
-    throw new Error(signInMessage);
+    return;
   }
-  const props = pageData?.props?.pageProps;
+  return pageData?.props?.pageProps;
+}
+
+// 排序时反复读取账号，仅按页面数据节点记住账号 ID，不缓存令牌。
+const viewers = new WeakMap<Node, string>();
+
+export function readPixivViewerId() {
+  const element = document.getElementById("__NEXT_DATA__");
+  const node = element?.firstChild;
+  if (node && viewers.has(node)) return viewers.get(node);
+  const props = readPageProps(element);
+  const viewer =
+    props?.isLoggedIn === false
+      ? "guest"
+      : props?.isLoggedIn && props.gaUserData?.userId;
+  if (!viewer) return;
+  if (node) viewers.set(node, String(viewer));
+  return String(viewer);
+}
+
+export function readPixivSession(
+  signInMessage = "Pixiv bookmarks require a signed-in session."
+): PixivSession {
+  const props = readPageProps(document.getElementById("__NEXT_DATA__"));
   if (!props?.isLoggedIn || !props.serverSerializedPreloadedState) {
     throw new Error(signInMessage);
   }
@@ -277,7 +299,7 @@ export async function clickNativeBookmarkButton(
   button: HTMLElement,
   favorited: boolean,
   signal: AbortSignal,
-  options: NativeBookmarkClickOptions = {}
+  options: NativeBookmarkClickOptions
 ): Promise<string | undefined> {
   const action = favorited ? "add" : "delete";
   return clickNativeFavoriteButton({
@@ -290,6 +312,9 @@ export async function clickNativeBookmarkButton(
       readPixivSession(options.signInMessage);
     },
     matchesUrl: (url) => isBookmarkMutationUrl(url, action),
+    matchesBody: (fields) =>
+      String(fields[favorited ? "illust_id" : "bookmark_id"]) ===
+      options.targetId,
     confirmPayload: (payload) =>
       confirmPixivBookmarkPayload(
         payload,

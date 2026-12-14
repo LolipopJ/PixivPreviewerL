@@ -19,6 +19,7 @@ import {
 } from "./connection";
 
 export interface IllustrationDetailsCache extends IllustrationDetails {
+  cacheKey: string;
   /** 静态字段（标题、标签、页数等）首次写入缓存的时间 */
   staticDate: number;
   /** 可变字段（收藏数、收藏状态等）最后一次成功更新的时间 */
@@ -56,6 +57,7 @@ const DETAIL_WRITE_BATCH_DELAY_MS = 200;
 const DETAIL_WRITE_BATCH_MAX_SIZE = 30;
 
 interface PendingIllustrationDetail {
+  cacheKey: string;
   details: IllustrationDetails;
   dirty?: boolean;
 }
@@ -130,9 +132,10 @@ export const discardPendingIllustrationDetailsCache = () => {
 
 /** 将作品详情加入微批队列，合并排序或连续预览时的多次单条写入 */
 export const enqueueIllustrationDetailsCache = (
+  cacheKey: string,
   illustration: IllustrationDetails
 ) => {
-  pendingDetailsBatch.set(illustration.id, { details: illustration });
+  pendingDetailsBatch.set(cacheKey, { cacheKey, details: { ...illustration } });
   if (pendingDetailsBatch.size >= DETAIL_WRITE_BATCH_MAX_SIZE) {
     void flushIllustrationDetailsCache();
     return;
@@ -164,13 +167,14 @@ const writeIllustrationDetailsBatch = async (
     ILLUSTRATION_DETAILS_CACHE_TABLE_KEY,
     (store) => {
       if (generation !== detailsCacheGeneration) return;
-      cacheable.forEach(({ details: illustration, dirty }) => {
-        const request = store.get(illustration.id);
+      cacheable.forEach(({ cacheKey, details: illustration, dirty }) => {
+        const request = store.get(cacheKey);
         request.onsuccess = () => {
           const existing = request.result as
             IllustrationDetailsCache | undefined;
           const entry: IllustrationDetailsCache = {
             ...illustration,
+            cacheKey,
             // 保留静态字段的首次缓存时间，只刷新可变字段与访问时间
             staticDate: existing?.staticDate ?? now,
             cacheDate: dirty ? 0 : now,
@@ -199,24 +203,14 @@ const writeIllustrationDetailsBatch = async (
   return saved;
 };
 
-/** 缓存作品详情；发布不足免缓存窗口的作品跳过 IndexedDB 缓存 */
-export const cacheIllustrationDetails = (
-  illustrations: IllustrationDetails[],
-  now: number = Date.now()
-): Promise<boolean> =>
-  writeIllustrationDetailsBatch(
-    illustrations.map((details) => ({ details })),
-    now
-  );
-
 /** 读取作品详情缓存。静态字段超过有效期时删除缓存并返回 `null` */
 export const getCachedIllustrationDetails = async (
-  id: string,
+  cacheKey: string,
   now: number = Date.now(),
   /** 可变字段的有效期，默认读取当前配置 */
   mutableMaxAge: number = getSettings().illustrationMutableCacheTtlMs
 ): Promise<CachedIllustrationDetails | null> => {
-  const queued = pendingDetailsBatch.get(id);
+  const queued = pendingDetailsBatch.get(cacheKey);
   if (queued) {
     return {
       details: { ...queued.details },
@@ -228,16 +222,16 @@ export const getCachedIllustrationDetails = async (
   const entry = await runRequest<IllustrationDetailsCache | undefined>(
     ILLUSTRATION_DETAILS_CACHE_TABLE_KEY,
     "readonly",
-    (store) => store.get(id)
+    (store) => store.get(cacheKey)
   );
   if (!entry) return null;
 
   if (isCacheExpired(entry.staticDate, illustrationStaticCacheTtlMs, now)) {
-    void deleteCachedIllustrationDetails([id]);
+    void deleteCachedIllustrationDetails([cacheKey]);
     return null;
   }
 
-  touchCacheAccess(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, id, now);
+  touchCacheAccess(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, cacheKey, now);
   return {
     details: stripCacheMetadata(entry),
     mutableFresh: !isCacheExpired(entry.cacheDate, mutableMaxAge, now),
@@ -249,6 +243,7 @@ const stripCacheMetadata = (
   entry: IllustrationDetailsCache
 ): IllustrationDetails => {
   const details: Partial<IllustrationDetailsCache> = { ...entry };
+  delete details.cacheKey;
   delete details.staticDate;
   delete details.cacheDate;
   delete details.lastAccessedAt;
@@ -260,19 +255,19 @@ const stripCacheMetadata = (
  * 保留静态字段与 stale-if-error 兜底能力。
  */
 export const patchCachedIllustrationBookmark = async (
-  id: string,
+  cacheKey: string,
   bookmarkId: string | undefined
 ): Promise<boolean> => {
-  const queued = pendingDetailsBatch.get(id);
+  const queued = pendingDetailsBatch.get(cacheKey);
   if (queued) {
     const next: IllustrationDetails = { ...queued.details };
     if (bookmarkId) next.bookmarkId = bookmarkId;
     else delete next.bookmarkId;
-    pendingDetailsBatch.set(id, { details: next, dirty: true });
+    pendingDetailsBatch.set(cacheKey, { cacheKey, details: next, dirty: true });
   }
 
   return runTransaction(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, (store) => {
-    const request = store.get(id);
+    const request = store.get(cacheKey);
     request.onsuccess = () => {
       const existing = request.result as IllustrationDetailsCache | undefined;
       if (!existing) return;
@@ -285,7 +280,7 @@ export const patchCachedIllustrationBookmark = async (
       const putRequest = store.put(next);
       putRequest.onerror = () => {
         iLog.w(
-          `An error occurred while patching cached bookmark of illustration ${id}`,
+          `An error occurred while patching cached bookmark of illustration ${existing.id}`,
           putRequest.error
         );
       };

@@ -1,6 +1,8 @@
 type PageNetwork = Pick<typeof globalThis, "fetch" | "XMLHttpRequest">;
+type RequestFields = Record<string, unknown>;
 type Subscriber = {
   matches: (url: string) => boolean;
+  matchesBody?: (fields: RequestFields) => boolean;
   consume: (json: unknown, url: string) => unknown;
 };
 
@@ -22,8 +24,41 @@ function parseJsonText(text: string, isJsonContentType: boolean): unknown {
   return JSON.parse(text);
 }
 
-function matching(subscribers: Set<Subscriber>, url: string) {
-  return Array.from(subscribers).filter(({ matches }) => {
+function requestFields(
+  body: BodyInit | Document | null | undefined
+): RequestFields {
+  if (typeof body === "string") {
+    if (body.trimStart().startsWith("{")) return JSON.parse(body);
+    return Object.fromEntries(new URLSearchParams(body));
+  }
+  if (body && "get" in body && "forEach" in body) {
+    const fields: RequestFields = Object.create(null);
+    body.forEach((value, key) => {
+      fields[key] = value;
+    });
+    return fields;
+  }
+  return {};
+}
+
+function matchingBody(
+  subscribers: Subscriber[],
+  body: BodyInit | Document | null | undefined
+) {
+  let fields: RequestFields;
+  return subscribers.filter(({ matchesBody }) => {
+    try {
+      if (!matchesBody) return true;
+      fields ??= requestFields(body);
+      return matchesBody(fields);
+    } catch {
+      return false;
+    }
+  });
+}
+
+function matching(subscribers: Subscriber[], url: string) {
+  return subscribers.filter(({ matches }) => {
     try {
       return matches(url);
     } catch {
@@ -41,26 +76,43 @@ async function dispatch(subscribers: Subscriber[], data: unknown, url: string) {
 function install(page: PageNetwork, subscribers: Set<Subscriber>) {
   const fetch = page.fetch;
   page.fetch = function (this: unknown, ...args) {
+    // Later subscriptions must not confirm an earlier, still pending request.
+    let listeners = Array.from(subscribers);
+    const [input, init] = args;
+    const request =
+      input && typeof input === "object" && "url" in input ? input : undefined;
+    const requestUrl = request?.url ?? String(input);
+    let body: Promise<string | FormData | undefined> | undefined;
+    try {
+      if (
+        init?.body == null &&
+        request?.body &&
+        listeners.some((s) => s.matchesBody && s.matches(requestUrl))
+      ) {
+        const copy = request.clone();
+        body = (
+          copy.headers.get("content-type")?.startsWith("multipart/form-data")
+            ? copy.formData()
+            : copy.text()
+        ).catch(() => undefined);
+      }
+    } catch {
+      // An unreadable request must not interfere with the page's fetch.
+    }
+    if (!body) listeners = matchingBody(listeners, init?.body);
     const result = Reflect.apply(fetch, this, args);
     void result
       .then(async (response: Response) => {
-        const input = args[0];
-        const url =
-          response.url ||
-          (typeof input === "object" && "url" in input
-            ? input.url
-            : String(input));
-        const receivers = matching(subscribers, url);
+        const url = response.url || requestUrl;
+        const receivers = matching(listeners, url);
         if (!receivers.length) return;
-        const isJson = jsonType(response.headers.get("content-type"));
-        if (isJson) {
-          await dispatch(receivers, await response.clone().json(), url);
-          return;
-        }
         const clone = response.clone();
-        if (typeof clone.text !== "function") return;
-        const parsed = parseJsonText(await clone.text(), false);
-        if (parsed !== undefined) await dispatch(receivers, parsed, url);
+        const targets = body ? matchingBody(receivers, await body) : receivers;
+        if (!targets.length) return;
+        const parsed = jsonType(response.headers.get("content-type"))
+          ? await clone.json()
+          : parseJsonText(await clone.text(), false);
+        if (parsed !== undefined) await dispatch(targets, parsed, url);
       })
       .catch(() => {});
     return result;
@@ -68,13 +120,14 @@ function install(page: PageNetwork, subscribers: Set<Subscriber>) {
 
   const prototype = page.XMLHttpRequest.prototype;
   const send = prototype.send;
-  const observed = new WeakSet<XMLHttpRequest>();
+  const observed = new WeakMap<XMLHttpRequest, Subscriber[]>();
   prototype.send = function (this: XMLHttpRequest, body) {
     if (!observed.has(this)) {
       this.addEventListener("load", () => {
         try {
           const url = this.responseURL;
-          const receivers = matching(subscribers, url);
+          const receivers = matching(observed.get(this) ?? [], url);
+          observed.set(this, []);
           if (!receivers.length) return;
           const isJson = jsonType(this.getResponseHeader("content-type"));
           const kind = this.responseType;
@@ -106,8 +159,8 @@ function install(page: PageNetwork, subscribers: Set<Subscriber>) {
           // The page owns the request, including its response type and lifetime.
         }
       });
-      observed.add(this);
     }
+    observed.set(this, matchingBody(Array.from(subscribers), body));
     return send.call(this, body);
   };
 }
@@ -115,7 +168,8 @@ function install(page: PageNetwork, subscribers: Set<Subscriber>) {
 export function interceptNetwork(
   page: PageNetwork,
   matches: Subscriber["matches"],
-  consume: Subscriber["consume"]
+  consume: Subscriber["consume"],
+  matchesBody?: Subscriber["matchesBody"]
 ) {
   let subscribers = subscribersByPage.get(page);
   if (!subscribers) {
@@ -123,7 +177,7 @@ export function interceptNetwork(
     install(page, subscribers);
     subscribersByPage.set(page, subscribers);
   }
-  const subscription = { matches, consume };
+  const subscription = { matches, consume, matchesBody };
   subscribers.add(subscription);
   return () => {
     subscribers.delete(subscription);

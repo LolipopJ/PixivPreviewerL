@@ -13,6 +13,10 @@
 - Scope the native dock observer to connected floating drawers and reuse computed styles to reduce DOM observation and layout overhead during scrolling and media playback (keeping attribute and resize tracking active across hide/show toggles), and rAF-throttle the back-to-top scroll listener with state diffing.
 - Enable **Include possibly_sensitive posts in sensitive folder** (`includePossiblySensitiveDownloads`) by default so `possibly_sensitive` posts are saved into the configured `sensitive` folder when sensitive subdirectory routing is turned on.
 
+### Fixed
+
+- Only confirm a native like or unlike when the GraphQL request targets the selected post.
+
 ## [2026.1211.0] - 2026-12-11
 
 ### Fixed

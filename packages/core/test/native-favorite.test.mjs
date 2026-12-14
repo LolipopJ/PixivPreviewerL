@@ -205,6 +205,7 @@ test("clickNativeFavoriteButton confirms optimistic and response-driven flows an
     signal: new AbortController().signal,
     page,
     matchesUrl: (url) => url.endsWith("/api/fav"),
+    matchesBody: () => true,
     confirmPayload: (payload) => {
       if (!payload?.ok) throw new Error("not ok");
       return payload.id;
@@ -231,6 +232,7 @@ test("clickNativeFavoriteButton confirms optimistic and response-driven flows an
     signal: new AbortController().signal,
     page: delayedPage,
     matchesUrl: (url) => url.endsWith("/api/fav"),
+    matchesBody: () => true,
     confirmPayload: (payload) => payload.id,
     readState: readPressed,
     timeoutMs: 300,
@@ -273,6 +275,7 @@ test("clickNativeFavoriteButton rejects on ensureSession failure, pre-click mism
             throw new Error("login required");
           },
           matchesUrl: () => true,
+          matchesBody: () => true,
           confirmPayload: () => undefined,
           readState: readPressed,
         }),
@@ -290,6 +293,7 @@ test("clickNativeFavoriteButton rejects on ensureSession failure, pre-click mism
           page,
           label: "TestOp",
           matchesUrl: () => true,
+          matchesBody: () => true,
           confirmPayload: () => undefined,
           readState: readPressed,
         }),
@@ -310,6 +314,7 @@ test("clickNativeFavoriteButton rejects on ensureSession failure, pre-click mism
           signal: new AbortController().signal,
           page,
           matchesUrl: () => true,
+          matchesBody: () => true,
           confirmPayload: (payload) => {
             if (!payload?.ok) throw new Error("server rejected");
           },
@@ -335,6 +340,7 @@ test("clickNativeFavoriteButton rejects on ensureSession failure, pre-click mism
           page,
           label: "TestOp",
           matchesUrl: () => true,
+          matchesBody: () => true,
           confirmPayload: () => undefined,
           readState: readPressed,
           timeoutMs: 300,
@@ -353,6 +359,7 @@ test("clickNativeFavoriteButton rejects on ensureSession failure, pre-click mism
           page,
           label: "TestOp",
           matchesUrl: () => true,
+          matchesBody: () => true,
           confirmPayload: () => undefined,
           readState: readPressed,
           flipTimeoutMs: 25,
@@ -375,6 +382,7 @@ test("clickNativeFavoriteButton rejects on ensureSession failure, pre-click mism
           signal: controller.signal,
           page,
           matchesUrl: () => true,
+          matchesBody: () => true,
           confirmPayload: () => undefined,
           readState: readPressed,
           timeoutMs: 300,
@@ -393,6 +401,7 @@ test("clickNativeFavoriteButton rejects on ensureSession failure, pre-click mism
           page,
           label: "TestOp",
           matchesUrl: () => true,
+          matchesBody: () => true,
           confirmPayload: () => undefined,
           readState: readPressed,
           timeoutMs: 35,

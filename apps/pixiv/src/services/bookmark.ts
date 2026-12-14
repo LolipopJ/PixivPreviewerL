@@ -1,10 +1,11 @@
 import Texts from "../i18n";
-import type { RequestResponse } from "../types";
+import type { IllustrationDetails, RequestResponse } from "../types";
 import { patchIllustrationBookmarkCache } from "./illustration";
 import {
   clickNativeBookmarkButton as clickNativeBookmark,
   type NativeBookmarkClickOptions,
   readPixivSession,
+  readPixivViewerId,
 } from "./native-bookmark";
 import request from "./request";
 
@@ -62,17 +63,38 @@ export const deleteBookmark = async (bookmarkId: string) => {
   );
 };
 
-export const clickNativeBookmarkButton = (
+export const clickNativeBookmarkButton = async (
   button: HTMLElement,
   favorited: boolean,
   signal: AbortSignal,
-  options: NativeBookmarkClickOptions = {}
-) =>
-  clickNativeBookmark(button, favorited, signal, {
+  options: NativeBookmarkClickOptions
+) => {
+  const viewer = readPixivViewerId();
+  const result = await clickNativeBookmark(button, favorited, signal, {
     signInMessage: Texts.sort_bookmarkSignIn,
     unconfirmedMessage: Texts.sort_bookmarkUnconfirmed,
     ...options,
   });
+  if (viewer !== readPixivViewerId())
+    throw new Error(Texts.sort_bookmarkUnconfirmed);
+  return result;
+};
+
+export const getIllustrationCacheKey = (illustId: string) => {
+  const viewer = readPixivViewerId();
+  return viewer ? `${viewer}:${illustId}` : undefined;
+};
+
+export function applyBookmarkState(
+  details: IllustrationDetails,
+  bookmarkId: string | undefined
+) {
+  const delta =
+    Number(Boolean(bookmarkId)) - Number(Boolean(details.bookmarkId));
+  details.bookmarkId = bookmarkId;
+  if (delta)
+    details.bookmarkUserTotal = Math.max(0, details.bookmarkUserTotal + delta);
+}
 
 type BookmarkListener = (bookmarkId: string | undefined) => void;
 
@@ -80,7 +102,7 @@ const listeners = new Map<string, Set<BookmarkListener>>();
 /** 本页最近一次成功的收藏状态及其递增版本号，供之后打开或重建的控件复用。 */
 const knownBookmarks = new Map<
   string,
-  { bookmarkId: string | undefined; version: number }
+  { bookmarkId: string | undefined; version: number; reconciled: boolean }
 >();
 let bookmarkVersion = 0;
 
@@ -92,40 +114,48 @@ export const subscribeBookmark = (
   listener: BookmarkListener,
   signal: AbortSignal
 ) => {
-  const set = listeners.get(illustId) ?? new Set<BookmarkListener>();
+  const key = getIllustrationCacheKey(illustId) ?? illustId;
+  const set = listeners.get(key) ?? new Set<BookmarkListener>();
   set.add(listener);
-  listeners.set(illustId, set);
-  if (knownBookmarks.has(illustId)) {
-    listener(knownBookmarks.get(illustId)?.bookmarkId);
-  }
+  listeners.set(key, set);
+  const known = knownBookmarks.get(key);
+  if (known && !known.reconciled) listener(known.bookmarkId);
   signal.addEventListener(
     "abort",
     () => {
       set.delete(listener);
-      if (!set.size) listeners.delete(illustId);
+      if (!set.size) listeners.delete(key);
     },
     { once: true }
   );
 };
 
-/** 收到新鲜的 Pixiv 详情数据时，校正本页缓存的收藏状态并清理过期记录。 */
+/** 缓存读取和网络请求都可能晚于收藏操作完成。 */
+export const newerBookmark = (key: string, sinceVersion: number) => {
+  const known = knownBookmarks.get(key);
+  return known && known.version > sinceVersion ? known : undefined;
+};
+
+/** 保留版本号，防止更早发出的详情请求在校正后才返回。 */
 export const reconcileBookmark = (
-  illustId: string,
+  key: string,
   bookmarkId: string | undefined,
   sinceVersion: number
 ) => {
   const fresh = bookmarkId || undefined;
-  const known = knownBookmarks.get(illustId);
+  const known = knownBookmarks.get(key);
   if (known) {
-    if (known.version > sinceVersion) return;
-    knownBookmarks.delete(illustId);
-    if (known.bookmarkId === fresh) return;
+    if (known.version > sinceVersion) return known.bookmarkId;
+    known.reconciled = true;
+    if (known.bookmarkId === fresh) return fresh;
+    known.bookmarkId = fresh;
   }
-  for (const listener of listeners.get(illustId) ?? []) listener(fresh);
+  for (const listener of listeners.get(key) ?? []) listener(fresh);
+  return fresh;
 };
 
 export const clearKnownBookmark = (illustId: string) => {
-  knownBookmarks.delete(illustId);
+  knownBookmarks.delete(getIllustrationCacheKey(illustId) ?? illustId);
 };
 
 /** 同步原生按钮代理点击或直调接口后的收藏状态，失效详情缓存并通知订阅者。 */
@@ -135,9 +165,15 @@ export const syncNativeBookmark = (
 ) => {
   const next = nextBookmarkId || undefined;
   bookmarkVersion += 1;
-  knownBookmarks.set(illustId, { bookmarkId: next, version: bookmarkVersion });
-  void patchIllustrationBookmarkCache(illustId, next);
-  for (const listener of listeners.get(illustId) ?? []) listener(next);
+  const cacheKey = getIllustrationCacheKey(illustId);
+  const key = cacheKey ?? illustId;
+  knownBookmarks.set(key, {
+    bookmarkId: next,
+    version: bookmarkVersion,
+    reconciled: false,
+  });
+  if (cacheKey) void patchIllustrationBookmarkCache(cacheKey, next);
+  for (const listener of listeners.get(key) ?? []) listener(next);
   return next;
 };
 
@@ -146,11 +182,14 @@ export const toggleBookmark = async (
   illustId: string,
   bookmarkId: string | undefined
 ) => {
+  const viewer = readPixivViewerId();
   let next: string | undefined;
   if (bookmarkId) {
     await deleteBookmark(bookmarkId);
   } else {
     next = await addBookmark(illustId);
   }
+  if (viewer !== readPixivViewerId())
+    throw new Error(Texts.sort_bookmarkUnconfirmed);
   return syncNativeBookmark(illustId, next);
 };

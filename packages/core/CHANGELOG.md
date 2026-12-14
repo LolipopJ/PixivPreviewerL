@@ -14,6 +14,7 @@ This file records notable changes to `@previewer/core`, the shared foundation us
 
 ### Fixed
 
+- Match native favorite responses to the target in the original fetch or XMLHttpRequest, even when responses arrive out of order.
 - Reduce hover-path overhead in `createPreviewEngine` by caching repeated `pointermove` target lookups, preserving active preview sessions across same-ID media node replacements, and isolating preview panel layout/animation paints.
 - Allow `interceptNetwork` to parse JSON payloads on explicitly matched URLs even when the server sends a non-JSON `Content-Type` header (such as `text/html` on legacy endpoints).
 

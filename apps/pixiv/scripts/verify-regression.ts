@@ -236,8 +236,10 @@ const { default: Texts, setLocale } = await import("../src/i18n");
 const {
   clearKnownBookmark,
   getBookmarkVersion,
+  getIllustrationCacheKey,
   reconcileBookmark,
   subscribeBookmark,
+  syncNativeBookmark,
   toggleBookmark,
 } = await import("../src/services/bookmark");
 const { requestWithRetry } = await import("../src/services/request");
@@ -245,7 +247,6 @@ const {
   clearNewIllustrationsCache,
   getIllustrationDetailsWithCache,
   invalidateIllustrationDetailsCache,
-  patchIllustrationBookmarkCache,
 } = await import("../src/services/illustration");
 const {
   addLocalTag,
@@ -743,6 +744,26 @@ const afterClearTr = gmStore.get(
 assert.equal(afterClearTr.translations.remoteTag, undefined);
 assert.equal(afterClearTr.translations.afterClear?.translation, "清理后");
 
+const docObj = g.document as { getElementById?: (id: string) => unknown };
+const prevGetElementById = docObj.getElementById;
+let viewerId = "1001";
+docObj.getElementById = (id: string) =>
+  id === "__NEXT_DATA__"
+    ? {
+        textContent: JSON.stringify({
+          props: {
+            pageProps: {
+              isLoggedIn: true,
+              gaUserData: { userId: viewerId },
+              serverSerializedPreloadedState: JSON.stringify({
+                api: { token: "csrf-token" },
+              }),
+            },
+          },
+        }),
+      }
+    : null;
+
 // New artwork (< 12h) is cached in sessionStorage and reused within the same session
 let newArtworkFetchCount = 0;
 const prevGmXhr = (g.window as { GM: { xmlHttpRequest: unknown } }).GM
@@ -750,6 +771,8 @@ const prevGmXhr = (g.window as { GM: { xmlHttpRequest: unknown } }).GM
 (g.window as { GM: { xmlHttpRequest: unknown } }).GM.xmlHttpRequest =
   async () => {
     newArtworkFetchCount += 1;
+    // The mutation completes after the detail request starts but before it returns.
+    if (viewerId === "1001") syncNativeBookmark("999001", "bk-new");
     return {
       status: 200,
       response: {
@@ -773,13 +796,26 @@ try {
   clearNewIllustrationsCache();
   const first = await getIllustrationDetailsWithCache("999001");
   assert.equal(first?.title, "Fresh Artwork");
+  assert.equal(first.bookmarkId, "bk-new");
+  assert.equal(first.bookmarkUserTotal, 43);
   assert.equal(newArtworkFetchCount, 1);
   // Second call hits sessionStorage without another network request
   const second = await getIllustrationDetailsWithCache("999001");
   assert.equal(second?.title, "Fresh Artwork");
+  assert.equal(second.bookmarkId, "bk-new");
   assert.equal(newArtworkFetchCount, 1);
+  viewerId = "1002";
+  const other = await getIllustrationDetailsWithCache("999001");
+  assert.equal(other?.bookmarkId, undefined);
+  assert.equal(other?.bookmarkUserTotal, 42);
+  assert.equal(newArtworkFetchCount, 2);
+  viewerId = "1001";
+  assert.equal(
+    (await getIllustrationDetailsWithCache("999001"))?.bookmarkId,
+    "bk-new"
+  );
   // Patching bookmark updates sessionStorage bookmarkId and marks mutable stale
-  await patchIllustrationBookmarkCache("999001", "bm-123");
+  syncNativeBookmark("999001", "bm-123");
   // Simulate network failure: stale sessionStorage entry still returns patched bookmarkId
   (g.window as { GM: { xmlHttpRequest: unknown } }).GM.xmlHttpRequest =
     async () => ({ status: 500, response: { error: true } });
@@ -790,6 +826,45 @@ try {
   await invalidateIllustrationDetailsCache("999001");
   const afterInvalidate = await getIllustrationDetailsWithCache("999001");
   assert.equal(afterInvalidate, null);
+
+  // A late response must not restore a removed bookmark in the IndexedDB queue.
+  let queuedRequests = 0;
+  (g.window as { GM: { xmlHttpRequest: unknown } }).GM.xmlHttpRequest =
+    async () => {
+      queuedRequests += 1;
+      if (viewerId === "1001") syncNativeBookmark("999002", undefined);
+      return {
+        status: 200,
+        response: {
+          body: {
+            illust_details: {
+              id: "999002",
+              upload_timestamp: 1,
+              bookmark_id: "bk-old",
+              bookmark_user_total: 42,
+            },
+          },
+        },
+      };
+    };
+  const removed = await getIllustrationDetailsWithCache("999002");
+  assert.equal(removed?.bookmarkUserTotal, 41);
+  assert.equal(removed?.bookmarkId, undefined);
+  assert.equal(
+    (await getIllustrationDetailsWithCache("999002"))?.bookmarkId,
+    undefined
+  );
+  assert.equal(queuedRequests, 1);
+  viewerId = "1002";
+  assert.equal(
+    (await getIllustrationDetailsWithCache("999002"))?.bookmarkId,
+    "bk-old"
+  );
+  assert.equal(queuedRequests, 2);
+  const { discardPendingIllustrationDetailsCache } =
+    await import("../src/databases");
+  discardPendingIllustrationDetailsCache();
+  viewerId = "1001";
 } finally {
   clearNewIllustrationsCache();
   (g.window as { GM: { xmlHttpRequest: unknown } }).GM.xmlHttpRequest =
@@ -866,23 +941,6 @@ try {
 }
 
 // Bookmark reconciliation and list pre-filtering
-const docObj = g.document as { getElementById?: (id: string) => unknown };
-const prevGetElementById = docObj.getElementById;
-docObj.getElementById = (id: string) =>
-  id === "__NEXT_DATA__"
-    ? {
-        textContent: JSON.stringify({
-          props: {
-            pageProps: {
-              isLoggedIn: true,
-              serverSerializedPreloadedState: JSON.stringify({
-                api: { token: "csrf-token" },
-              }),
-            },
-          },
-        }),
-      }
-    : null;
 (g.window as { GM: { xmlHttpRequest: unknown } }).GM.xmlHttpRequest =
   async () => ({
     status: 200,
@@ -894,14 +952,16 @@ try {
   assert.equal(nextBm, "bm-1");
 
   // Stale fetch started before toggle must not overwrite newer toggle
-  reconcileBookmark("9001", undefined, versionBeforeToggle);
+  const key = getIllustrationCacheKey("9001");
+  assert.ok(key);
+  assert.equal(reconcileBookmark(key, undefined, versionBeforeToggle), "bm-1");
   const sub1 = new AbortController();
   const seen1: (string | undefined)[] = [];
   subscribeBookmark("9001", (id) => seen1.push(id), sub1.signal);
   assert.deepEqual(seen1, ["bm-1"]);
 
   // Fresh fetch started after toggle reconciles and clears remembered entry
-  reconcileBookmark("9001", undefined, getBookmarkVersion());
+  reconcileBookmark(key, undefined, getBookmarkVersion());
   assert.deepEqual(seen1, ["bm-1", undefined]);
   sub1.abort();
 

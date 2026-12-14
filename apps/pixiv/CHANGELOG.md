@@ -13,6 +13,12 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 - Batch style reads and DOM hides in two passes when filtering bookmarked artworks to avoid per-item forced synchronous layouts, and add a `maxWait` cap to the local-tag DOM observer debounce so tag strips continue mounting during continuous scrolling.
 - Raise the default long-image aspect ratio threshold (`longImageAspectRatio`) from `3` to `4`.
 
+### Fixed
+
+- Match native bookmark additions by artwork ID and removals by bookmark ID so concurrent operations cannot swap results.
+- Isolate cached artwork details by account. The IndexedDB upgrade rebuilds existing caches.
+- Preserve the latest bookmark ID and count when an earlier detail request finishes after a bookmark change.
+
 ## [2026.1209.0] - 2026-12-09
 
 ### Added

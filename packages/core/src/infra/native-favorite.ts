@@ -24,6 +24,7 @@ export interface ClickNativeFavoriteButtonOptions<TResult = void> {
   signal: AbortSignal;
   page?: NativeFavoritePage;
   matchesUrl: (url: string) => boolean;
+  matchesBody: (fields: Record<string, unknown>) => boolean;
   confirmPayload: (payload: unknown, url: string) => TResult;
   readState: (button: Element) => boolean | undefined;
   resolveCurrentButton?: () => Element | null | undefined;
@@ -196,7 +197,7 @@ export async function clickNativeFavoriteButton<TResult = void>(
       }
     }
 
-    const unsubscribe = interceptNetwork(page, matchesUrl, (payload, url) => {
+    const onResponse = (payload: unknown, url: string) => {
       if (settled) return;
       let result: TResult;
       try {
@@ -228,7 +229,13 @@ export async function clickNativeFavoriteButton<TResult = void>(
           }
         }, settleDelayMs);
       }
-    });
+    };
+    const unsubscribe = interceptNetwork(
+      page,
+      matchesUrl,
+      onResponse,
+      options.matchesBody
+    );
 
     const timeoutTimer = setTimeout(() => {
       finishReject(new Error(`${label} timed out.`));

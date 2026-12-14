@@ -437,9 +437,11 @@ test("clickNativeLikeButton resolves on ok === 1 and rejects on error, rollback,
       button.setAttribute("title", "取消赞");
       void okPage.fetch("https://weibo.com/ajax/statuses/setLike", {
         method: "POST",
+        body: "id=8000001",
       });
     };
     await clickNativeLikeButton(button, true, new AbortController().signal, {
+      statusId: "8000001",
       page: okPage,
       timeoutMs: 300,
     });
@@ -449,9 +451,11 @@ test("clickNativeLikeButton resolves on ok === 1 and rejects on error, rollback,
       button.setAttribute("title", "赞");
       void okPage.fetch("https://weibo.com/ajax/statuses/cancelLike", {
         method: "POST",
+        body: "id=8000001",
       });
     };
     await clickNativeLikeButton(button, false, new AbortController().signal, {
+      statusId: "8000001",
       page: okPage,
       timeoutMs: 300,
     });
@@ -462,7 +466,9 @@ test("clickNativeLikeButton resolves on ok === 1 and rejects on error, rollback,
       createJsonResponse({ ok: 0, msg: "too fast" }, url)
     );
     errPost.button.onClick = () => {
-      void errPage.fetch("https://weibo.com/ajax/statuses/setLike");
+      void errPage.fetch("https://weibo.com/ajax/statuses/setLike", {
+        body: "id=8000002",
+      });
     };
     await assert.rejects(
       () =>
@@ -470,7 +476,7 @@ test("clickNativeLikeButton resolves on ok === 1 and rejects on error, rollback,
           errPost.button,
           true,
           new AbortController().signal,
-          { page: errPage, timeoutMs: 300 }
+          { statusId: "8000002", page: errPage, timeoutMs: 300 }
         ),
       /setLike failed: too fast/
     );
@@ -494,20 +500,28 @@ test("clickNativeLikeButton resolves on ok === 1 and rejects on error, rollback,
           rollbackPost.button,
           true,
           new AbortController().signal,
-          { page: idlePage, timeoutMs: 300 }
+          { statusId: "8000003", page: idlePage, timeoutMs: 300 }
         ),
       /setLike rolled back on the page\./
     );
 
     // Timeout
     const timeoutPost = createFeedPost({ mid: "8000004", liked: false });
+    timeoutPost.button.onClick = () => {
+      timeoutPost.button.setAttribute("class", "woo-like-main woo-like-liked");
+      timeoutPost.button.setAttribute("title", "取消赞");
+      void idlePage.fetch("https://weibo.com/ajax/statuses/setLike", {
+        method: "POST",
+        body: "id=8000003",
+      });
+    };
     await assert.rejects(
       () =>
         clickNativeLikeButton(
           timeoutPost.button,
           true,
           new AbortController().signal,
-          { page: idlePage, timeoutMs: 35 }
+          { statusId: "8000004", page: idlePage, timeoutMs: 35 }
         ),
       /setLike timed out\./
     );
@@ -521,6 +535,7 @@ test("clickNativeLikeButton resolves on ok === 1 and rejects on error, rollback,
     await assert.rejects(
       () =>
         clickNativeLikeButton(abortPost.button, true, controller.signal, {
+          statusId: "8000005",
           page: idlePage,
           timeoutMs: 300,
         }),
@@ -649,9 +664,12 @@ test("s.weibo.com supports native like proxy-click, legacy endpoints, and Set-Co
     );
     likeBtn.onClick = () => {
       likeBtn.setAttribute("class", "woo-like-main woo-like-liked");
-      void page.fetch("https://s.weibo.com/ajax_Mblog/likeAdd");
+      void page.fetch("https://s.weibo.com/ajax_Mblog/likeAdd", {
+        body: "mid=555666",
+      });
     };
     await clickNativeLikeButton(likeBtn, true, new AbortController().signal, {
+      statusId: "555666",
       page,
       settleDelayMs: 10,
     });
@@ -762,10 +780,11 @@ test("s.weibo.com records like state from text/html XHR responses and parent anc
     likeBtn.onClick = () => {
       anchor.setAttribute("title", "取消赞");
       const xhr = new page.XMLHttpRequest();
-      xhr.send();
+      xhr.send("mid=777888");
     };
 
     await clickNativeLikeButton(likeBtn, true, new AbortController().signal, {
+      statusId: "777888",
       page,
       settleDelayMs: 10,
     });
@@ -804,9 +823,10 @@ test("s.weibo.com records like state from text/html XHR responses and parent anc
     likeBtn.onClick = () => {
       anchor.setAttribute("title", "赞");
       const xhr = new unlikePage.XMLHttpRequest();
-      xhr.send();
+      xhr.send("mid=777888");
     };
     await clickNativeLikeButton(likeBtn, false, new AbortController().signal, {
+      statusId: "777888",
       page: unlikePage,
       settleDelayMs: 10,
     });

@@ -348,10 +348,12 @@ test("clickNativeLikeButton resolves when button flips and GraphQL confirms Done
     button.setAttribute("data-testid", "unlike");
     void page.fetch("https://x.com/i/api/graphql/hash/FavoriteTweet", {
       method: "POST",
+      body: JSON.stringify({ variables: { tweet_id: "201" } }),
     });
   };
 
   await clickNativeLikeButton(button, true, new AbortController().signal, {
+    tweetId: "201",
     page,
     timeoutMs: 300,
     flipTimeoutMs: 100,
@@ -383,12 +385,14 @@ test("clickNativeLikeButton rejects on GraphQL error or non-Done confirmation", 
       button.setAttribute("data-testid", "like");
       void page.fetch("https://x.com/i/api/graphql/hash/UnfavoriteTweet", {
         method: "POST",
+        body: JSON.stringify({ variables: { tweet_id: "202" } }),
       });
     };
 
     await assert.rejects(
       () =>
         clickNativeLikeButton(button, false, new AbortController().signal, {
+          tweetId: "202",
           page,
           timeoutMs: 300,
           flipTimeoutMs: 100,
@@ -424,7 +428,12 @@ test("clickNativeLikeButton rejects when button does not flip or rolls back", as
           noFlip.button,
           true,
           new AbortController().signal,
-          { page: pageNoFlip, timeoutMs: 300, flipTimeoutMs: 25 }
+          {
+            tweetId: "203",
+            page: pageNoFlip,
+            timeoutMs: 300,
+            flipTimeoutMs: 25,
+          }
         ),
       /FavoriteTweet native button did not respond\./
     );
@@ -443,7 +452,12 @@ test("clickNativeLikeButton rejects when button does not flip or rolls back", as
           rollback.button,
           true,
           new AbortController().signal,
-          { page: pageRollback, timeoutMs: 300, flipTimeoutMs: 100 }
+          {
+            tweetId: "204",
+            page: pageRollback,
+            timeoutMs: 300,
+            flipTimeoutMs: 100,
+          }
         ),
       /FavoriteTweet rolled back on the page\./
     );
@@ -463,6 +477,7 @@ test("clickNativeLikeButton rejects on abort or timeout", async () => {
   await assert.rejects(
     () =>
       clickNativeLikeButton(aborted.button, true, controller.signal, {
+        tweetId: "205",
         page,
         timeoutMs: 300,
         flipTimeoutMs: 100,
@@ -473,6 +488,10 @@ test("clickNativeLikeButton rejects on abort or timeout", async () => {
   const timedOut = createTweetArticle({ tweetId: "206", likeTestId: "like" });
   timedOut.button.onClick = () => {
     timedOut.button.setAttribute("data-testid", "unlike");
+    void page.fetch("https://x.com/i/api/graphql/hash/FavoriteTweet", {
+      method: "POST",
+      body: JSON.stringify({ variables: { tweet_id: "205" } }),
+    });
   };
   await assert.rejects(
     () =>
@@ -480,7 +499,7 @@ test("clickNativeLikeButton rejects on abort or timeout", async () => {
         timedOut.button,
         true,
         new AbortController().signal,
-        { page, timeoutMs: 40, flipTimeoutMs: 20 }
+        { tweetId: "206", page, timeoutMs: 40, flipTimeoutMs: 20 }
       ),
     /FavoriteTweet timed out\./
   );

@@ -3,8 +3,8 @@ import { iLog } from "../utils/logger";
 import { createIdleCoalescer } from "./cache-policy";
 
 const INDEX_DB_NAME = "PIXIV_PREVIEWER_L";
-/** 4：为 IndexedDB 缓存表增加 lastAccessedAt 索引以支持近似 LRU 淘汰 */
-const INDEX_DB_VERSION = 4;
+/** 5：重建缓存表，作品详情改用账号与作品 ID 组成的缓存键 */
+const INDEX_DB_VERSION = 5;
 
 export const ILLUSTRATION_DETAILS_CACHE_TABLE_KEY = "illustrationDetailsCache";
 export const ILLUST_PAGES_CACHE_TABLE_KEY = "illustPagesCache";
@@ -75,7 +75,7 @@ const openDatabase = (): Promise<IDBDatabase> =>
 
       const detailsStore = db.createObjectStore(
         ILLUSTRATION_DETAILS_CACHE_TABLE_KEY,
-        { keyPath: "id" }
+        { keyPath: "cacheKey" }
       );
       detailsStore.createIndex(STATIC_DATE_INDEX, "staticDate");
       detailsStore.createIndex(LAST_ACCESSED_AT_INDEX, "lastAccessedAt");

@@ -49,6 +49,28 @@ test("observes fetch and reused XHRs without wrapping twice", async () => {
   assert.deepEqual(request.response, { tweet: 2 });
 });
 
+test("matches the body sent by each Request and reused XHR without consuming page data", async () => {
+  const page = makePage(Response.json({ tweet: 1 }));
+  page.fetch = async (input) => Response.json({ id: (await input.json()).id });
+  const seen = [];
+  interceptNetwork(
+    page,
+    () => true,
+    (data) => seen.push(data),
+    (fields) => fields.id === "2"
+  );
+  const response = await page.fetch(
+    new Request(url, { method: "POST", body: '{"id":"2"}' })
+  );
+  assert.deepEqual(await response.json(), { id: "2" });
+  const xhr = new page.XMLHttpRequest();
+  xhr.send("id=1");
+  xhr.send("id=2");
+  xhr.send();
+  await new Promise(setImmediate);
+  assert.deepEqual(new Set(seen), new Set([{ id: "2" }, { tweet: 2 }]));
+});
+
 test("skips non-JSON and unmatched responses", async () => {
   const page = makePage(new Response("text"));
   const seen = [];

@@ -270,6 +270,51 @@ test("resolveNativeBookmarkButton matches regular card, excludes sort cards, mul
   );
 });
 
+test("concurrent bookmarks use their own responses in reverse order", async () => {
+  const url = "https://www.pixiv.net/ajax/illusts/bookmarks/add";
+  const pending = new Map();
+  const page = createFakePage(
+    (_, { body }) =>
+      new Promise((resolve) => pending.set(JSON.parse(body).illust_id, resolve))
+  );
+  const add = (targetId) => {
+    const { button } = createArtworkCard({
+      illustId: targetId,
+      bookmarked: false,
+    });
+    button.onClick = () => {
+      button.querySelector("svg").setAttribute("fill", "rgb(255, 64, 96)");
+      void page.fetch(url, {
+        method: "POST",
+        body: JSON.stringify({ illust_id: targetId }),
+      });
+    };
+    return clickNativeBookmarkButton(
+      button,
+      true,
+      new AbortController().signal,
+      {
+        page,
+        targetId,
+        timeoutMs: 500,
+      }
+    );
+  };
+  const first = add("2001");
+  const second = add("2002");
+  const confirm = (id) =>
+    pending.get(id)(
+      createJsonResponse(
+        { error: false, body: { last_bookmark_id: `bk-${id}` } },
+        url
+      )
+    );
+  confirm("2002");
+  assert.equal(await second, "bk-2002");
+  confirm("2001");
+  assert.equal(await first, "bk-2001");
+});
+
 test("clickNativeBookmarkButton confirms add with last_bookmark_id and delete without error", async () => {
   const { button } = createArtworkCard({ illustId: "2001", bookmarked: false });
   const svg = button.querySelector("svg");
@@ -283,6 +328,7 @@ test("clickNativeBookmarkButton confirms add with last_bookmark_id and delete wi
     void page
       .fetch("https://www.pixiv.net/ajax/illusts/bookmarks/add", {
         method: "POST",
+        body: JSON.stringify({ illust_id: "2001" }),
       })
       .then(() => {
         svg.setAttribute("fill", "rgb(255, 64, 96)");
@@ -293,7 +339,7 @@ test("clickNativeBookmarkButton confirms add with last_bookmark_id and delete wi
     button,
     true,
     new AbortController().signal,
-    { page, timeoutMs: 300, settleDelayMs: 30 }
+    { targetId: "2001", page, timeoutMs: 300, settleDelayMs: 30 }
   );
   assert.equal(bookmarkId, "987654321");
 
@@ -305,14 +351,19 @@ test("clickNativeBookmarkButton confirms add with last_bookmark_id and delete wi
     svg.setAttribute("fill", "currentColor");
     void deletePage.fetch(
       "https://www.pixiv.net/ajax/illusts/bookmarks/delete",
-      { method: "POST" }
+      { method: "POST", body: new URLSearchParams({ bookmark_id: bookmarkId }) }
     );
   };
   const deleted = await clickNativeBookmarkButton(
     button,
     false,
     new AbortController().signal,
-    { page: deletePage, timeoutMs: 300, settleDelayMs: 30 }
+    {
+      targetId: "987654321",
+      page: deletePage,
+      timeoutMs: 300,
+      settleDelayMs: 30,
+    }
   );
   assert.equal(deleted, undefined);
 });
@@ -340,7 +391,9 @@ test("clickNativeBookmarkButton rejects on API error, missing last_bookmark_id, 
       createJsonResponse({ error: true, message: "rate limited" }, url)
     );
     errCard.button.onClick = () => {
-      void errPage.fetch("https://www.pixiv.net/ajax/illusts/bookmarks/add");
+      void errPage.fetch("https://www.pixiv.net/ajax/illusts/bookmarks/add", {
+        body: JSON.stringify({ illust_id: "3001" }),
+      });
     };
     await assert.rejects(
       () =>
@@ -348,7 +401,7 @@ test("clickNativeBookmarkButton rejects on API error, missing last_bookmark_id, 
           errCard.button,
           true,
           new AbortController().signal,
-          { page: errPage, timeoutMs: 300 }
+          { targetId: "3001", page: errPage, timeoutMs: 300 }
         ),
       /rate limited/
     );
@@ -363,7 +416,8 @@ test("clickNativeBookmarkButton rejects on API error, missing last_bookmark_id, 
     );
     unconfirmedCard.button.onClick = () => {
       void unconfirmedPage.fetch(
-        "https://www.pixiv.net/ajax/illusts/bookmarks/add"
+        "https://www.pixiv.net/ajax/illusts/bookmarks/add",
+        { body: JSON.stringify({ illust_id: "3002" }) }
       );
     };
     await assert.rejects(
@@ -373,6 +427,7 @@ test("clickNativeBookmarkButton rejects on API error, missing last_bookmark_id, 
           true,
           new AbortController().signal,
           {
+            targetId: "3002",
             page: unconfirmedPage,
             timeoutMs: 300,
             unconfirmedMessage: "missing id",
@@ -400,7 +455,7 @@ test("clickNativeBookmarkButton rejects on API error, missing last_bookmark_id, 
           rollbackCard.button,
           true,
           new AbortController().signal,
-          { page: idlePage, timeoutMs: 300 }
+          { targetId: "3003", page: idlePage, timeoutMs: 300 }
         ),
       /rolled back/
     );
@@ -410,13 +465,19 @@ test("clickNativeBookmarkButton rejects on API error, missing last_bookmark_id, 
       illustId: "3004",
       bookmarked: false,
     });
+    timeoutCard.button.onClick = () => {
+      void idlePage.fetch("https://www.pixiv.net/ajax/illusts/bookmarks/add", {
+        method: "POST",
+        body: "{}",
+      });
+    };
     await assert.rejects(
       () =>
         clickNativeBookmarkButton(
           timeoutCard.button,
           true,
           new AbortController().signal,
-          { page: idlePage, timeoutMs: 35 }
+          { targetId: "3004", page: idlePage, timeoutMs: 35 }
         ),
       /timed out/
     );
@@ -433,6 +494,7 @@ test("clickNativeBookmarkButton rejects on API error, missing last_bookmark_id, 
     await assert.rejects(
       () =>
         clickNativeBookmarkButton(abortCard.button, true, controller.signal, {
+          targetId: "3005",
           page: idlePage,
           timeoutMs: 300,
         }),

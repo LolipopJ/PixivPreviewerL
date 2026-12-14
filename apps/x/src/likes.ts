@@ -32,6 +32,7 @@ const defaultFlipTimeoutMs = 500;
 export type NativeLikeButtonMatch = NativeFavoriteButtonMatch;
 
 export interface NativeLikeClickOptions {
+  tweetId: string;
   page?: NativeFavoritePage;
   timeoutMs?: number;
   flipTimeoutMs?: number;
@@ -176,7 +177,7 @@ export async function clickNativeLikeButton(
   button: HTMLElement,
   favorited: boolean,
   signal: AbortSignal,
-  options: NativeLikeClickOptions = {}
+  options: NativeLikeClickOptions
 ): Promise<void> {
   const operation = favorited ? operations.favorite : operations.unfavorite;
   const article = button.closest("article");
@@ -190,6 +191,9 @@ export async function clickNativeLikeButton(
       requireCsrfToken();
     },
     matchesUrl: (url) => isLikeMutationUrl(url, operation.name),
+    matchesBody: ({ variables }) =>
+      (variables as { tweet_id?: string } | undefined)?.tweet_id ===
+      options.tweetId,
     confirmPayload: (payload) => {
       assertLikePayload(payload, operation);
     },

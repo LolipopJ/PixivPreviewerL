@@ -261,7 +261,9 @@ export function createWeiboPreviewAdapter(
         favorite.favorited
       );
       if (nativeMatch?.status === "ready") {
-        await clickNativeLikeButton(nativeMatch.button, liked, signal);
+        await clickNativeLikeButton(nativeMatch.button, liked, signal, {
+          statusId: mid,
+        });
       } else {
         const setLike = options.setLike ?? setStatusLike;
         await setLike(mid, liked, signal);
