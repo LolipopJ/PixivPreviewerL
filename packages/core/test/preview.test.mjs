@@ -2085,7 +2085,7 @@ test("autoFavoriteOnDownload waits for pending loadMeta and works when showFavor
     const target = new FakeElement("a");
     let resolveMeta;
     let toggleCalls = 0;
-    createPreviewEngine(
+    const engine = createPreviewEngine(
       host,
       {
         findTarget: (node) => (node === target ? target : null),
@@ -2103,9 +2103,9 @@ test("autoFavoriteOnDownload waits for pending loadMeta and works when showFavor
             },
           ],
         }),
-        loadMeta: () =>
+        loadMeta: (_target, _id, signal) =>
           new Promise((resolve) => {
-            resolveMeta = resolve;
+            resolveMeta = (data) => resolve(signal.aborted ? null : data);
           }),
         toggleFavorite: async ({ favorite }) => {
           toggleCalls += 1;
@@ -2148,6 +2148,7 @@ test("autoFavoriteOnDownload waits for pending loadMeta and works when showFavor
     downloadBtn.dispatchEvent(new Event("click"));
     await new Promise((resolve) => setTimeout(resolve, 10));
     assert.equal(toggleCalls, 0);
+    engine.dismiss();
 
     resolveMeta({ favorite: { count: 5, favorited: false } });
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -2858,6 +2859,82 @@ test("long image preview scrolls vertically on wheel and Up/Down while Left/Righ
     assert.equal(panel.dataset.longImage, "true");
     assert.equal(meta.children.length, 1);
     assert.equal(meta.children[0].dataset.longImageBadge, "true");
+  } finally {
+    restore();
+  }
+});
+
+test("pending previews follow same-id swaps and show late favorites after null metadata", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const first = new FakeElement("img");
+    const second = new FakeElement("video");
+    const third = new FakeElement("img");
+    const pending = Promise.withResolvers();
+    const resolved = [];
+    let notify;
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (el) => el,
+        getTargetId: () => "live",
+        async resolveGallery(el) {
+          resolved.push(el);
+          if (el === second) await pending.promise;
+          return {
+            id: "live",
+            items: [
+              {
+                originalUrl: "https://example.com/live.jpg",
+                loadImage: async () =>
+                  Object.assign(new FakeElement("img"), {
+                    naturalWidth: 200,
+                    naturalHeight: 200,
+                  }),
+              },
+            ],
+          };
+        },
+        loadMeta: async () => null,
+        subscribeFavorite(_context, _signal, onChange) {
+          notify = onChange;
+        },
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          showFavoriteCount: true,
+        }),
+        subscribeSettings() {},
+      }
+    );
+    const move = (target) => {
+      const event = Object.assign(new Event("pointermove"), {
+        pointerType: "mouse",
+        clientX: 100,
+        clientY: 100,
+      });
+      Object.defineProperty(event, "target", { value: target });
+      doc.dispatchEvent(event);
+    };
+    move(first);
+    first.isConnected = false;
+    move(second);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(resolved, [second]);
+    second.isConnected = false;
+    move(third);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(resolved, [second, third]);
+    pending.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    notify({ count: 42, favorited: false });
+    const panel = host.root.children[0];
+    assert.equal(panel.hidden, false);
+    const meta = panel.children[3].children[0];
+    assert.equal(meta.children[0].children[0].textContent, "42");
   } finally {
     restore();
   }

@@ -321,14 +321,13 @@ interface Options<Context = unknown> {
 interface GallerySession<Context> {
   gallery: PreviewGallery<Context>;
   signal: AbortSignal;
+  metaController: AbortController;
   pending: Map<string, Promise<HTMLImageElement | undefined>>;
   requestedIndex: number;
   favoritePending: boolean;
   favoriteAnim?: "like" | "unlike";
   meta?: PreviewMeta | null;
-  /** 订阅到的最新收藏状态，可能早于 `loadMeta` 完成。 */
-  favorite?: PreviewFavorite;
-  metaPromise?: Promise<PreviewMeta | null | undefined>;
+  metaPromise?: Promise<void>;
 }
 
 interface MediaActionState {
@@ -361,7 +360,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     getDecodedCacheCapacity(getPreloadCount())
   );
   const visitedPages = createLru<number>(300);
-  const autoFavoriteInFlight = new Set<string>();
+  const autoFavoriteInFlight = new Map<string, AbortController>();
   const panel = doc.createElement("section");
   panel.className = "hover-preview";
   panel.hidden = true;
@@ -727,6 +726,13 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     }
     resetHold();
     displayed = undefined;
+    // 下载已开始时，保留该次自动收藏所需的详情请求。
+    if (
+      session &&
+      autoFavoriteInFlight.get(session.gallery.id) !== session.metaController
+    ) {
+      session.metaController.abort();
+    }
     session = undefined;
     clearPage();
     hover?.abort();
@@ -828,7 +834,9 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         );
       if (adapter.toggleFavorite && session) {
         const current = session;
-        const pending = current.favoritePending;
+        const pending =
+          current.favoritePending ||
+          autoFavoriteInFlight.has(current.gallery.id);
         const control = doc.createElement("button");
         control.type = "button";
         control.className = "preview-badge preview-favorite";
@@ -865,12 +873,24 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     for (const badge of afterBadges) add(i18n.t(badge.text), badge.background);
   }
 
+  function setFavorite(
+    current: GallerySession<Context>,
+    favorite: PreviewFavorite
+  ) {
+    const previous = current.meta?.favorite?.favorited;
+    if (previous !== undefined && previous !== favorite.favorited) {
+      current.favoriteAnim = favorite.favorited ? "like" : "unlike";
+    }
+    current.meta = { ...current.meta, favorite };
+  }
+
   async function toggleFavorite(
     current: GallerySession<Context>,
     favorite: PreviewFavorite
   ) {
     if (
       current.favoritePending ||
+      autoFavoriteInFlight.has(current.gallery.id) ||
       !adapter.toggleFavorite ||
       session !== current ||
       current.signal.aborted
@@ -885,17 +905,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         favorite,
         signal: current.signal,
       });
-      if (next) {
-        current.favorite = next;
-        if (session === current && !current.signal.aborted && current.meta) {
-          const prevFavorited =
-            current.meta.favorite?.favorited ?? favorite.favorited;
-          if (next.favorited !== prevFavorited) {
-            current.favoriteAnim = next.favorited ? "like" : "unlike";
-          }
-          current.meta = { ...current.meta, favorite: next };
-        }
-      }
+      if (next && session === current) setFavorite(current, next);
     } catch {
       // Keep the previous state; adapters report their own request errors.
     } finally {
@@ -905,74 +915,34 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   }
 
   async function triggerAutoFavorite(current: GallerySession<Context>) {
-    const galleryId = current.gallery.id;
+    const { gallery, metaController } = current;
     if (
       !options.settings().autoFavoriteOnDownload ||
       !adapter.toggleFavorite ||
       current.favoritePending ||
-      autoFavoriteInFlight.has(galleryId)
+      current.meta?.favorite?.favorited ||
+      autoFavoriteInFlight.has(gallery.id)
     )
       return;
-    let favorite = current.meta?.favorite ?? current.favorite;
-    if (!favorite && current.metaPromise) {
-      const loaded = await current.metaPromise;
-      favorite = current.meta?.favorite ?? current.favorite ?? loaded?.favorite;
-    }
-    if (
-      !favorite ||
-      favorite.favorited ||
-      current.favoritePending ||
-      autoFavoriteInFlight.has(galleryId) ||
-      session !== current ||
-      current.signal.aborted
-    )
-      return;
-    autoFavoriteInFlight.add(galleryId);
-    current.favoritePending = true;
+    autoFavoriteInFlight.set(gallery.id, metaController);
     updateMeta();
-    const request = new AbortController();
     try {
+      if (!current.meta?.favorite) await current.metaPromise;
+      const favorite = current.meta?.favorite;
+      if (!favorite || favorite.favorited) return;
       const next = await adapter.toggleFavorite({
-        gallery: current.gallery,
-        context: current.gallery.context,
+        gallery,
+        context: gallery.context,
         favorite,
-        signal: request.signal,
+        signal: metaController.signal,
       });
-      if (next) {
-        current.favorite = next;
-        if (session === current && !current.signal.aborted && current.meta) {
-          const prevFavorited =
-            current.meta.favorite?.favorited ?? favorite.favorited;
-          if (next.favorited !== prevFavorited) {
-            current.favoriteAnim = next.favorited ? "like" : "unlike";
-          }
-          current.meta = { ...current.meta, favorite: next };
-        } else if (
-          session &&
-          session.gallery.id === galleryId &&
-          !session.signal.aborted
-        ) {
-          const prevFavorited =
-            session.meta?.favorite?.favorited ?? session.favorite?.favorited;
-          session.favorite = next;
-          if (session.meta) {
-            if (
-              prevFavorited !== undefined &&
-              next.favorited !== prevFavorited
-            ) {
-              session.favoriteAnim = next.favorited ? "like" : "unlike";
-            }
-            session.meta = { ...session.meta, favorite: next };
-            updateMeta();
-          }
-        }
-      }
+      if (next && session?.gallery.id === gallery.id)
+        setFavorite(session, next);
     } catch {
       // Keep the previous state; adapters report their own request errors.
     } finally {
-      autoFavoriteInFlight.delete(galleryId);
-      current.favoritePending = false;
-      if (session === current) updateMeta();
+      autoFavoriteInFlight.delete(gallery.id);
+      if (session?.gallery.id === gallery.id) updateMeta();
     }
   }
 
@@ -1183,6 +1153,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         panel.hidden = false;
         position();
         gallery = await maybeGallery;
+        if (target !== candidate || session) return;
       } else {
         gallery = maybeGallery;
       }
@@ -1208,6 +1179,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         gallery,
         requestedIndex: index,
         signal: current.signal,
+        metaController: new AbortController(),
         pending: new Map(),
         favoritePending: false,
       };
@@ -1217,16 +1189,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         current.signal,
         (favorite) => {
           if (current.signal.aborted || session !== opened) return;
-          const prevFavorited = opened.meta?.favorite?.favorited;
-          opened.favorite = favorite;
-          if (!opened.meta) return;
-          if (
-            prevFavorited !== undefined &&
-            favorite.favorited !== prevFavorited
-          ) {
-            opened.favoriteAnim = favorite.favorited ? "like" : "unlike";
-          }
-          opened.meta = { ...opened.meta, favorite };
+          setFavorite(opened, favorite);
           updateMeta();
         }
       );
@@ -1238,26 +1201,25 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
           adapter.loadMeta?.(
             candidate,
             gallery.id,
-            current.signal,
+            opened.metaController.signal,
             gallery.context
           )
         )
         .then((data) => {
+          // 订阅或收藏操作可能早于详情返回。
+          opened.meta = opened.meta?.favorite
+            ? { ...data, favorite: opened.meta.favorite }
+            : data;
           if (!current.signal.aborted && session === opened) {
-            opened.meta =
-              data && opened.favorite
-                ? { ...data, favorite: opened.favorite }
-                : data;
             updateMeta();
             if (page && !page.signal.aborted) {
               tryCustomMedia(opened, page.signal);
             }
           }
-          return data;
         })
-        .catch(() => null);
+        .catch(() => undefined);
     } catch {
-      if (!current.signal.aborted) dismiss();
+      if (!current.signal.aborted && target === candidate) dismiss();
     }
   }
 
@@ -1274,6 +1236,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
           candidate.parentElement === target.parentElement))
     ) {
       target = candidate;
+      if (!session && !panel.hidden && hover) void open(candidate, hover);
       return;
     }
     dismiss();
@@ -1283,7 +1246,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     const current = (hover = new AbortController());
     adapter.onHoverTarget?.(candidate);
     hoverTimer = win.setTimeout(() => {
-      void open(candidate, current);
+      if (target) void open(target, current);
     }, options.settings().hoverDelay);
   }
 

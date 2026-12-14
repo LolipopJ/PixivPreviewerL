@@ -14,6 +14,9 @@ This file records notable changes to `@previewer/core`, the shared foundation us
 
 ### Fixed
 
+- Show favorite counts that arrive after a preview opens without metadata.
+- Finish checking whether to favorite a download after the preview closes, and prevent duplicate requests for the same gallery.
+- Follow a replacement element with the same ID during the hover delay and while resolving a gallery.
 - Reject empty image responses and try the next source when available.
 - Keep the last successful URL first on retry and try each remaining URL once, including the original source.
 - Reset the stall timer for generated downloads when received bytes increase, independently of percentage updates.

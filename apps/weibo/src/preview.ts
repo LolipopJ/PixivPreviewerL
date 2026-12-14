@@ -247,7 +247,7 @@ export function createWeiboPreviewAdapter(
         (record?.id && /^\d+$/.test(record.id) ? record.id : undefined) ??
         (statusKey && /^\d+$/.test(statusKey) ? statusKey : undefined);
       if (!mid && statusKey) {
-        record = (await index.resolve(statusKey, signal)) ?? record;
+        record = (await index.resolve(statusKey, signal, true)) ?? record;
         mid =
           record?.mid ??
           (record?.id && /^\d+$/.test(record.id) ? record.id : undefined);

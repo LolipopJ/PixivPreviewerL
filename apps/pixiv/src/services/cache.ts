@@ -124,11 +124,18 @@ export const getCacheUsage = async (): Promise<CacheUsage> => {
 export const clearAllLocalCaches = async (): Promise<boolean> => {
   discardPendingIllustrationDetailsCache();
   clearPendingAccessUpdates();
-  clearUserIllustrationsCache();
-  clearNewIllustrationsCache();
-  await clearLocalTagCaches();
-
-  const cleared = await clearCacheTables(CACHE_TABLE_KEYS);
-  if (!cleared) iLog.w("Failed to clear some IndexedDB caches.");
-  return cleared;
+  let sessionCleared = true;
+  try {
+    clearUserIllustrationsCache();
+    clearNewIllustrationsCache();
+  } catch (error) {
+    sessionCleared = false;
+    iLog.e("Failed to clear session storage:", error);
+  }
+  const [tagsCleared, tablesCleared] = await Promise.all([
+    clearLocalTagCaches(),
+    clearCacheTables(CACHE_TABLE_KEYS),
+  ]);
+  if (!tablesCleared) iLog.w("Failed to clear some IndexedDB caches.");
+  return sessionCleared && tagsCleared && tablesCleared;
 };

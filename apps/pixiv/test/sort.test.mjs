@@ -283,17 +283,17 @@ describe("Pixiv sort pipeline", () => {
   test("filters and sorts detailed illustrations without mutating input", () => {
     const detailed = [
       {
-        ...makeItem({ id: "a" }),
+        ...makeItem({ id: "a", createDate: "2026-04-01T00:00:00Z" }),
         bookmarkUserTotal: 100,
         bookmarkCountUnknown: false,
       },
       {
-        ...makeItem({ id: "b" }),
+        ...makeItem({ id: "b", createDate: "2026-01-01T00:00:00Z" }),
         bookmarkUserTotal: 500,
         bookmarkCountUnknown: false,
       },
       {
-        ...makeItem({ id: "c" }),
+        ...makeItem({ id: "c", createDate: "2026-07-01T00:00:00Z" }),
         bookmarkUserTotal: 0,
         bookmarkCountUnknown: true,
       },
@@ -322,7 +322,7 @@ describe("Pixiv sort pipeline", () => {
     );
     assert.deepEqual(
       byDateNoFilter.illustrations.map((item) => item.id),
-      ["a", "b", "c"]
+      ["c", "a", "b"]
     );
   });
 

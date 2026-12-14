@@ -59,7 +59,6 @@ const requestTagTopBody = async (tag: string) => {
   if (response.status !== 200 || data.error || !data.body) {
     throw new Error(data.message || "标签信息加载失败");
   }
-  recordTagTotal(tag, data.body);
   return data.body;
 };
 
@@ -83,7 +82,7 @@ export const getTagTranslation = (tag: string) => {
   });
 };
 
-/** 获取标签当前的插画漫画作品总数，同时记录为上次访问总数 */
+/** 查询标签当前的插画漫画作品总数，不改变上次访问记录 */
 export const getTagCurrentTotal = (tag: string) =>
   pendingTotals.run(tag, () =>
     requestTagTopBody(tag).then((body) => getIllustMangaTotal(body))

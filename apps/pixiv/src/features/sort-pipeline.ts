@@ -162,12 +162,13 @@ export const filterAndSortDetailedIllustrations = (
     }
   }
 
-  const illustrations =
+  filtered.sort(
     orderType === IllustSortOrder.BY_BOOKMARK_COUNT
-      ? [...filtered].sort((a, b) => b.bookmarkUserTotal - a.bookmarkUserTotal)
-      : filtered;
+      ? (a, b) => b.bookmarkUserTotal - a.bookmarkUserTotal
+      : (a, b) => Date.parse(b.createDate) - Date.parse(a.createDate)
+  );
 
-  return { illustrations, missingBookmarkCounts };
+  return { illustrations: filtered, missingBookmarkCounts };
 };
 
 export const resolveNextSortPageNumber = ({

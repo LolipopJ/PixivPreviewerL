@@ -104,6 +104,7 @@ before(async () => {
       store: "src/features/local-tags-store.ts",
       ui: "src/features/local-tags-ui.ts",
       tags: "src/utils/tags.ts",
+      service: "src/services/tags.ts",
       settings: "src/adapters/settings.ts",
     },
     outDir,
@@ -174,7 +175,7 @@ describe("Pixiv local-tags interceptor", () => {
     );
   });
 
-  test("extracts search body and records totals only when enabled", async () => {
+  test("only visits to the matching tag page update the saved total", async (t) => {
     assert.equal(interceptor.extractTagSearchBody(null), undefined);
     assert.equal(
       interceptor.extractTagSearchBody({
@@ -204,6 +205,20 @@ describe("Pixiv local-tags interceptor", () => {
     );
     assert.equal(tagsUtil.getLocalTag("miku")?.lastTotal, 123);
 
+    const service = await import(
+      pathToFileURL(join(outDir, "service.mjs")).href
+    );
+    globalThis.window.GM = {
+      xmlHttpRequest: async () => ({
+        status: 200,
+        response: { body: { illustManga: { total: 138 } } },
+      }),
+    };
+    t.after(() => delete globalThis.window.GM);
+    assert.equal(await service.getTagCurrentTotal("miku"), 138);
+    assert.equal(tagsUtil.getLocalTag("miku").lastTotal, 123);
+    assert.equal(interceptor.recordTagSearchTotal("rin", { body: {} }), false);
+
     await saveSettings({ enableLocalTags: false });
     assert.equal(
       interceptor.recordTagSearchTotal("miku", {
@@ -214,6 +229,19 @@ describe("Pixiv local-tags interceptor", () => {
     );
     assert.equal(tagsUtil.getLocalTag("miku")?.lastTotal, 123);
   });
+});
+
+test("tag cache clearing reports failed translation deletion and permits retry", async (t) => {
+  tagsUtil.cacheTagTranslation("miku", "初音");
+  await tagsUtil.flushTagTranslationState();
+  const remove = t.mock.method(globalThis, "GM_deleteValues", () => {
+    throw new Error("delete failed");
+  });
+  assert.equal(await tagsUtil.clearLocalTagCaches(), false);
+  assert.equal(tagsUtil.getCachedTagTranslation("miku"), "初音");
+  remove.mock.restore();
+  assert.equal(await tagsUtil.clearLocalTagCaches(), true);
+  assert.equal(tagsUtil.getCachedTagTranslation("miku"), undefined);
 });
 
 describe("Pixiv local-tags store", () => {

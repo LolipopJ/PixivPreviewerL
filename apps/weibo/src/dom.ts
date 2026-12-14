@@ -167,9 +167,11 @@ export function findGalleryScope(
 export function collectPostImages(image: WeiboPictureTarget, album: boolean) {
   if (album) return [image];
   const scope = findGalleryScope(image, album);
+  const comment = findCommentScope(image);
   const inRetweet = Boolean(findRetweetScope(image));
   return Array.from(scope.querySelectorAll(pictureTargetSelector))
     .filter((candidate) => {
+      if (findCommentScope(candidate) !== comment) return false;
       if (!inRetweet) {
         const nestedRetweet = findRetweetScope(candidate);
         if (

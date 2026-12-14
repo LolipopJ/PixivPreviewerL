@@ -15,6 +15,9 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ### Fixed
 
+- Sort works by publication time from newest to oldest, even when the API returns them out of order.
+- Report cache clearing failures when session storage, local tag details, or translations cannot be cleared.
+- Keep the last visit total unchanged when hovering over a tag or looking up its translation.
 - Stop retrying permanent artwork errors during sorting, even with unlimited attempts. Network failures, rate limits and temporary server errors still use the retry settings.
 - Re-encode indexed PNG frames and frames with transparent colors through Canvas to preserve APNG colors and transparency.
 - Keep Ugoira ZIP downloads active while bytes arrive, even when the total size is unknown or the displayed percentage stays the same.

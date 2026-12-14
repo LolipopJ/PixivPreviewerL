@@ -322,7 +322,6 @@ export const createLocalTagPopover = (
   const updateStats = async (tag: string, link: HTMLAnchorElement) => {
     if (!hasLocalTag(tag)) return;
 
-    // 请求本身会更新 lastTotal，先保存旧值用于计算新增作品数。
     const lastTotal = getLocalTag(tag)?.lastTotal;
     stats.text(formatText(Texts.tag_total, lastTotal ?? "-"));
     stats.prop("hidden", false);

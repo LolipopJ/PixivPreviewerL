@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { findFeedSurface, hasFeedSurface } from "../src/dom.ts";
+import {
+  collectPostImages,
+  findFeedSurface,
+  hasFeedSurface,
+} from "../src/dom.ts";
 import { renderLivePhoto } from "../src/live-photo.ts";
 import { createWeiboPreviewAdapter } from "../src/preview.ts";
 import { createStatusIndex } from "../src/status-index.ts";
@@ -479,6 +483,13 @@ test("toggleFavorite resolves numeric mid when only mblogid is known", async () 
     },
   });
   const signal = new AbortController().signal;
+  index.add({
+    mblogid: "Rusn6A4li",
+    pic_infos: { p1: { pid: "p1" } },
+    attitudes_status: 0,
+    attitudes_count: 10,
+  });
+  assert.equal(index.get("Rusn6A4li").complete, true);
   const gallery = {
     id: "Rusn6A4li",
     items: [],
@@ -746,10 +757,27 @@ test("search page comment photos (.card-review) preview within the comment witho
       attrs: { "action-type": "feed_list_item", mid: "501" },
       matches: (selector) => selector.includes("feed_list_item"),
     });
+    const replyImg = new env.FakeHTMLImageElement(
+      "https://wx3.sinaimg.cn/orj360/reply.jpg"
+    );
+    const reply = new env.FakeElement({
+      matches: (selector) => selector.includes(".card-review"),
+    });
+    replyImg.parentElement = reply;
+    reply.parentElement = review;
+    const postImg = new env.FakeHTMLImageElement(
+      "https://wx3.sinaimg.cn/orj360/post.jpg"
+    );
+    postImg.parentElement = card;
+    const [selector] = Object.keys(review.queryResults);
+    review.queryResults[selector].push(replyImg);
+    card.queryResults[selector] = [postImg, commentImg, replyImg];
     review.parentElement = card;
     li.parentElement = review;
     commentImg.parentElement = li;
 
+    assert.deepEqual(collectPostImages(postImg, false), [postImg]);
+    assert.deepEqual(collectPostImages(commentImg, false), [commentImg]);
     assert.equal(adapter.findTarget(commentImg), commentImg);
     const gallery = await adapter.resolveGallery(
       commentImg,

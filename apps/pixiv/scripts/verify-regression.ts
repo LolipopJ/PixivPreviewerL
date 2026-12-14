@@ -493,6 +493,7 @@ await (g.unsafeWindow as { fetch: (u: string) => Promise<unknown> }).fetch(
 await new Promise((r) => setTimeout(r, 15));
 assert.equal(getLocalTag("miku")?.lastTotal, 777);
 
+g.location = new URL("https://www.pixiv.net/tags/pending-tag/artworks");
 void (g.unsafeWindow as { fetch: (u: string) => Promise<unknown> }).fetch(
   "https://www.pixiv.net/ajax/search/top/pending-tag"
 );
@@ -514,6 +515,7 @@ await new Promise((r) => setTimeout(r, 15));
 assert.equal(getLocalTag("pending-tag")?.lastTotal, undefined);
 assert.equal(fetchCallCount, 2);
 
+g.location = new URL("https://www.pixiv.net/tags/xhr-tag/artworks");
 const xhr = new FakeXMLHttpRequest();
 xhr.response = { error: false, body: { illustManga: { total: 456 } } };
 xhr.open();
@@ -732,7 +734,7 @@ assert.equal(getCachedLocalTagDetails("metaTag")?.abstract, "desc");
 await pruneLocalTagMetadataCache();
 assert.equal(getCachedLocalTagDetails("metaTag")?.abstract, "desc");
 
-await clearLocalTagCaches();
+assert.equal(await clearLocalTagCaches(), true);
 assert.equal(getCachedTagTranslation("remoteTag"), undefined);
 assert.equal(getLocalTag("metaTag")?.label, "元标签");
 assert.equal(getLocalTag("metaTag")?.metadata, undefined);

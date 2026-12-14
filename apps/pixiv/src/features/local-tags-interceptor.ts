@@ -3,6 +3,7 @@ import { interceptNetwork } from "@previewer/core/infra/network-interceptor";
 import { getSettings } from "../adapters/settings";
 import { recordTagTotal } from "../services/tags";
 import { iLog } from "../utils/logger";
+import { getTagFromPath } from "../utils/tags";
 
 export const getTagFromSearchUrl = (
   url: string,
@@ -27,7 +28,11 @@ export const extractTagSearchBody = (data: unknown): unknown => {
 };
 
 export const recordTagSearchTotal = (tag: string, data: unknown): boolean => {
-  if (!getSettings().enableLocalTags) return false;
+  if (
+    !getSettings().enableLocalTags ||
+    getTagFromPath(location.pathname) !== tag
+  )
+    return false;
   const body = extractTagSearchBody(data);
   if (body === undefined) return false;
   recordTagTotal(tag, body);

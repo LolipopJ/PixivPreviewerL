@@ -157,9 +157,9 @@ export const flushLocalTagState = async () => {
     clearTimeout(persistTimer);
     persistTimer = null;
   }
-  if (!pendingEdits.length) return;
+  if (!pendingEdits.length) return true;
   try {
-    await navigator.locks.request(LOCAL_TAGS_KEY, () => {
+    await navigator.locks.request(LOCAL_TAGS_KEY, async () => {
       if (!pendingEdits.length) return;
       const state = readLocalTagState();
       let changed = false;
@@ -170,8 +170,10 @@ export const flushLocalTagState = async () => {
       pendingEdits.length = 0;
       localTagState.invalidate();
     });
+    return true;
   } catch (error) {
     iLog.e("Failed to save local tags:", error);
+    return false;
   }
 };
 
@@ -439,17 +441,19 @@ export const clearLocalTagCaches = async () => {
     }
     return changed;
   });
-  await Promise.all([
+  const [metadataCleared, translationsCleared] = await Promise.all([
     flushLocalTagState(),
     navigator.locks
-      .request(LOCAL_TAG_TRANSLATIONS_KEY, () => {
+      .request(LOCAL_TAG_TRANSLATIONS_KEY, async () => {
         GM_deleteValues([LOCAL_TAG_TRANSLATIONS_KEY]);
-        tagTranslationState.invalidate();
+        return true;
       })
       .catch((error) => {
         iLog.e("Failed to clear tag translation cache:", error);
+        return false;
       }),
   ]);
   localTagState.invalidate();
   tagTranslationState.invalidate();
+  return metadataCleared && translationsCleared;
 };
