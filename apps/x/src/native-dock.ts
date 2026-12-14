@@ -56,14 +56,16 @@ function hoverBackground(background: string) {
   return `rgb(${channels.map(mix).join(", ")})`;
 }
 
-function findFloatingButton(doc: Document, page: Window) {
+function findFloatingButton(
+  buttons: Iterable<HTMLElement>,
+  doc: Document,
+  page: Window
+) {
   const viewportHeight = doc.documentElement.clientHeight;
   let anchor:
     | { button: HTMLElement; rect: DOMRect; style: CSSStyleDeclaration }
     | undefined;
-  for (const button of doc.querySelectorAll<HTMLElement>(
-    floatingButtonSelector
-  )) {
+  for (const button of buttons) {
     const rect = button.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) continue;
     if (rect.bottom <= 0 || rect.top >= viewportHeight) continue;
@@ -108,34 +110,59 @@ export function mountNativeDock(host: UiHost, page: Window = window) {
   addShadowStyle(host.dockRoot, nativeDockStyle);
   let timer: number | undefined;
   let observedAnchor: HTMLElement | null = null;
-  let anchorObserver: MutationObserver | undefined;
-  let anchorResizeObserver: ResizeObserver | undefined;
+  let watchedDrawers = new Set<Element>();
+  let drawerObserver: MutationObserver | undefined;
+  let watchedButtons = new Set<HTMLElement>();
+  let buttonResizeObserver: ResizeObserver | undefined;
 
-  const watchAnchor = (element: HTMLElement | null) => {
-    if (element === observedAnchor) return;
-    anchorObserver?.disconnect();
-    anchorObserver = undefined;
-    anchorResizeObserver?.disconnect();
-    anchorResizeObserver = undefined;
-    observedAnchor = element;
-    if (!element) return;
-    anchorObserver = new MutationObserver(schedule);
-    anchorObserver.observe(element, {
-      attributes: true,
-      attributeFilter: ["class", "style", "hidden"],
-    });
+  const sameElements = <T extends Element>(a: Set<T>, b: Set<T>) =>
+    a.size === b.size && Array.from(a).every((element) => b.has(element));
+
+  const watchFloatingNodes = (buttons: readonly HTMLElement[]) => {
+    const nextDrawers = new Set<Element>(
+      doc.querySelectorAll(floatingDrawerSelector)
+    );
+    if (!sameElements(watchedDrawers, nextDrawers)) {
+      drawerObserver?.disconnect();
+      drawerObserver = undefined;
+      watchedDrawers = nextDrawers;
+      if (nextDrawers.size > 0) {
+        drawerObserver = new MutationObserver(schedule);
+        for (const drawer of nextDrawers) {
+          drawerObserver.observe(drawer, {
+            attributes: true,
+            subtree: true,
+            attributeFilter: ["class", "style", "hidden"],
+          });
+        }
+      }
+    }
+
     const ResizeObserverCtor =
       (page as Window & { ResizeObserver?: typeof ResizeObserver })
         .ResizeObserver ?? globalThis.ResizeObserver;
-    if (typeof ResizeObserverCtor === "function") {
-      anchorResizeObserver = new ResizeObserverCtor(schedule);
-      anchorResizeObserver.observe(element);
+    if (typeof ResizeObserverCtor !== "function") return;
+    const nextButtons = new Set<HTMLElement>(buttons);
+    if (!sameElements(watchedButtons, nextButtons)) {
+      buttonResizeObserver?.disconnect();
+      buttonResizeObserver = undefined;
+      watchedButtons = nextButtons;
+      if (nextButtons.size > 0) {
+        buttonResizeObserver = new ResizeObserverCtor(schedule);
+        for (const button of nextButtons) {
+          buttonResizeObserver.observe(button);
+        }
+      }
     }
   };
 
   const sync = () => {
-    const anchor = findFloatingButton(doc, page);
-    watchAnchor(anchor?.button ?? null);
+    const buttons = Array.from(
+      doc.querySelectorAll<HTMLElement>(floatingButtonSelector)
+    );
+    const anchor = findFloatingButton(buttons, doc, page);
+    observedAnchor = anchor?.button ?? null;
+    watchFloatingNodes(buttons);
     if (!anchor) {
       if (root.dataset.dockPlacement !== "default") {
         root.dataset.dockPlacement = "default";
@@ -206,7 +233,9 @@ export function mountNativeDock(host: UiHost, page: Window = window) {
     );
   const observer = new MutationObserver((records) => {
     if (records.every(({ target }) => isOurs(target))) return;
-    if (observedAnchor?.isConnected && !affectsFloatingDrawer(records)) return;
+    const anchorDetached =
+      observedAnchor !== null && !observedAnchor.isConnected;
+    if (!anchorDetached && !affectsFloatingDrawer(records)) return;
     schedule();
   });
   observer.observe(doc.body, {
@@ -221,8 +250,8 @@ export function mountNativeDock(host: UiHost, page: Window = window) {
     sync,
     disconnect() {
       observer.disconnect();
-      anchorObserver?.disconnect();
-      anchorResizeObserver?.disconnect();
+      drawerObserver?.disconnect();
+      buttonResizeObserver?.disconnect();
       stopUrlChange();
       page.removeEventListener("resize", schedule);
       page.clearTimeout(timer);
