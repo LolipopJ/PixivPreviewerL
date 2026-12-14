@@ -60,6 +60,7 @@ function yieldToMain(): Promise<void> {
 async function fetchUgoiraZip(
   source: string,
   onProgress: (percent: number) => void,
+  onBytes: (loaded: number) => void,
   signal: AbortSignal
 ) {
   signal.throwIfAborted();
@@ -68,6 +69,7 @@ async function fetchUgoiraZip(
     source,
     { headers: { Referer: "https://www.pixiv.net/" } },
     (loaded, total) => {
+      onBytes(loaded);
       if (!total) return;
       const percent = Math.min(
         ZIP_PROGRESS_END,
@@ -92,12 +94,14 @@ async function loadFrameSource({
   tools,
   metadata,
   onProgress,
+  onBytes,
   signal,
   cachedFrames,
 }: {
   tools: UgoiraDownloadTools;
   metadata: GetUgoiraMetaResponseData;
   onProgress: (percent: number) => void;
+  onBytes: (loaded: number) => void;
   signal: AbortSignal;
   cachedFrames?: { file: string; blob: Blob }[];
 }): Promise<UgoiraFrameSource> {
@@ -105,7 +109,7 @@ async function loadFrameSource({
     onProgress(ZIP_PROGRESS_END);
     return { cachedFrames };
   }
-  const zip = await fetchUgoiraZip(metadata.src, onProgress, signal);
+  const zip = await fetchUgoiraZip(metadata.src, onProgress, onBytes, signal);
   signal.throwIfAborted();
   return { entries: tools.unzipSync(zip) };
 }
@@ -252,7 +256,7 @@ async function encodeUgoiraApng({
       type: "image/apng",
     });
   } catch {
-    // JPEG 帧或 PNG 头不一致时，改用原生 PNG 编码重新组装。
+    // JPEG、索引色、透明色或 PNG 头不一致时，改用原生 PNG 编码重新组装。
   }
 
   const canvas = new OffscreenCanvas(1, 1);
@@ -311,12 +315,14 @@ export async function createUgoiraAnimation({
   galleryId,
   format,
   onProgress,
+  onBytes,
   signal,
 }: {
   tools: UgoiraDownloadTools;
   galleryId: string;
   format: UgoiraDownloadFormat;
   onProgress: (percent: number) => void;
+  onBytes: (loaded: number) => void;
   signal: AbortSignal;
 }) {
   // 优先复用 IndexedDB 已缓存的动图帧，命中时无需再请求 ugoira_meta
@@ -336,6 +342,7 @@ export async function createUgoiraAnimation({
     tools,
     metadata,
     onProgress,
+    onBytes,
     signal,
     cachedFrames,
   });

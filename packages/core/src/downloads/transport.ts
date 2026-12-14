@@ -1,6 +1,7 @@
 export function isImageBlob(blob: Blob) {
   return (
     blob instanceof Blob &&
+    blob.size > 0 &&
     (!blob.type ||
       blob.type.startsWith("image/") ||
       blob.type === "application/octet-stream")

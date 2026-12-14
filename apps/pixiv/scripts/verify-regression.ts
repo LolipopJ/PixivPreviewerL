@@ -894,26 +894,45 @@ try {
   assert.equal(onRetryCalled, 0);
 
   assert.equal((await saveSettings({ requestMaxAttempts: 3 })).ok, true);
+  for (const status of [403, 404, 200]) {
+    let attempts = 0;
+    (g.window as { GM: { xmlHttpRequest: unknown } }).GM.xmlHttpRequest =
+      async () => {
+        attempts++;
+        return { status, response: { error: true } };
+      };
+    await assert.rejects(
+      requestWithRetry({ url: "/ajax/permanent", retryDelay: 1 }),
+      { status }
+    );
+    assert.equal(attempts, 1);
+  }
   let transientAttempts = 0;
   let transientRetries = 0;
+  const rateLimits: number[] = [];
   (g.window as { GM: { xmlHttpRequest: unknown } }).GM.xmlHttpRequest =
     async () => {
       transientAttempts += 1;
       if (transientAttempts === 1) {
         throw new Error("net::ERR_CONNECTION_RESET");
       }
+      if (transientAttempts === 2) return { status: 503 };
+      if (transientAttempts === 3) return { status: 429 };
       return { status: 200, responseText: "ok", response: { error: false } };
     };
   const transientRes = await requestWithRetry({
     url: "/ajax/transient",
+    maxRetryTimes: 4,
+    onRateLimit: (count) => rateLimits.push(count),
     retryDelay: 1,
     onRetry: () => {
       transientRetries += 1;
     },
   });
   assert.equal(transientRes.status, 200);
-  assert.equal(transientAttempts, 2);
-  assert.equal(transientRetries, 1);
+  assert.equal(transientAttempts, 4);
+  assert.equal(transientRetries, 2);
+  assert.deepEqual(rateLimits, [3]);
 
   const abortController = new AbortController();
   let abortedAttempts = 0;
@@ -1079,15 +1098,20 @@ const pngChunk = (type: string, data: Uint8Array) => {
   chunk.set(data, 8);
   return chunk;
 };
-const ihdr = new Uint8Array(13);
-ihdr[3] = 2;
-ihdr[7] = 2;
-ihdr[8] = 8;
-ihdr[9] = 6;
-const testPng = (idat: number[]) => {
+const testPng = (
+  idat: number[],
+  colorType = 6,
+  ...extraChunks: Uint8Array[]
+) => {
+  const ihdr = new Uint8Array(13);
+  ihdr[3] = 2;
+  ihdr[7] = 2;
+  ihdr[8] = 8;
+  ihdr[9] = colorType;
   const parts = [
     pngSignature,
     pngChunk("IHDR", ihdr),
+    ...extraChunks,
     pngChunk("IDAT", new Uint8Array(idat)),
     pngChunk("IEND", new Uint8Array()),
   ];
@@ -1144,6 +1168,12 @@ assert.deepEqual(chunkTypes, [
   "IEND",
 ]);
 assert.deepEqual(sequenceNumbers, [0, 1, 2]);
+// Indexed color and transparent RGB need the Canvas re-encoding path.
+const indexed = testPng([1], 3, pngChunk("PLTE", new Uint8Array([1, 2, 3])));
+const transparent = testPng([1], 2, pngChunk("tRNS", new Uint8Array(6)));
+for (const data of [indexed, transparent]) {
+  assert.throws(() => buildApng([{ data, delay: 10 }]), /re-encoding/);
+}
 assert.throws(() =>
   buildApng([
     { data: testPng([1]), delay: 10 },
@@ -1222,8 +1252,16 @@ const ugoiraZip = fflate.zipSync({
   "001.jpg": new Uint8Array([2]),
 });
 g.GM_xmlhttpRequest = (details: {
+  onprogress: (event: {
+    loaded: number;
+    total: number;
+    lengthComputable: boolean;
+  }) => void;
   onload?: (event: { status: number; response: Blob }) => void;
 }) => {
+  details.onprogress({ loaded: 1, total: -1, lengthComputable: false });
+  details.onprogress({ loaded: 2, total: 1000, lengthComputable: true });
+  details.onprogress({ loaded: 3, total: 1000, lengthComputable: true });
   queueMicrotask(() =>
     details.onload?.({
       status: 200,
@@ -1237,13 +1275,16 @@ const { createUgoiraAnimation, getUgoiraDownloadTools } =
   await import("../src/features/ugoira-download");
 const gifTools = getUgoiraDownloadTools();
 assert.ok(gifTools);
+const zipBytes: number[] = [];
 const gifBlob = await createUgoiraAnimation({
   tools: gifTools,
   galleryId: "42",
   format: "gif",
+  onBytes: (loaded) => zipBytes.push(loaded),
   onProgress: () => {},
   signal: new AbortController().signal,
 });
+assert.deepEqual(zipBytes, [1, 2, 3]);
 
 const readGifPalettes = (bytes: Uint8Array) => {
   assert.equal(String.fromCharCode(...bytes.subarray(0, 6)), "GIF89a");

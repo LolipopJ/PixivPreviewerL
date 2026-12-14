@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- Recognize `sensitive`, `adult content` and `graphic violence` warnings when choosing preview badges and download folders.
 - Only confirm a native like or unlike when the GraphQL request targets the selected post.
 
 ## [2026.1211.0] - 2026-12-11

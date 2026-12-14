@@ -94,7 +94,11 @@ function parsePng(data: Uint8Array): ParsedPng | null {
       data[offset + 7]
     );
     const chunkData = data.subarray(offset + 8, offset + 8 + length);
-    if (type === "IHDR") ihdr = chunkData.slice();
+    // 快速组装只复制 IHDR 和 IDAT，依赖调色板或透明色的帧须先重编码。
+    if (type === "IHDR") {
+      if (chunkData[9] === 3) return null;
+      ihdr = chunkData.slice();
+    } else if (type === "tRNS") return null;
     else if (type === "IDAT") idat.push(chunkData);
     else if (type === "IEND") break;
     offset = end;
@@ -119,14 +123,14 @@ export interface ApngFrame {
 
 /**
  * 将尺寸与 PNG 头一致的帧组装为无限循环的 APNG。
- * 任一帧不是 PNG 或 IHDR 不一致时抛错，调用方应改用重编码路径。
+ * 任一帧无法直接复用或 IHDR 不一致时抛错，调用方应改用重编码路径。
  */
 export function buildApng(frames: ApngFrame[]): Uint8Array {
   const firstFrame = frames[0];
   if (!firstFrame) throw new Error("No frames for APNG");
   const parsed = frames.map(({ data }) => parsePng(data));
   const first = parsed[0];
-  if (!first) throw new Error("The first APNG frame is not a PNG");
+  if (!first) throw new Error("The first APNG frame requires re-encoding");
   if (!parsed.every((png) => png !== null && sameIhdr(png.ihdr, first.ihdr))) {
     throw new Error("APNG frames must share the same PNG header");
   }

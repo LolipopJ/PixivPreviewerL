@@ -60,6 +60,7 @@ function arrange() {
             status: 200,
             response: new Blob(["image"], { type: mimeType }),
           }),
+        empty: () => handlers.onload({ status: 204, response: new Blob() }),
         fail: () => handlers.onerror(),
         aborted: false,
       };
@@ -317,6 +318,62 @@ test("a non-image response falls back to the next source", async () => {
   assert.equal(await result, "completed");
   const [record] = await manager.records();
   assert.equal(record.filename, "photo.png");
+});
+
+test("an empty source falls back and a failed save retries each URL once", async () => {
+  const { pending, item } = arrange();
+  const manager = createDownloadManager({ namespace: "empty-fallback" });
+  const primary = item("primary");
+  const alternate = item("alternate");
+  const save = globalThis.GM_download;
+  globalThis.GM_download = ({ onerror }) => onerror({ error: "not_succeeded" });
+  const result = manager.start({
+    ...primary,
+    alternates: [primary, alternate, alternate],
+  });
+  pending[0].empty();
+  await flush();
+  pending[1].complete();
+  assert.equal(await result, "failed");
+  const [failed] = await manager.records();
+  assert.equal(failed.filename, alternate.filename);
+  assert.deepEqual(failed.alternates, [primary]);
+
+  globalThis.GM_download = save;
+  const retry = manager.retry(failed.id);
+  pending[2].fail();
+  await flush();
+  pending[3].complete();
+  assert.equal(await retry, "completed");
+  assert.deepEqual(
+    pending.map(({ url }) => url),
+    [primary.url, alternate.url, alternate.url, primary.url]
+  );
+  assert.equal((await manager.records())[0].filename, primary.filename);
+});
+
+test("generated downloads stay active while bytes advance without a percentage", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  arrange();
+  const manager = createDownloadManager({ namespace: "generated-stall" });
+  let bytes;
+  const result = manager.startGenerated({
+    filename: "slow.apng",
+    createBlob: (_progress, _signal, onBytes) => {
+      bytes = onBytes;
+      return new Promise(() => {});
+    },
+  });
+  for (let loaded = 1; loaded <= 8; loaded++) {
+    t.mock.timers.tick(5_000);
+    bytes(loaded);
+  }
+  assert.equal((await manager.records())[0].status, "downloading");
+  t.mock.timers.tick(29_999);
+  bytes(8);
+  t.mock.timers.tick(1);
+  assert.equal(await result, "failed");
+  assert.equal((await manager.records())[0].error, "timeout");
 });
 
 test("generated downloads report percent progress and complete into history", async () => {
@@ -668,6 +725,7 @@ test("queued local downloads can be cancelled before acquiring a slot", async ()
 });
 
 test("transport classifies image blobs, user cancellations, and unavailable TM saves", () => {
+  assert.equal(isImageBlob(new Blob([], { type: "image/png" })), false);
   assert.equal(isImageBlob(new Blob(["a"], { type: "image/png" })), true);
   assert.equal(isImageBlob(new Blob(["a"], { type: "" })), true);
   assert.equal(

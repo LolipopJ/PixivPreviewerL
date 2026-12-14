@@ -26,7 +26,7 @@ export interface Photo {
 }
 
 function normalizeWarningToken(raw: string): string {
-  return raw.toLowerCase().replace(/[s_-]+/g, "");
+  return raw.toLowerCase().replace(/[\s_-]+/g, "");
 }
 
 function applyWarningToken(warning: SensitiveMediaWarning, raw: string) {

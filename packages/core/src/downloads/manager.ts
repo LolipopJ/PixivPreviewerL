@@ -32,10 +32,11 @@ export interface GeneratedDownloadInput {
   directory?: string;
   recordLink?: string;
   resolveDirectory?: () => string | undefined;
-  /** 生成待保存的文件，`onProgress` 接收 0-100 的进度。 */
+  /** 生成待保存的文件。界面百分比与用于判断传输停滞的累计字节数分别上报。 */
   createBlob: (
     onProgress: (percent: number) => void,
-    signal: AbortSignal
+    signal: AbortSignal,
+    onBytes: (loaded: number) => void
   ) => Promise<Blob>;
 }
 
@@ -247,6 +248,11 @@ export function createDownloadManager(options: Options) {
         if (update.loaded !== undefined) {
           if (update.loaded <= record.loaded) return;
           record.loaded = update.loaded;
+          // 生成任务按百分比刷新界面，源文件字节变化只用于判断传输是否停滞。
+          if (record.generated) {
+            resetTimer();
+            return;
+          }
           record.total =
             typeof update.total === "number" &&
             Number.isFinite(update.total) &&
@@ -319,10 +325,11 @@ export function createDownloadManager(options: Options) {
     report: (update: TransferUpdate) => void,
     signal: AbortSignal
   ) {
-    const sources = [
-      { url: record.url, filename: record.filename },
-      ...(record.alternates ?? []),
-    ];
+    const sources = [{ url: record.url, filename: record.filename }];
+    for (const alternate of record.alternates ?? []) {
+      if (!sources.some(({ url }) => url === alternate.url))
+        sources.push(alternate);
+    }
     for (const [index, source] of sources.entries()) {
       signal.throwIfAborted();
       if (index > 0) report({ reset: true });
@@ -343,6 +350,9 @@ export function createDownloadManager(options: Options) {
         }
         record.url = source.url;
         record.filename = source.filename;
+        if (record.alternates) {
+          record.alternates = sources.filter(({ url }) => url !== source.url);
+        }
         return blob;
       } catch (error) {
         if (index === sources.length - 1) throw error;
@@ -427,10 +437,14 @@ export function createDownloadManager(options: Options) {
         input.resolveDirectory,
         undefined,
         (report, signal) =>
-          input.createBlob((percent) => {
-            report({ progress: percent });
-            onProgress?.(percent);
-          }, signal)
+          input.createBlob(
+            (percent) => {
+              report({ progress: percent });
+              onProgress?.(percent);
+            },
+            signal,
+            (loaded) => report({ loaded })
+          )
       );
     });
     if (result) {

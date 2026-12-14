@@ -451,12 +451,13 @@ pixiv-icon[name="24/Play"] {
                     thumbnail: cover,
                     resolveDirectory: () =>
                       getDownloadDirectory(tags ?? [], getSettings()),
-                    createBlob: (report, signal) =>
+                    createBlob: (report, signal, onBytes) =>
                       createUgoiraAnimation({
                         tools,
                         galleryId: gallery.id,
                         format,
                         onProgress: report,
+                        onBytes,
                         signal,
                       }),
                   },

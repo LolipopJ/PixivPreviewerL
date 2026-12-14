@@ -15,6 +15,9 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ### Fixed
 
+- Stop retrying permanent artwork errors during sorting, even with unlimited attempts. Network failures, rate limits and temporary server errors still use the retry settings.
+- Re-encode indexed PNG frames and frames with transparent colors through Canvas to preserve APNG colors and transparency.
+- Keep Ugoira ZIP downloads active while bytes arrive, even when the total size is unknown or the displayed percentage stays the same.
 - Match native bookmark additions by artwork ID and removals by bookmark ID so concurrent operations cannot swap results.
 - Isolate cached artwork details by account. The IndexedDB upgrade rebuilds existing caches.
 - Preserve the latest bookmark ID and count when an earlier detail request finishes after a bookmark change.

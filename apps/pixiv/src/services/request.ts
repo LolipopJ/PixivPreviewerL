@@ -53,6 +53,9 @@ const requestAttempt = <TContext>(
   return response.finally(() => signal.removeEventListener("abort", abort));
 };
 
+// GM 网络错误可能以状态码 0 返回。仅临时故障和限流适用重试设置。
+const retryableStatuses = new Set([0, 408, 429, 500, 502, 503, 504]);
+
 export const requestWithRetry = async <TContext = unknown>(
   options: Tampermonkey.Request<TContext> &
     RequestControls & {
@@ -104,6 +107,7 @@ export const requestWithRetry = async <TContext = unknown>(
     }
 
     attempts += 1;
+    if (response && !retryableStatuses.has(response.status)) break;
     const willRetry = attempts < maxAttempts;
     if (response?.status === 429 && onRateLimit) {
       onRateLimit(willRetry ? attempts : attempts - 1);

@@ -115,6 +115,13 @@ test("media image variants swap the size hint and reject other hosts", () => {
 });
 
 test("sensitive warning parsing, sensitivity routing, and badge priority", () => {
+  assert.deepEqual(parseSensitiveMediaWarning("sensitive"), { other: true });
+  assert.deepEqual(parseSensitiveMediaWarning("adult content"), {
+    adultContent: true,
+  });
+  assert.deepEqual(parseSensitiveMediaWarning("graphic violence"), {
+    graphicViolence: true,
+  });
   assert.deepEqual(
     parseSensitiveMediaWarning({ adult_content: true, other: false }),
     { adultContent: true }
