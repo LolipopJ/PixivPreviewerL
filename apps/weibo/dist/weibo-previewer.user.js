@@ -8,7 +8,7 @@
 // @name:de             Weibo Previewer
 // @name:fr             Weibo Previewer
 // @namespace           https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/weibo
-// @version             2026.1211.0
+// @version             2026.1214.0
 // @description         Hover to preview and download original photos on Weibo.
 // @description:zh-CN   悬浮预览并下载微博原图。
 // @description:zh-TW   懸浮預覽並下載微博原圖。
@@ -25,8 +25,8 @@
 // @compatible          chrome 107+
 // @updateURL           https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/weibo/dist/weibo-previewer.user.js
 // @downloadURL         https://raw.githubusercontent.com/LolipopJ/PixivPreviewerL/master/apps/weibo/dist/weibo-previewer.user.js
-// @match               https://weibo.com/*
-// @match               https://www.weibo.com/*
+// @match               *://*.weibo.com/*
+// @match               *://t.cn/*
 // @run-at              document-start
 // @noframes
 // @grant               unsafeWindow
@@ -98,7 +98,13 @@ function createDownloadStore(options) {
 	const isLocalPending = options.isLocalPending ?? (() => false);
 	const listeners = /* @__PURE__ */ new Set();
 	let expiry;
-	let updateId = 0;
+	let refreshPromise;
+	let refreshScheduled = false;
+	let refreshDirty = false;
+	let trimPromise;
+	let trimScheduled = false;
+	let trimDirty = false;
+	let pendingTrimLimits;
 	const recordKey = (id) => prefix + id;
 	const read = (id) => {
 		const key = recordKey(id);
@@ -111,14 +117,37 @@ function createDownloadStore(options) {
 		const held = snapshot.some((record) => record.status === "downloading") ? new Set((await navigator.locks.query()).held?.map(({ name }) => name)) : void 0;
 		return snapshot.map((record) => resolveRecordStatus(record, held?.has(recordKey(record.id)))).sort((a, b) => b.createdAt - a.createdAt);
 	}
-	async function refresh() {
-		const id = ++updateId;
-		clearTimeout(expiry);
-		if (!listeners.size) return;
-		const snapshot = await records();
-		if (id !== updateId || !listeners.size) return;
-		if (snapshot.some((record) => record.status === "downloading" && !isLocalPending(record.id))) expiry = setTimeout(refresh, lockPollMs);
-		for (const listener of listeners) listener(snapshot);
+	function refresh() {
+		if (!listeners.size) {
+			clearTimeout(expiry);
+			return Promise.resolve();
+		}
+		if (refreshScheduled) return refreshPromise;
+		if (refreshPromise) {
+			refreshDirty = true;
+			return refreshPromise;
+		}
+		refreshScheduled = true;
+		refreshPromise = Promise.resolve().then(async () => {
+			try {
+				do {
+					refreshScheduled = false;
+					refreshDirty = false;
+					clearTimeout(expiry);
+					if (!listeners.size) return;
+					const snapshot = await records();
+					if (!listeners.size) return;
+					if (refreshDirty) continue;
+					if (snapshot.some((record) => record.status === "downloading" && !isLocalPending(record.id))) expiry = setTimeout(() => void refresh(), lockPollMs);
+					for (const listener of listeners) listener(snapshot);
+				} while (refreshDirty);
+			} finally {
+				refreshScheduled = false;
+				refreshDirty = false;
+				refreshPromise = void 0;
+			}
+		});
+		return refreshPromise;
 	}
 	function write(record) {
 		GM_setValues({
@@ -145,10 +174,34 @@ function createDownloadStore(options) {
 			refresh();
 		}
 	}
-	async function trimHistory(completedLimit, retryableLimit) {
-		const snapshot = await records();
-		const excess = [...snapshot.filter((record) => !isLocalPending(record.id)).filter((record) => isFinished(record.status)).slice(completedLimit), ...snapshot.filter((record) => !isLocalPending(record.id)).filter((record) => record.status !== "downloading" && !isFinished(record.status)).slice(retryableLimit)];
-		if (excess.length) await forget(excess);
+	function trimHistory(completedLimit, retryableLimit) {
+		pendingTrimLimits = {
+			completedLimit,
+			retryableLimit
+		};
+		if (trimScheduled) return trimPromise;
+		if (trimPromise) {
+			trimDirty = true;
+			return trimPromise;
+		}
+		trimScheduled = true;
+		trimPromise = Promise.resolve().then(async () => {
+			try {
+				do {
+					trimScheduled = false;
+					trimDirty = false;
+					const limits = pendingTrimLimits;
+					const snapshot = await records();
+					const excess = [...snapshot.filter((record) => !isLocalPending(record.id)).filter((record) => isFinished(record.status)).slice(limits.completedLimit), ...snapshot.filter((record) => !isLocalPending(record.id)).filter((record) => record.status !== "downloading" && !isFinished(record.status)).slice(limits.retryableLimit)];
+					if (excess.length) await forget(excess);
+				} while (trimDirty);
+			} finally {
+				trimScheduled = false;
+				trimDirty = false;
+				trimPromise = void 0;
+			}
+		});
+		return trimPromise;
 	}
 	GM_addValueChangeListener(changed, (_key, _old, _new, remote) => {
 		if (remote) refresh();
@@ -175,7 +228,7 @@ function createDownloadStore(options) {
 
 // ../../packages/core/src/downloads/transport.ts
 function isImageBlob(blob) {
-	return blob instanceof Blob && (!blob.type || blob.type.startsWith("image/") || blob.type === "application/octet-stream");
+	return blob instanceof Blob && blob.size > 0 && (!blob.type || blob.type.startsWith("image/") || blob.type === "application/octet-stream");
 }
 const fallbackSaveErrors = /* @__PURE__ */ new Set([
 	"not_enabled",
@@ -409,6 +462,10 @@ function createDownloadManager(options) {
 				if (update.loaded !== void 0) {
 					if (update.loaded <= record.loaded) return;
 					record.loaded = update.loaded;
+					if (record.generated) {
+						resetTimer();
+						return;
+					}
 					record.total = typeof update.total === "number" && Number.isFinite(update.total) && update.total > 0 ? update.total : null;
 				}
 				if (update.progress !== void 0) record.progress = Math.min(100, Math.max(0, Math.round(update.progress)));
@@ -452,7 +509,8 @@ function createDownloadManager(options) {
 		const sources = [{
 			url: record.url,
 			filename: record.filename
-		}, ...record.alternates ?? []];
+		}];
+		for (const alternate of record.alternates ?? []) if (!sources.some(({ url }) => url === alternate.url)) sources.push(alternate);
 		for (const [index, source] of sources.entries()) {
 			signal.throwIfAborted();
 			if (index > 0) report({ reset: true });
@@ -470,6 +528,7 @@ function createDownloadManager(options) {
 				}
 				record.url = source.url;
 				record.filename = source.filename;
+				if (record.alternates) record.alternates = sources.filter(({ url }) => url !== source.url);
 				return blob;
 			} catch (error) {
 				if (index === sources.length - 1) throw error;
@@ -533,7 +592,7 @@ function createDownloadManager(options) {
 			}, input.resolveDirectory, void 0, (report, signal) => input.createBlob((percent) => {
 				report({ progress: percent });
 				onProgress?.(percent);
-			}, signal));
+			}, signal, (loaded) => report({ loaded })));
 		});
 		if (result) await trimHistory();
 		return result;
@@ -818,6 +877,73 @@ const favoriteActiveIcon = `<svg aria-hidden="true" focusable="false" viewBox="0
           stroke-linecap="round" />
     <circle cx="17.4" cy="7.8" r="0.85" fill="rgba(255, 255, 255, 0.35)" />
 </svg>`;
+
+// ../../packages/core/src/infra/debounce.ts
+function throttle(func, delay = 100, host = globalThis) {
+	let timer = null;
+	let latestArgs;
+	const throttled = function(...args) {
+		latestArgs = args;
+		if (timer !== null) return;
+		const wait = typeof delay === "function" ? delay() : delay;
+		timer = host.setTimeout(() => {
+			timer = null;
+			const nextArgs = latestArgs;
+			latestArgs = void 0;
+			if (nextArgs) func(...nextArgs);
+		}, wait);
+	};
+	throttled.cancel = () => {
+		if (timer !== null) {
+			host.clearTimeout(timer);
+			timer = null;
+		}
+		latestArgs = void 0;
+	};
+	throttled.isPending = () => timer !== null;
+	return throttled;
+}
+function rafThrottle(func, host = globalThis, options = {}) {
+	let frame = null;
+	let pendingTrailing = false;
+	let latestArgs;
+	const run = () => {
+		frame = null;
+		if (!pendingTrailing) return;
+		const args = latestArgs;
+		latestArgs = void 0;
+		pendingTrailing = false;
+		if (args) func(...args);
+	};
+	const throttled = function(...args) {
+		const raf = host?.requestAnimationFrame;
+		if (typeof raf !== "function") {
+			func(...args);
+			return;
+		}
+		if (options.leading && frame === null) {
+			frame = raf.call(host, run);
+			try {
+				func(...args);
+			} catch (error) {
+				throttled.cancel();
+				throw error;
+			}
+			return;
+		}
+		latestArgs = args;
+		pendingTrailing = true;
+		if (frame === null) frame = raf.call(host, run);
+	};
+	throttled.cancel = () => {
+		if (frame !== null && typeof host?.cancelAnimationFrame === "function") host.cancelAnimationFrame(frame);
+		frame = null;
+		pendingTrailing = false;
+		latestArgs = void 0;
+	};
+	throttled.isPending = () => frame !== null;
+	return throttled;
+}
 
 // ../../packages/core/src/infra/format.ts
 function formatBytes(bytes) {
@@ -1226,6 +1352,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 			(next?.querySelector(".pp-download-remove:not([hidden])") ?? next?.querySelector("a") ?? closeButton).focus({ preventScroll: true });
 		}
 	}
+	const scheduleDraw = rafThrottle(draw, win, { leading: true });
 	function translate() {
 		labelButton(toggle, i18n.t("downloads"));
 		title.textContent = i18n.t("downloads");
@@ -1239,6 +1366,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 		dismiss.textContent = i18n.t("clearRetryable");
 		dismiss.title = i18n.t("clearRetryableHelp");
 		list.setAttribute("aria-label", i18n.t("downloadList"));
+		scheduleDraw.cancel();
 		draw();
 	}
 	function close(restoreFocus = false) {
@@ -1262,6 +1390,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 		options.onOpen?.();
 		panel.hidden = false;
 		toggle.setAttribute("aria-expanded", "true");
+		scheduleDraw.cancel();
 		draw();
 		positionPanel();
 		closeButton.focus();
@@ -1280,20 +1409,94 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 			more.focus();
 		} else close(true);
 	});
-	new ResizeObserver(() => {
+	const schedulePositionPanel = rafThrottle(() => {
 		positionPanel();
 		if (preview && previewAnchor && !preview.hidden) positionPreview();
-	}).observe(panel, { box: "border-box" });
+	}, win);
+	new ResizeObserver(schedulePositionPanel).observe(panel, { box: "border-box" });
 	list.addEventListener("scroll", hidePreview, { passive: true });
 	win.addEventListener("resize", hidePreview);
-	win.addEventListener("resize", positionPanel);
+	win.addEventListener("resize", schedulePositionPanel);
 	manager.subscribe((snapshot) => {
 		records = snapshot;
-		draw();
+		scheduleDraw();
 	});
 	i18n.subscribe(translate);
 	translate();
 }
+
+// ../../packages/core/src/downloads/sensitive.ts
+const DEFAULT_SENSITIVE_DOWNLOAD_DIRECTORY = "sensitive";
+const DEFAULT_EXTREME_DOWNLOAD_DIRECTORY = "extreme";
+const INVALID_DIRECTORY_CHAR_RE = /[<>:"|?*\x00-\x1f\x7f]/;
+const ABSOLUTE_PATH_RE = /^(?:[/\\]|[a-zA-Z]:)/;
+function isBrowserApiDownloadMode() {
+	return typeof GM_download === "function" && globalThis.GM_info?.downloadMode === "browser";
+}
+function normalizeDownloadDirectory(raw) {
+	const trimmed = raw.trim();
+	if (!trimmed) return {
+		ok: true,
+		value: ""
+	};
+	if (ABSOLUTE_PATH_RE.test(trimmed)) return {
+		ok: false,
+		error: "errDownloadDirectory"
+	};
+	const normalized = trimmed.replace(/\\/g, "/").replace(/\/+$/g, "");
+	if (!normalized) return {
+		ok: false,
+		error: "errDownloadDirectory"
+	};
+	const segments = normalized.split("/");
+	for (const segment of segments) if (!segment || segment === "." || segment === ".." || INVALID_DIRECTORY_CHAR_RE.test(segment) || /[. ]$/.test(segment)) return {
+		ok: false,
+		error: "errDownloadDirectory"
+	};
+	return {
+		ok: true,
+		value: segments.join("/")
+	};
+}
+function createSensitiveDownloadSettings(overrides) {
+	const group = overrides?.group ?? "downloads";
+	const section = overrides?.section ?? "common";
+	return [
+		{
+			key: "separateSensitiveDownloads",
+			kind: "boolean",
+			group,
+			section,
+			label: "separateSensitiveDownloads",
+			description: "separateSensitiveDownloadsDesc",
+			defaultValue: false,
+			beforeEnable: () => isBrowserApiDownloadMode() ? void 0 : "errBrowserApiDownloadModeRequired"
+		},
+		{
+			key: "sensitiveDownloadDirectory",
+			kind: "text",
+			group,
+			section,
+			label: "sensitiveDownloadDirectory",
+			description: "sensitiveDownloadDirectoryDesc",
+			defaultValue: "",
+			placeholder: DEFAULT_SENSITIVE_DOWNLOAD_DIRECTORY,
+			parse: normalizeDownloadDirectory
+		},
+		{
+			key: "extremeDownloadDirectory",
+			kind: "text",
+			group,
+			section,
+			label: "extremeDownloadDirectory",
+			description: "extremeDownloadDirectoryDesc",
+			defaultValue: "",
+			placeholder: DEFAULT_EXTREME_DOWNLOAD_DIRECTORY,
+			parse: normalizeDownloadDirectory
+		}
+	];
+}
+const sensitiveDownloadSettings = createSensitiveDownloadSettings();
 
 // ../../packages/core/src/i18n/messages/de.ts
 var de_default$1 = {
@@ -1318,6 +1521,7 @@ var de_default$1 = {
 	favoriteColorThreshold: "Schwellenwert (≤)",
 	favoriteColorPicker: "Badge-Farbe",
 	autoFavoriteOnDownload: "Beim Original-Download automatisch favorisieren",
+	longImage: "Langes Bild",
 	longImageAspectRatio: "Seitenverhältnis für lange Bilder",
 	longImageAspectRatioDesc: "Bilder mit Höhe/Breite ab diesem Wert (und höher als der Ansichtsbereich) nutzen eine oben ausgerichtete, scrollbare Vorschau.",
 	tags: "Tags",
@@ -1384,7 +1588,15 @@ var de_default$1 = {
 	retryDownload: "Download von %1 wiederholen",
 	removeDownload: "Eintrag für %1 entfernen",
 	downloadFailed: "Download fehlgeschlagen: %1",
-	downloadNetworkError: "Netzwerkfehler"
+	downloadNetworkError: "Netzwerkfehler",
+	separateSensitiveDownloads: "Sensible Medien in separaten Ordnern speichern",
+	separateSensitiveDownloadsDesc: "Speichert sensible und extreme Medien in Unterordnern des Browser-Downloadordners. Erfordert den Tampermonkey-Downloadmodus „Browser-API“.",
+	sensitiveDownloadDirectory: "Ordner für sensible Medien",
+	sensitiveDownloadDirectoryDesc: "Relativer Pfad im Browser-Downloadordner (z. B. sensitive oder nsfw). Leer lassen für „sensitive“.",
+	extremeDownloadDirectory: "Ordner für extreme Medien",
+	extremeDownloadDirectoryDesc: "Relativer Pfad für R-18G- oder Gewaltmedien. Leer lassen für „extreme“.",
+	errBrowserApiDownloadModeRequired: "Erfordert den Tampermonkey-Downloadmodus „Browser-API“. Öffne Tampermonkey-Übersicht → Einstellungen → Konfigurationsmodus: Erweitert → Downloads BETA → Downloadmodus: Browser-API und lade die Seite neu.",
+	errDownloadDirectory: "Gib einen gültigen relativen Ordnerpfad ein (kein führender Schrägstrich, Laufwerksbuchstabe, „..“ oder Sonderzeichen)."
 };
 
 // ../../packages/core/src/i18n/messages/en.ts
@@ -1410,6 +1622,7 @@ var en_default$1 = {
 	favoriteColorThreshold: "Threshold (≤)",
 	favoriteColorPicker: "Badge color",
 	autoFavoriteOnDownload: "Auto-favorite on original download",
+	longImage: "Long image",
 	longImageAspectRatio: "Long image aspect ratio",
 	longImageAspectRatioDesc: "Images with height/width at or above this ratio (and taller than the viewport) use top-aligned scrollable preview.",
 	tags: "Tags",
@@ -1476,7 +1689,15 @@ var en_default$1 = {
 	retryDownload: "Retry downloading %1",
 	removeDownload: "Remove the record for %1",
 	downloadFailed: "Download failed: %1",
-	downloadNetworkError: "Network error"
+	downloadNetworkError: "Network error",
+	separateSensitiveDownloads: "Save sensitive media in separate folders",
+	separateSensitiveDownloadsDesc: "Save sensitive and extreme media into subdirectories under your browser download folder. Requires Tampermonkey Browser API download mode.",
+	sensitiveDownloadDirectory: "Sensitive media folder",
+	sensitiveDownloadDirectoryDesc: "Relative path under your browser download folder (e.g. sensitive or nsfw). Leave blank for \"sensitive\".",
+	extremeDownloadDirectory: "Extreme media folder",
+	extremeDownloadDirectoryDesc: "Relative path for R-18G or graphic violence media. Leave blank for \"extreme\".",
+	errBrowserApiDownloadModeRequired: "Requires Tampermonkey Browser API download mode. Open Tampermonkey Dashboard -> Settings -> Config mode: Advanced -> Downloads BETA -> Download Mode: Browser API, then reload.",
+	errDownloadDirectory: "Enter a valid relative folder path (no leading slash, drive letter, \"..\", or special characters)."
 };
 
 // ../../packages/core/src/i18n/messages/fr.ts
@@ -1502,6 +1723,7 @@ var fr_default$1 = {
 	favoriteColorThreshold: "Seuil (≤)",
 	favoriteColorPicker: "Couleur du badge",
 	autoFavoriteOnDownload: "Ajouter aux favoris lors du téléchargement de l'original",
+	longImage: "Image longue",
 	longImageAspectRatio: "Ratio des images longues",
 	longImageAspectRatioDesc: "Les images dont le ratio hauteur/largeur atteint ce seuil (et dépassent la fenêtre) utilisent un aperçu aligné en haut et défilable.",
 	tags: "Tags",
@@ -1568,7 +1790,15 @@ var fr_default$1 = {
 	retryDownload: "Réessayer le téléchargement de %1",
 	removeDownload: "Supprimer l'entrée pour %1",
 	downloadFailed: "Échec du téléchargement : %1",
-	downloadNetworkError: "Erreur réseau"
+	downloadNetworkError: "Erreur réseau",
+	separateSensitiveDownloads: "Enregistrer les médias sensibles dans des dossiers séparés",
+	separateSensitiveDownloadsDesc: "Enregistre les médias sensibles et extrêmes dans des sous-dossiers du dossier de téléchargement. Nécessite le mode de téléchargement « API du navigateur » de Tampermonkey.",
+	sensitiveDownloadDirectory: "Dossier des médias sensibles",
+	sensitiveDownloadDirectoryDesc: "Chemin relatif dans le dossier de téléchargement (ex. sensitive ou nsfw). Laissez vide pour « sensitive ».",
+	extremeDownloadDirectory: "Dossier des médias extrêmes",
+	extremeDownloadDirectoryDesc: "Chemin relatif pour les médias R-18G ou violents. Laissez vide pour « extreme ».",
+	errBrowserApiDownloadModeRequired: "Nécessite le mode de téléchargement « API du navigateur » de Tampermonkey. Ouvrez le tableau de bord Tampermonkey → Paramètres → Mode de configuration : Avancé → Téléchargements BETA → Mode de téléchargement : API du navigateur, puis rechargez la page.",
+	errDownloadDirectory: "Saisissez un chemin de dossier relatif valide (sans barre initiale, lettre de lecteur, « .. » ni caractères interdits)."
 };
 
 // ../../packages/core/src/i18n/messages/ja.ts
@@ -1594,6 +1824,7 @@ var ja_default$1 = {
 	favoriteColorThreshold: "しきい値（≤）",
 	favoriteColorPicker: "バッジの色",
 	autoFavoriteOnDownload: "オリジナル保存時に自動でお気に入り",
+	longImage: "縦長",
 	longImageAspectRatio: "縦長画像の縦横比しきい値",
 	longImageAspectRatioDesc: "高さ/幅がこの値以上で画面より縦に長い画像は、上部から見やすく表示し縦スクロールで閲覧します。",
 	tags: "タグ",
@@ -1660,7 +1891,15 @@ var ja_default$1 = {
 	retryDownload: "%1 のダウンロードを再試行",
 	removeDownload: "%1 の履歴を削除",
 	downloadFailed: "ダウンロードに失敗しました（%1）",
-	downloadNetworkError: "ネットワークエラー"
+	downloadNetworkError: "ネットワークエラー",
+	separateSensitiveDownloads: "センシティブなメディアを別フォルダに保存",
+	separateSensitiveDownloadsDesc: "センシティブ・過激なメディアをブラウザのデフォルトダウンロード先配下のサブフォルダに保存します。Tampermonkey の「ブラウザ API」ダウンロードモードが必要です。",
+	sensitiveDownloadDirectory: "センシティブ保存先フォルダ",
+	sensitiveDownloadDirectoryDesc: "デフォルトダウンロード先からの相対パス（例: sensitive、nsfw）。空欄時は sensitive を使用します。",
+	extremeDownloadDirectory: "過激コンテンツ保存先フォルダ",
+	extremeDownloadDirectoryDesc: "R-18G や暴力描写メディア用の相対パス。空欄時は extreme を使用します。",
+	errBrowserApiDownloadModeRequired: "Tampermonkey の「ブラウザ API」ダウンロードモードが必要です。管理画面 → 設定 → 設定モードを「高度」→ ダウンロード BETA → ダウンロードモードを「ブラウザ API」に変更し、ページを再読み込みしてください。",
+	errDownloadDirectory: "有効な相対フォルダパスを入力してください（先頭スラッシュ、ドライブ文字、「..」、使用不可文字は不可）。"
 };
 
 // ../../packages/core/src/i18n/messages/ko.ts
@@ -1686,6 +1925,7 @@ var ko_default$1 = {
 	favoriteColorThreshold: "기준값 (≤)",
 	favoriteColorPicker: "배지 색상",
 	autoFavoriteOnDownload: "원본 다운로드 시 자동 즐겨찾기",
+	longImage: "긴 이미지",
 	longImageAspectRatio: "긴 이미지 세로 비율 기준",
 	longImageAspectRatioDesc: "세로/가로 비율이 이 값 이상이고 화면보다 긴 이미지는 상단부터 선명하게 표시하며 세로 스크롤로 탐색합니다.",
 	tags: "태그",
@@ -1752,7 +1992,15 @@ var ko_default$1 = {
 	retryDownload: "%1 다운로드 다시 시도",
 	removeDownload: "%1 기록 삭제",
 	downloadFailed: "다운로드 실패: %1",
-	downloadNetworkError: "네트워크 오류"
+	downloadNetworkError: "네트워크 오류",
+	separateSensitiveDownloads: "민감한 미디어를 별도 폴더에 저장",
+	separateSensitiveDownloadsDesc: "민감하거나 극단적인 미디어를 브라우저 기본 다운로드 폴더의 하위 폴더에 저장합니다. Tampermonkey의 브라우저 API 다운로드 모드가 필요합니다.",
+	sensitiveDownloadDirectory: "민감한 미디어 폴더",
+	sensitiveDownloadDirectoryDesc: "기본 다운로드 폴더 기준 상대 경로(예: sensitive 또는 nsfw). 비워 두면 sensitive를 사용합니다.",
+	extremeDownloadDirectory: "극단적 미디어 폴더",
+	extremeDownloadDirectoryDesc: "R-18G 또는 잔혹한 폭력 미디어용 상대 경로. 비워 두면 extreme을 사용합니다.",
+	errBrowserApiDownloadModeRequired: "Tampermonkey 브라우저 API 다운로드 모드가 필요합니다. Tampermonkey 대시보드 → 설정 → 설정 모드: 고급 → 다운로드 BETA → 다운로드 모드: 브라우저 API로 변경한 뒤 페이지를 새로고침하세요.",
+	errDownloadDirectory: "유효한 상대 폴더 경로를 입력하세요(선행 슬래시, 드라이브 문자, \"..\" 및 특수문자 불가)."
 };
 
 // ../../packages/core/src/i18n/messages/ru.ts
@@ -1778,6 +2026,7 @@ var ru_default$1 = {
 	favoriteColorThreshold: "Порог (≤)",
 	favoriteColorPicker: "Цвет значка",
 	autoFavoriteOnDownload: "Автоматически добавлять в избранное при скачивании оригинала",
+	longImage: "Длинное",
 	longImageAspectRatio: "Порог пропорций длинных изображений",
 	longImageAspectRatioDesc: "Изображения с отношением высоты к ширине не ниже этого порога (и выше окна) открываются с чётким верхом и вертикальной прокруткой.",
 	tags: "Теги",
@@ -1844,7 +2093,15 @@ var ru_default$1 = {
 	retryDownload: "Повторить загрузку %1",
 	removeDownload: "Удалить запись %1",
 	downloadFailed: "Ошибка загрузки: %1",
-	downloadNetworkError: "Ошибка сети"
+	downloadNetworkError: "Ошибка сети",
+	separateSensitiveDownloads: "Сохранять чувствительный контент в отдельные папки",
+	separateSensitiveDownloadsDesc: "Сохраняет чувствительные и экстремальные медиа в подпапки стандартной папки загрузок браузера. Требуется режим загрузки Tampermonkey «API браузера».",
+	sensitiveDownloadDirectory: "Папка для чувствительного контента",
+	sensitiveDownloadDirectoryDesc: "Относительный путь внутри папки загрузок (например, sensitive или nsfw). Оставьте пустым для «sensitive».",
+	extremeDownloadDirectory: "Папка для экстремального контента",
+	extremeDownloadDirectoryDesc: "Относительный путь для R-18G или сцен насилия. Оставьте пустым для «extreme».",
+	errBrowserApiDownloadModeRequired: "Требуется режим загрузки Tampermonkey «API браузера». Откройте панель Tampermonkey → Настройки → Режим конфигурации: Продвинутый → Загрузки BETA → Режим загрузки: API браузера, затем обновите страницу.",
+	errDownloadDirectory: "Введите корректный относительный путь к папке (без начального слеша, буквы диска, «..» и запрещённых символов)."
 };
 
 // ../../packages/core/src/i18n/messages/zh-cn.ts
@@ -1870,6 +2127,7 @@ var zh_cn_default$1 = {
 	favoriteColorThreshold: "阈值（≤）",
 	favoriteColorPicker: "徽章颜色",
 	autoFavoriteOnDownload: "下载原图时自动收藏",
+	longImage: "长图",
 	longImageAspectRatio: "长图高宽比阈值",
 	longImageAspectRatioDesc: "高宽比达到或超过此值且高度超出视口的竖图，将启用顶部清晰预览与纵向滚动浏览。",
 	tags: "标签",
@@ -1936,7 +2194,15 @@ var zh_cn_default$1 = {
 	retryDownload: "重试下载 %1",
 	removeDownload: "移除 %1 的记录",
 	downloadFailed: "下载失败：%1",
-	downloadNetworkError: "网络错误"
+	downloadNetworkError: "网络错误",
+	separateSensitiveDownloads: "敏感内容单独存放到子目录",
+	separateSensitiveDownloadsDesc: "将敏感与极端敏感内容保存到浏览器默认下载目录下的子文件夹。需要 Tampermonkey 开启「浏览器 API」下载模式。",
+	sensitiveDownloadDirectory: "敏感内容目录名",
+	sensitiveDownloadDirectoryDesc: "相对浏览器默认下载目录的路径（如 sensitive 或 nsfw），留空则使用默认目录 sensitive。",
+	extremeDownloadDirectory: "极端敏感内容目录名",
+	extremeDownloadDirectoryDesc: "用于 R-18G 或暴力血腥内容的相对路径，留空则使用默认目录 extreme。",
+	errBrowserApiDownloadModeRequired: "需要 Tampermonkey「浏览器 API」下载模式。请打开 Tampermonkey 管理面板 → 设置 → 配置模式改为高级 → 下载 BETA → 下载模式选择「浏览器 API」，保存后刷新页面再开启。",
+	errDownloadDirectory: "请输入合法的相对目录路径（不能以斜杠或盘符开头，不能包含 .. 或非法文件名字符）。"
 };
 
 // ../../packages/core/src/i18n/messages/zh-tw.ts
@@ -1962,6 +2228,7 @@ var zh_tw_default$1 = {
 	favoriteColorThreshold: "閾值（≤）",
 	favoriteColorPicker: "徽章顏色",
 	autoFavoriteOnDownload: "下載原圖時自動收藏",
+	longImage: "長圖",
 	longImageAspectRatio: "長圖高寬比閾值",
 	longImageAspectRatioDesc: "高寬比達到或超過此值且高度超出視窗的直圖，將啟用頂部清晰預覽與縱向捲動瀏覽。",
 	tags: "標籤",
@@ -2028,7 +2295,15 @@ var zh_tw_default$1 = {
 	retryDownload: "重試下載 %1",
 	removeDownload: "移除 %1 的紀錄",
 	downloadFailed: "下載失敗：%1",
-	downloadNetworkError: "網路錯誤"
+	downloadNetworkError: "網路錯誤",
+	separateSensitiveDownloads: "敏感內容單獨存放至子資料夾",
+	separateSensitiveDownloadsDesc: "將敏感與極端敏感內容儲存至瀏覽器預設下載目錄下的子資料夾。需要 Tampermonkey 開啟「瀏覽器 API」下載模式。",
+	sensitiveDownloadDirectory: "敏感內容資料夾名稱",
+	sensitiveDownloadDirectoryDesc: "相對於瀏覽器預設下載目錄的路徑（如 sensitive 或 nsfw），留空則使用預設資料夾 sensitive。",
+	extremeDownloadDirectory: "極端敏感內容資料夾名稱",
+	extremeDownloadDirectoryDesc: "用於 R-18G 或暴力血腥內容的相對路徑，留空則使用預設資料夾 extreme。",
+	errBrowserApiDownloadModeRequired: "需要 Tampermonkey「瀏覽器 API」下載模式。請開啟 Tampermonkey 管理面板 → 設定 → 設定模式改為進階 → 下載 BETA → 下載模式選擇「瀏覽器 API」，儲存後重新整理頁面再開啟。",
+	errDownloadDirectory: "請輸入合法的相對資料夾路徑（不可使用斜線或磁碟機代號開頭，不可包含 .. 或非法字元）。"
 };
 
 // ../../packages/core/src/i18n/index.ts
@@ -2385,6 +2660,7 @@ const previewStyle = `
     background: rgba(31, 31, 31, 0.8);
     text-align: center;
     pointer-events: none;
+    contain: layout style;
   }
   .hover-preview.interactive { pointer-events: auto; }
   .hover-preview.fullscreen {
@@ -2473,6 +2749,7 @@ const previewStyle = `
     box-sizing: border-box;
     padding: 12px;
     animation: pp-spin 1s linear infinite;
+    will-change: transform;
   }
   .preview-loading[data-overlay="true"] {
     position: absolute;
@@ -2505,8 +2782,8 @@ const previewStyle = `
     left: 0;
     width: 40%;
     background: linear-gradient(90deg, rgb(0, 150, 250), #8fd8ff);
-    box-shadow: 0 0 6px rgba(120, 205, 255, 0.8);
     animation: pp-progress 1.1s ease-in-out infinite;
+    will-change: transform;
   }
   .preview-retry {
     display: grid;
@@ -2748,7 +3025,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	const getPreloadCount = () => Math.max(1, Math.floor(options.preloadCount?.() ?? 2));
 	const decoded = createLru(getDecodedCacheCapacity(getPreloadCount()));
 	const visitedPages = createLru(300);
-	const autoFavoriteInFlight = /* @__PURE__ */ new Set();
+	const autoFavoriteInFlight = /* @__PURE__ */ new Map();
 	const panel = doc.createElement("section");
 	panel.className = "hover-preview";
 	panel.hidden = true;
@@ -2807,6 +3084,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	host.root.append(panel, press);
 	let target = null;
 	let targetId = null;
+	let lastEventTarget = null;
 	let hover;
 	let page;
 	let disposeMedia;
@@ -2856,6 +3134,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		longImage = next;
 		panel.dataset.longImage = String(next);
 		if (!next) stage.scrollTop = 0;
+		updateMeta();
 	}
 	function scrollLongImage(deltaY) {
 		if (!deltaY) return;
@@ -3042,10 +3321,12 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		}
 		resetHold();
 		displayed = void 0;
+		if (session && autoFavoriteInFlight.get(session.gallery.id) !== session.metaController) session.metaController.abort();
 		session = void 0;
 		clearPage();
 		hover?.abort();
 		target = targetId = null;
+		lastEventTarget = null;
 		stage.replaceChildren();
 		meta.replaceChildren();
 		pinned = false;
@@ -3101,8 +3382,15 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			if (background) badge.style.background = background;
 			if (label) badge.setAttribute("aria-label", label);
 			meta.append(badge);
+			return badge;
 		}
-		for (const badge of data?.badges ?? []) add(i18n.t(badge.text), badge.background);
+		const beforeBadges = (data?.badges ?? []).filter((badge) => badge.position !== "after");
+		const afterBadges = (data?.badges ?? []).filter((badge) => badge.position === "after");
+		for (const badge of beforeBadges) add(i18n.t(badge.text), badge.background);
+		if (longImage) {
+			const badge = add(i18n.t("longImage"), "rgb(14, 116, 144)");
+			badge.dataset.longImageBadge = "true";
+		}
 		const currentSettings = options.settings();
 		if (data?.favorite && currentSettings.showFavoriteCount) {
 			const favorite = data.favorite;
@@ -3115,7 +3403,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			const background = favorite.background ?? getFavoriteBadgeColor(favorite.count, currentSettings.favoriteColorTiers);
 			if (adapter.toggleFavorite && session) {
 				const current = session;
-				const pending = current.favoritePending;
+				const pending = current.favoritePending || autoFavoriteInFlight.has(current.gallery.id);
 				const control = doc.createElement("button");
 				control.type = "button";
 				control.className = "preview-badge preview-favorite";
@@ -3149,9 +3437,18 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				meta.append(badge);
 			}
 		}
+		for (const badge of afterBadges) add(i18n.t(badge.text), badge.background);
+	}
+	function setFavorite(current, favorite) {
+		const previous = current.meta?.favorite?.favorited;
+		if (previous !== void 0 && previous !== favorite.favorited) current.favoriteAnim = favorite.favorited ? "like" : "unlike";
+		current.meta = {
+			...current.meta,
+			favorite
+		};
 	}
 	async function toggleFavorite(current, favorite) {
-		if (current.favoritePending || !adapter.toggleFavorite || session !== current || current.signal.aborted) return;
+		if (current.favoritePending || autoFavoriteInFlight.has(current.gallery.id) || !adapter.toggleFavorite || session !== current || current.signal.aborted) return;
 		current.favoritePending = true;
 		updateMeta();
 		try {
@@ -3161,68 +3458,31 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				favorite,
 				signal: current.signal
 			});
-			if (next) {
-				current.favorite = next;
-				if (session === current && !current.signal.aborted && current.meta) {
-					const prevFavorited = current.meta.favorite?.favorited ?? favorite.favorited;
-					if (next.favorited !== prevFavorited) current.favoriteAnim = next.favorited ? "like" : "unlike";
-					current.meta = {
-						...current.meta,
-						favorite: next
-					};
-				}
-			}
+			if (next && session === current) setFavorite(current, next);
 		} catch {} finally {
 			current.favoritePending = false;
 			if (session === current) updateMeta();
 		}
 	}
 	async function triggerAutoFavorite(current) {
-		const galleryId = current.gallery.id;
-		if (!options.settings().autoFavoriteOnDownload || !adapter.toggleFavorite || current.favoritePending || autoFavoriteInFlight.has(galleryId)) return;
-		let favorite = current.meta?.favorite ?? current.favorite;
-		if (!favorite && current.metaPromise) {
-			const loaded = await current.metaPromise;
-			favorite = current.meta?.favorite ?? current.favorite ?? loaded?.favorite;
-		}
-		if (!favorite || favorite.favorited || current.favoritePending || autoFavoriteInFlight.has(galleryId) || session !== current || current.signal.aborted) return;
-		autoFavoriteInFlight.add(galleryId);
-		current.favoritePending = true;
+		const { gallery, metaController } = current;
+		if (!options.settings().autoFavoriteOnDownload || !adapter.toggleFavorite || current.favoritePending || current.meta?.favorite?.favorited || autoFavoriteInFlight.has(gallery.id)) return;
+		autoFavoriteInFlight.set(gallery.id, metaController);
 		updateMeta();
-		const request = new AbortController();
 		try {
+			if (!current.meta?.favorite) await current.metaPromise;
+			const favorite = current.meta?.favorite;
+			if (!favorite || favorite.favorited) return;
 			const next = await adapter.toggleFavorite({
-				gallery: current.gallery,
-				context: current.gallery.context,
+				gallery,
+				context: gallery.context,
 				favorite,
-				signal: request.signal
+				signal: metaController.signal
 			});
-			if (next) {
-				current.favorite = next;
-				if (session === current && !current.signal.aborted && current.meta) {
-					const prevFavorited = current.meta.favorite?.favorited ?? favorite.favorited;
-					if (next.favorited !== prevFavorited) current.favoriteAnim = next.favorited ? "like" : "unlike";
-					current.meta = {
-						...current.meta,
-						favorite: next
-					};
-				} else if (session && session.gallery.id === galleryId && !session.signal.aborted) {
-					const prevFavorited = session.meta?.favorite?.favorited ?? session.favorite?.favorited;
-					session.favorite = next;
-					if (session.meta) {
-						if (prevFavorited !== void 0 && next.favorited !== prevFavorited) session.favoriteAnim = next.favorited ? "like" : "unlike";
-						session.meta = {
-							...session.meta,
-							favorite: next
-						};
-						updateMeta();
-					}
-				}
-			}
+			if (next && session?.gallery.id === gallery.id) setFavorite(session, next);
 		} catch {} finally {
-			autoFavoriteInFlight.delete(galleryId);
-			current.favoritePending = false;
-			if (session === current) updateMeta();
+			autoFavoriteInFlight.delete(gallery.id);
+			if (session?.gallery.id === gallery.id) updateMeta();
 		}
 	}
 	function load(item, current) {
@@ -3382,6 +3642,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				panel.hidden = false;
 				position();
 				gallery = await maybeGallery;
+				if (target !== candidate || session) return;
 			} else gallery = maybeGallery;
 			if (current.signal.aborted) return;
 			if (!candidate.isConnected) {
@@ -3398,43 +3659,41 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				gallery,
 				requestedIndex: index,
 				signal: current.signal,
+				metaController: new AbortController(),
 				pending: /* @__PURE__ */ new Map(),
 				favoritePending: false
 			};
 			session = opened;
 			adapter.subscribeFavorite?.(gallery.context, current.signal, (favorite) => {
 				if (current.signal.aborted || session !== opened) return;
-				const prevFavorited = opened.meta?.favorite?.favorited;
-				opened.favorite = favorite;
-				if (!opened.meta) return;
-				if (prevFavorited !== void 0 && favorite.favorited !== prevFavorited) opened.favoriteAnim = favorite.favorited ? "like" : "unlike";
-				opened.meta = {
-					...opened.meta,
-					favorite
-				};
+				setFavorite(opened, favorite);
 				updateMeta();
 			});
 			panel.hidden = false;
 			position();
 			showPage();
-			opened.metaPromise = Promise.resolve().then(() => adapter.loadMeta?.(candidate, gallery.id, current.signal, gallery.context)).then((data) => {
+			opened.metaPromise = Promise.resolve().then(() => adapter.loadMeta?.(candidate, gallery.id, opened.metaController.signal, gallery.context)).then((data) => {
+				opened.meta = opened.meta?.favorite ? {
+					...data,
+					favorite: opened.meta.favorite
+				} : data;
 				if (!current.signal.aborted && session === opened) {
-					opened.meta = data && opened.favorite ? {
-						...data,
-						favorite: opened.favorite
-					} : data;
 					updateMeta();
 					if (page && !page.signal.aborted) tryCustomMedia(opened, page.signal);
 				}
-				return data;
-			}).catch(() => null);
+			}).catch(() => void 0);
 		} catch {
-			if (!current.signal.aborted) dismiss();
+			if (!current.signal.aborted && target === candidate) dismiss();
 		}
 	}
 	function changeTarget(candidate) {
 		const id = candidate ? adapter.getTargetId(candidate) : null;
 		if (candidate === target && id === targetId) return;
+		if (candidate && id !== null && id === targetId && target && (!target.isConnected || candidate.parentElement !== null && candidate.parentElement === target.parentElement)) {
+			target = candidate;
+			if (!session && !panel.hidden && hover) open(candidate, hover);
+			return;
+		}
 		dismiss();
 		if (!candidate || id === null) return;
 		target = candidate;
@@ -3442,7 +3701,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		const current = hover = new AbortController();
 		adapter.onHoverTarget?.(candidate);
 		hoverTimer = win.setTimeout(() => {
-			open(candidate, current);
+			if (target) open(target, current);
 		}, options.settings().hoverDelay);
 	}
 	function setModifier(held) {
@@ -3481,6 +3740,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			url,
 			filename: item.filename ?? sources.find((source) => source.url === url)?.filename ?? new URL(url).pathname.split("/").pop(),
 			recordLink: item.recordLink,
+			...item.resolveDirectory ? { resolveDirectory: item.resolveDirectory } : {},
 			...alternates.length ? { alternates } : {}
 		};
 		win.clearTimeout(noticeTimer);
@@ -3537,7 +3797,13 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		if (pinned || modifier) return;
 		originX = pointerX;
 		originY = pointerY;
-		if (!event.composedPath().includes(panel)) changeTarget(adapter.findTarget(resolveEventTarget(event)));
+		if (!event.composedPath().includes(panel)) {
+			const resolved = resolveEventTarget(event);
+			if (resolved !== lastEventTarget || target !== null && (!target.isConnected || adapter.getTargetId(target) !== targetId)) {
+				changeTarget(adapter.findTarget(resolved));
+				lastEventTarget = resolved;
+			}
+		}
 		if (!panel.hidden) schedulePosition();
 	}, true);
 	doc.addEventListener("pointerout", (event) => {
@@ -3630,7 +3896,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	win.addEventListener("resize", () => {
 		viewportWidth = doc.documentElement.clientWidth;
 		viewportHeight = doc.documentElement.clientHeight;
-		if (!panel.hidden) position();
+		if (!panel.hidden) schedulePosition();
 	});
 	win.addEventListener("blur", () => {
 		resetHold();
@@ -3804,13 +4070,16 @@ function parseField(field, value, isUnlimited) {
 		ok: false,
 		error: "errOption"
 	};
-	if (field.kind === "text") return typeof value === "string" ? {
-		ok: true,
-		value
-	} : {
-		ok: false,
-		error: "errRequired"
-	};
+	if (field.kind === "text") {
+		if (typeof value !== "string") return {
+			ok: false,
+			error: "errRequired"
+		};
+		return field.parse ? field.parse(value) : {
+			ok: true,
+			value
+		};
+	}
 	if (field.kind === "select") {
 		const match = field.options.find((option) => option.value === value);
 		return match ? {
@@ -3902,13 +4171,23 @@ function composeSettingsSchema(fields, crossValidate, isUnlimited) {
 				return [field.key, parsedValue.ok ? parsedValue.value : field.defaultValue];
 			})));
 		},
-		validate(input) {
+		validate(input, previous) {
 			const parsedValues = {};
 			let errors = {};
 			for (const field of fields) {
 				const parsedValue = parseField(field, input[field.key], isUnlimited);
-				if (!parsedValue.ok) errors[field.key] = parsedValue.error;
-				else parsedValues[field.key] = parsedValue.value;
+				if (!parsedValue.ok) {
+					errors[field.key] = parsedValue.error;
+					continue;
+				}
+				if (field.kind === "boolean" && field.beforeEnable && parsedValue.value === true && previous?.[field.key] !== true) {
+					const guardError = field.beforeEnable();
+					if (guardError) {
+						errors[field.key] = guardError;
+						continue;
+					}
+				}
+				parsedValues[field.key] = parsedValue.value;
 			}
 			const values = parsedValues;
 			if (!Object.keys(errors).length && crossValidate) errors = crossValidate(values);
@@ -3981,10 +4260,11 @@ function createSettingsStore(namespace, schema) {
 			save() {
 				const patch = new Map(edits);
 				return navigator.locks.request(changed, () => {
+					const storedSnapshot = read();
 					const result = schema.validate({
-						...read(),
+						...storedSnapshot,
 						...Object.fromEntries(patch)
-					});
+					}, storedSnapshot);
 					if (!result.ok) return result;
 					if (patch.size) {
 						const stored = Object.fromEntries(Array.from(patch.keys(), (key) => [prefix + key, at(result.values, key)]));
@@ -4139,6 +4419,11 @@ function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit)
 			overflowColor: state.overflowColor
 		});
 	}
+	const emitColor = rafThrottle(emit, doc.defaultView, { leading: true });
+	function emitImmediate() {
+		emitColor.cancel();
+		emit();
+	}
 	function updateRowTranslations() {
 		const pickerLabel = i18n.t("favoriteColorPicker");
 		const thresholdLabel = i18n.t("favoriteColorThreshold");
@@ -4172,7 +4457,7 @@ function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit)
 		colorInput.setAttribute("aria-label", i18n.t("favoriteColorPicker"));
 		colorInput.addEventListener("input", () => {
 			tier.color = colorInput.value.toLowerCase();
-			emit();
+			emitColor();
 		});
 		const op = doc.createElement("span");
 		op.className = "pp-color-tier-op";
@@ -4186,7 +4471,7 @@ function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit)
 		maxInput.setAttribute("aria-label", i18n.t("favoriteColorThreshold"));
 		maxInput.addEventListener("input", () => {
 			tier.max = maxInput.value;
-			emit();
+			emitImmediate();
 		});
 		const removeButton = doc.createElement("button");
 		removeButton.type = "button";
@@ -4199,7 +4484,7 @@ function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit)
 			const index = state.tiers.indexOf(tier);
 			if (index !== -1) state.tiers.splice(index, 1);
 			tierRow.remove();
-			emit();
+			emitImmediate();
 		});
 		tierRow.append(colorInput, op, maxInput);
 		if (field.unit) {
@@ -4214,7 +4499,7 @@ function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit)
 	}
 	overflowColorInput.addEventListener("input", () => {
 		state.overflowColor = overflowColorInput.value.toLowerCase();
-		emit();
+		emitColor();
 	});
 	addButton.addEventListener("click", () => {
 		const last = state.tiers[state.tiers.length - 1];
@@ -4225,12 +4510,13 @@ function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit)
 		};
 		state.tiers.push(tier);
 		appendTierRow(tier, true);
-		emit();
+		emitImmediate();
 	});
 	registerTranslation(updateRowTranslations);
 	return {
 		element: container,
 		write(value) {
+			emitColor.cancel();
 			state = normalizeDraftColorTiers(value, field.defaultValue);
 			list.replaceChildren();
 			for (const tier of state.tiers) appendTierRow(tier);
@@ -4366,7 +4652,23 @@ function renderSettingFieldRow({ doc, root, field, i18n, translate, registerTran
 	if (field.kind !== "color-tiers") {
 		const scalarInput = input;
 		const onChange = () => {
-			getSession()?.set(field.key, readControlValue(field, scalarInput, i18n));
+			const nextValue = readControlValue(field, scalarInput, i18n);
+			if (field.kind === "boolean" && nextValue === true && field.beforeEnable) {
+				const guardError = field.beforeEnable();
+				if (guardError) {
+					writeControlValue(field, scalarInput, false);
+					getSession()?.set(field.key, false);
+					entry.errorCode = guardError;
+					error.textContent = formatFieldError(field, guardError, i18n);
+					error.hidden = false;
+					input.setAttribute("aria-invalid", "true");
+					input.setAttribute("aria-describedby", baseDescribedBy ? baseDescribedBy + " " + error.id : error.id);
+					onClearStatus();
+					syncRowState();
+					return;
+				}
+			}
+			getSession()?.set(field.key, nextValue);
 			clearError();
 			onClearStatus();
 			syncRowState();
@@ -5210,12 +5512,12 @@ function collectStatuses(payload) {
 }
 
 // src/dom.ts
-const pictureImageSelector = "img.woo-picture-img, img[class*='_focusImg_'], img[class*='_customPoster_']";
+const pictureImageSelector = "img.woo-picture-img, img[class*='_focusImg_'], img[class*='_customPoster_'], .media-piclist img, .media-pic img";
 const pictureTargetSelector = `${pictureImageSelector}, video[poster]`;
-const pictureContainerSelector = ".woo-picture-main";
+const pictureContainerSelector = ".woo-picture-main, .media-piclist li, .media-pic";
 const postSelector = "article, [action-type='feed_list_item'], .vue-feed-item";
-const retweetSelector = ".retweet, [class*='_retweet_']";
-const commentSelector = ".item1 .con1";
+const retweetSelector = ".retweet, [class*='_retweet_'], .card-comment";
+const commentSelector = ".item1 .con1, .card-review";
 function readImageUrl(image) {
 	const url = normalizeImageUrl(image.currentSrc || image.src);
 	return url ? toLargeImageUrl(url) : void 0;
@@ -5235,7 +5537,7 @@ function isPictureTarget(element) {
 	return element instanceof HTMLVideoElement && isAnimatedVideo(element) && readTargetUrl(element) !== void 0;
 }
 function isVideoCover(container) {
-	return Boolean(container.querySelector("[class*=\"_videotime_\"], [class*=\"_videobox_\"], [class*=\"woo-picture-video\"], .woo-font--play"));
+	return Boolean(container.querySelector("[class*=\"_videotime_\"], [class*=\"_videobox_\"], [class*=\"woo-picture-video\"], .woo-font--play, .media-video, .wbpv-poster, .icon-play"));
 }
 function findPictureTarget(eventTarget) {
 	if (!(eventTarget instanceof Element)) return;
@@ -5248,6 +5550,13 @@ function findPictureTarget(eventTarget) {
 function readStatusAttribute$1(holder) {
 	const attribute = holder?.getAttribute("mid") ?? holder?.getAttribute("data-mid");
 	return attribute && /^[A-Za-z0-9]+$/.test(attribute) ? attribute : void 0;
+}
+function readActionDataMid(scope) {
+	for (const node of scope.querySelectorAll("[action-data]")) {
+		const data = node.getAttribute("action-data") ?? "";
+		const match = /(?:^|&)mid=([A-Za-z0-9]+)(?:&|$)/.exec(data);
+		if (match?.[1]) return match[1];
+	}
 }
 function readStatusLink(scope, direct) {
 	const candidates = [direct ?? null, ...scope.querySelectorAll("a[href]")];
@@ -5269,12 +5578,12 @@ function findStatusKey(element) {
 	}
 	const directLink = element.closest("a[href]");
 	if (retweet) {
-		const retweetKey = readStatusLink(retweet, directLink);
+		const retweetKey = readStatusLink(retweet, directLink) ?? readActionDataMid(retweet);
 		if (retweetKey) return retweetKey;
 	}
 	const fallbackAttribute = readStatusAttribute$1(holder);
 	if (fallbackAttribute) return fallbackAttribute;
-	return readStatusLink(element.closest("article") ?? element.closest(pictureContainerSelector) ?? element, directLink);
+	return readStatusLink(findPostScope(element) ?? element.closest(pictureContainerSelector) ?? element, directLink);
 }
 function findPostScope(element) {
 	return element.closest(postSelector);
@@ -5289,8 +5598,8 @@ function findAlbumScope(element) {
 function findAlbumUid(pathname = typeof location === "undefined" ? "" : location.pathname) {
 	return /^\/(?:u\/)?(\d+)(?:\/|$)/.exec(pathname)?.[1];
 }
-function hasFeedSurface(scope = document) {
-	return Boolean(scope.querySelector("[class*=\"_album_\"]") ?? scope.querySelector(postSelector));
+function findFeedSurface(scope = document) {
+	return scope.querySelector("[class*=\"_album_\"]") ?? scope.querySelector(postSelector) ?? scope.querySelector(".media-piclist");
 }
 function findGalleryScope(image, album) {
 	if (album) return document;
@@ -5299,7 +5608,14 @@ function findGalleryScope(image, album) {
 function collectPostImages(image, album) {
 	if (album) return [image];
 	const scope = findGalleryScope(image, album);
+	const comment = findCommentScope(image);
+	const inRetweet = Boolean(findRetweetScope(image));
 	return Array.from(scope.querySelectorAll(pictureTargetSelector)).filter((candidate) => {
+		if (findCommentScope(candidate) !== comment) return false;
+		if (!inRetweet) {
+			const nestedRetweet = findRetweetScope(candidate);
+			if (nestedRetweet && nestedRetweet !== scope && scope.contains(nestedRetweet)) return false;
+		}
 		const container = candidate.closest(pictureContainerSelector);
 		return !container || !isVideoCover(container) && isPictureTarget(candidate);
 	}).filter((candidate) => isPictureTarget(candidate));
@@ -5379,7 +5695,7 @@ const messages = {
 
 // src/native-dock.ts
 const legacyPanelSelector = ".woo-panel-main[node-type=\"scrollToTop\"], #pl_common_scrollToTop .woo-panel-main, .m-gotop.woo-panel-main";
-const backTopSelector = ".woo-panel-main[class*=\"_backTop_\"], .woo-panel-main[class*=\"_backtop_\"], .woo-panel-main[class*=\"_backTop\"]";
+const backTopSelector = ".woo-panel-main[class*=\"_backTop_\"], .woo-panel-main[class*=\"_backtop_\"], .woo-panel-main[class*=\"_backTop\"], #pl_common_scrollToTop .m-gotop, .m-gotop";
 /** 复用微博原生浮动项的尺寸、配色和 woo-font 图标。 */
 const nativeDockStyle = `
   .dock { gap: 6px; }
@@ -5416,32 +5732,80 @@ function findLegacyAnchor(panel) {
 function mountNativeDock(dock, doc = document) {
 	const view = doc.defaultView ?? window;
 	let frame;
+	let cachedLegacyPanel = null;
+	let cachedBackTop = null;
+	let observedBackTop = null;
+	let backTopObserver;
+	const applied = {
+		position: "",
+		left: "",
+		right: "",
+		bottom: "",
+		zIndex: "",
+		visibility: ""
+	};
+	const setStyle = (key, value) => {
+		if (applied[key] === value) return;
+		applied[key] = value;
+		dock.style[key] = value;
+	};
+	const watchBackTop = (element) => {
+		if (element === observedBackTop) return;
+		backTopObserver?.disconnect();
+		backTopObserver = void 0;
+		observedBackTop = element;
+		if (!element) return;
+		backTopObserver = new MutationObserver(schedule);
+		backTopObserver.observe(element, {
+			attributes: true,
+			attributeFilter: [
+				"class",
+				"style",
+				"hidden"
+			]
+		});
+	};
 	const sync = () => {
-		const legacyPanel = doc.querySelector(legacyPanelSelector);
+		const legacyPanel = cachedLegacyPanel?.isConnected ? cachedLegacyPanel : doc.querySelector(legacyPanelSelector);
+		cachedLegacyPanel = legacyPanel;
 		const legacyAnchor = legacyPanel ? findLegacyAnchor(legacyPanel) : null;
 		if (legacyPanel && legacyAnchor) {
-			dock.style.position = "relative";
-			dock.style.left = "";
-			dock.style.bottom = "";
-			dock.style.zIndex = "";
-			dock.style.visibility = "visible";
+			watchBackTop(null);
+			cachedBackTop = null;
+			setStyle("position", "relative");
+			setStyle("left", "");
+			setStyle("right", "");
+			setStyle("bottom", "");
+			setStyle("zIndex", "");
+			setStyle("visibility", "visible");
 			if (dock.parentElement !== legacyPanel || dock.nextElementSibling !== legacyAnchor) legacyPanel.insertBefore(dock, legacyAnchor);
 			return;
 		}
-		const backTop = doc.querySelector(backTopSelector);
+		const backTop = cachedBackTop?.isConnected ? cachedBackTop : doc.querySelector(backTopSelector);
+		cachedBackTop = backTop;
+		watchBackTop(backTop);
 		if (!backTop) {
-			dock.style.visibility = "hidden";
+			setStyle("visibility", "hidden");
 			return;
 		}
 		if (dock.parentElement !== doc.body) doc.body.append(dock);
 		const rect = backTop.getBoundingClientRect();
 		const style = view.getComputedStyle(backTop);
-		dock.style.position = "fixed";
-		dock.style.zIndex = "99";
 		const dockWidth = dock.offsetWidth || 40;
-		dock.style.left = `${rect.left + rect.width / 2 - dockWidth / 2}px`;
-		dock.style.bottom = `${Math.max(0, view.innerHeight - rect.top + 6)}px`;
-		dock.style.visibility = rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden" ? "visible" : "hidden";
+		const backTopVisible = rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden";
+		setStyle("position", "fixed");
+		setStyle("zIndex", "99");
+		if (backTopVisible) {
+			setStyle("right", "");
+			setStyle("left", `${rect.left + rect.width / 2 - dockWidth / 2}px`);
+			setStyle("bottom", `${Math.max(0, view.innerHeight - rect.top + 6)}px`);
+			setStyle("visibility", "visible");
+		} else if (backTop.matches(".m-gotop")) {
+			setStyle("left", "");
+			setStyle("right", "20px");
+			setStyle("bottom", "72px");
+			setStyle("visibility", "visible");
+		} else setStyle("visibility", "hidden");
 	};
 	const schedule = () => {
 		if (frame !== void 0) return;
@@ -5452,29 +5816,27 @@ function mountNativeDock(dock, doc = document) {
 	};
 	const observer = new MutationObserver((records) => {
 		if (records.every((record) => record.target === dock || dock.contains(record.target))) return;
+		if (cachedLegacyPanel?.isConnected && dock.parentElement === cachedLegacyPanel || observedBackTop?.isConnected) return;
 		schedule();
 	});
 	observer.observe(doc.body, {
 		childList: true,
-		subtree: true,
-		attributes: true,
-		attributeFilter: [
-			"class",
-			"style",
-			"hidden"
-		]
+		subtree: true
 	});
+	const scheduleScroll = throttle(schedule, 180, view);
 	const stopUrlChange = onUrlChange(schedule, view);
-	view.addEventListener("scroll", schedule, { passive: true });
+	view.addEventListener("scroll", scheduleScroll, { passive: true });
 	view.addEventListener("resize", schedule);
 	sync();
 	return {
 		sync,
 		disconnect() {
 			observer.disconnect();
+			backTopObserver?.disconnect();
 			stopUrlChange();
-			view.removeEventListener("scroll", schedule);
+			view.removeEventListener("scroll", scheduleScroll);
 			view.removeEventListener("resize", schedule);
+			scheduleScroll.cancel();
 			if (frame !== void 0) view.cancelAnimationFrame(frame);
 		}
 	};
@@ -5485,8 +5847,39 @@ const subscribersByPage = /* @__PURE__ */ new WeakMap();
 function jsonType(contentType) {
 	return /[/+]json$/i.test(contentType?.split(";")[0].trim() ?? "");
 }
+function parseJsonText(text, isJsonContentType) {
+	const trimmed = text.trimStart();
+	if (!isJsonContentType && !trimmed.startsWith("{") && !trimmed.startsWith("[")) return;
+	return JSON.parse(text);
+}
+function requestFields(body) {
+	if (typeof body === "string") {
+		if (body.trimStart().startsWith("{")) return JSON.parse(body);
+		return Object.fromEntries(new URLSearchParams(body));
+	}
+	if (body && "get" in body && "forEach" in body) {
+		const fields = Object.create(null);
+		body.forEach((value, key) => {
+			fields[key] = value;
+		});
+		return fields;
+	}
+	return {};
+}
+function matchingBody(subscribers, body) {
+	let fields;
+	return subscribers.filter(({ matchesBody }) => {
+		try {
+			if (!matchesBody) return true;
+			fields ??= requestFields(body);
+			return matchesBody(fields);
+		} catch {
+			return false;
+		}
+	});
+}
 function matching(subscribers, url) {
-	return Array.from(subscribers).filter(({ matches }) => {
+	return subscribers.filter(({ matches }) => {
 		try {
 			return matches(url);
 		} catch {
@@ -5500,44 +5893,62 @@ async function dispatch(subscribers, data, url) {
 function install(page, subscribers) {
 	const fetch = page.fetch;
 	page.fetch = function(...args) {
+		let listeners = Array.from(subscribers);
+		const [input, init] = args;
+		const request = input && typeof input === "object" && "url" in input ? input : void 0;
+		const requestUrl = request?.url ?? String(input);
+		let body;
+		try {
+			if (init?.body == null && request?.body && listeners.some((s) => s.matchesBody && s.matches(requestUrl))) {
+				const copy = request.clone();
+				body = (copy.headers.get("content-type")?.startsWith("multipart/form-data") ? copy.formData() : copy.text()).catch(() => void 0);
+			}
+		} catch {}
+		if (!body) listeners = matchingBody(listeners, init?.body);
 		const result = Reflect.apply(fetch, this, args);
 		result.then(async (response) => {
-			if (!jsonType(response.headers.get("content-type"))) return;
-			const input = args[0];
-			const url = response.url || (typeof input === "object" && "url" in input ? input.url : String(input));
-			const receivers = matching(subscribers, url);
-			if (receivers.length) await dispatch(receivers, await response.clone().json(), url);
+			const url = response.url || requestUrl;
+			const receivers = matching(listeners, url);
+			if (!receivers.length) return;
+			const clone = response.clone();
+			const targets = body ? matchingBody(receivers, await body) : receivers;
+			if (!targets.length) return;
+			const parsed = jsonType(response.headers.get("content-type")) ? await clone.json() : parseJsonText(await clone.text(), false);
+			if (parsed !== void 0) await dispatch(targets, parsed, url);
 		}).catch(() => {});
 		return result;
 	};
 	const prototype = page.XMLHttpRequest.prototype;
 	const send = prototype.send;
-	const observed = /* @__PURE__ */ new WeakSet();
+	const observed = /* @__PURE__ */ new WeakMap();
 	prototype.send = function(body) {
-		if (!observed.has(this)) {
-			this.addEventListener("load", () => {
-				try {
-					const url = this.responseURL;
-					if (!jsonType(this.getResponseHeader("content-type"))) return;
-					const receivers = matching(subscribers, url);
-					if (!receivers.length) return;
-					const kind = this.responseType;
-					const response = kind === "" || kind === "text" ? this.responseText : this.response;
-					Promise.resolve().then(async () => {
-						if (kind === "json") await dispatch(receivers, structuredClone(response), url);
-						else {
-							const text = response instanceof Blob ? await response.text() : response instanceof ArrayBuffer ? new TextDecoder().decode(response) : response;
-							if (typeof text === "string") await dispatch(receivers, JSON.parse(text), url);
+		if (!observed.has(this)) this.addEventListener("load", () => {
+			try {
+				const url = this.responseURL;
+				const receivers = matching(observed.get(this) ?? [], url);
+				observed.set(this, []);
+				if (!receivers.length) return;
+				const isJson = jsonType(this.getResponseHeader("content-type"));
+				const kind = this.responseType;
+				const response = kind === "" || kind === "text" ? this.responseText : this.response;
+				Promise.resolve().then(async () => {
+					if (kind === "json") {
+						if (response !== null && response !== void 0) await dispatch(receivers, structuredClone(response), url);
+					} else {
+						const text = response instanceof Blob ? await response.text() : response instanceof ArrayBuffer ? new TextDecoder().decode(response) : response;
+						if (typeof text === "string") {
+							const parsed = parseJsonText(text, isJson);
+							if (parsed !== void 0) await dispatch(receivers, parsed, url);
 						}
-					}).catch(() => {});
-				} catch {}
-			});
-			observed.add(this);
-		}
+					}
+				}).catch(() => {});
+			} catch {}
+		});
+		observed.set(this, matchingBody(Array.from(subscribers), body));
 		return send.call(this, body);
 	};
 }
-function interceptNetwork(page, matches, consume) {
+function interceptNetwork(page, matches, consume, matchesBody) {
 	let subscribers = subscribersByPage.get(page);
 	if (!subscribers) {
 		subscribers = /* @__PURE__ */ new Set();
@@ -5546,7 +5957,8 @@ function interceptNetwork(page, matches, consume) {
 	}
 	const subscription = {
 		matches,
-		consume
+		consume,
+		matchesBody
 	};
 	subscribers.add(subscription);
 	return () => {
@@ -5653,7 +6065,7 @@ async function clickNativeFavoriteButton(options) {
 				observer = void 0;
 			}
 		}
-		const unsubscribe = interceptNetwork(page, matchesUrl, (payload, url) => {
+		const onResponse = (payload, url) => {
 			if (settled) return;
 			let result;
 			try {
@@ -5678,7 +6090,8 @@ async function clickNativeFavoriteButton(options) {
 				checkDomState();
 				if (!settled) finishResolve(result);
 			}, settleDelayMs);
-		});
+		};
+		const unsubscribe = interceptNetwork(page, matchesUrl, onResponse, options.matchesBody);
 		const timeoutTimer = setTimeout(() => {
 			finishReject(/* @__PURE__ */ new Error(`${label} timed out.`));
 		}, timeoutMs);
@@ -5696,10 +6109,38 @@ async function clickNativeFavoriteButton(options) {
 	});
 }
 
-// src/likes.ts
-const weiboHosts = /* @__PURE__ */ new Set(["weibo.com", "www.weibo.com"]);
-const defaultLikeTimeoutMs = 8e3;
-function csrfToken() {
+// src/ajax.ts
+const weiboMainHosts = /* @__PURE__ */ new Set(["weibo.com", "www.weibo.com"]);
+const weiboMainOrigin = "https://weibo.com";
+let cachedWeiboCsrfToken;
+function isMainWeiboHost(hostname) {
+	return Boolean(hostname && weiboMainHosts.has(hostname.toLowerCase()));
+}
+function isWeiboSearchHost(hostname) {
+	return Boolean(hostname && hostname.toLowerCase() === "s.weibo.com");
+}
+function isMainWeiboOrigin(loc) {
+	if (!loc) return true;
+	let hostname = loc.hostname;
+	if (!hostname && loc.origin) try {
+		hostname = new URL(loc.origin).hostname;
+	} catch {
+		hostname = "";
+	}
+	return !hostname || isMainWeiboHost(hostname);
+}
+function extractCsrfFromHeaders(headers) {
+	if (!headers) return;
+	const match = /(?:^|\r?\n)set-cookie:\s*[^;\r\n]*\bXSRF-TOKEN=([^;\r\n]+)/i.exec(headers);
+	if (!match?.[1]) return;
+	try {
+		return decodeURIComponent(match[1].trim());
+	} catch {
+		return match[1].trim();
+	}
+}
+function readCookieCsrfToken() {
+	if (typeof document === "undefined") return;
 	const raw = document.cookie.split(";").map((entry) => entry.trim()).find((entry) => entry.startsWith("XSRF-TOKEN="))?.slice(11);
 	if (!raw) return;
 	try {
@@ -5708,14 +6149,103 @@ function csrfToken() {
 		return raw;
 	}
 }
+function requestViaGm(url, options) {
+	const { method = "GET", headers, body, errorPrefix, signal } = options;
+	if (signal?.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+	if (typeof GM_xmlhttpRequest !== "function") return Promise.reject(/* @__PURE__ */ new Error("GM_xmlhttpRequest is unavailable."));
+	return new Promise((resolve, reject) => {
+		let settled = false;
+		const finish = (fn) => {
+			if (settled) return;
+			settled = true;
+			signal?.removeEventListener("abort", onAbort);
+			fn();
+		};
+		const onAbort = () => {
+			handle.abort();
+			finish(() => reject(new DOMException("Aborted", "AbortError")));
+		};
+		const handle = GM_xmlhttpRequest({
+			method,
+			url,
+			anonymous: false,
+			headers: {
+				Referer: `${weiboMainOrigin}/`,
+				...method === "POST" ? { Origin: weiboMainOrigin } : {},
+				...headers
+			},
+			...body !== void 0 ? { data: body } : {},
+			onload: (event) => {
+				const headerToken = extractCsrfFromHeaders(event.responseHeaders);
+				if (headerToken) cachedWeiboCsrfToken = headerToken;
+				finish(() => {
+					if (event.status < 200 || event.status >= 300) {
+						reject(/* @__PURE__ */ new Error(errorPrefix ? `${errorPrefix} failed with HTTP ${event.status}` : `HTTP ${event.status}`));
+						return;
+					}
+					try {
+						resolve(JSON.parse(event.responseText));
+					} catch {
+						reject(/* @__PURE__ */ new Error(errorPrefix ? `${errorPrefix} returned an unreadable response.` : "Unreadable JSON response"));
+					}
+				});
+			},
+			onerror: () => finish(() => reject(/* @__PURE__ */ new Error("Network error"))),
+			onabort: () => finish(() => reject(new DOMException("Aborted", "AbortError"))),
+			ontimeout: () => finish(() => reject(/* @__PURE__ */ new Error("Request timed out")))
+		});
+		if (!settled) signal?.addEventListener("abort", onAbort, { once: true });
+	});
+}
+async function ensureWeiboCsrfToken(signal, statusId) {
+	const cookieToken = readCookieCsrfToken();
+	if (cookieToken) return cookieToken;
+	if (isMainWeiboOrigin((typeof unsafeWindow === "undefined" ? globalThis : unsafeWindow).location ?? (typeof location === "undefined" ? void 0 : location))) throw new Error("Weibo likes require a signed-in session.");
+	if (cachedWeiboCsrfToken) return cachedWeiboCsrfToken;
+	if (statusId && typeof GM_xmlhttpRequest === "function") try {
+		await requestViaGm(`${weiboMainOrigin}/ajax/statuses/show?id=${encodeURIComponent(statusId)}&locale=zh-CN`, {
+			path: "",
+			signal,
+			headers: {
+				Accept: "application/json, text/plain, */*",
+				"X-Requested-With": "XMLHttpRequest"
+			}
+		});
+	} catch {}
+	if (cachedWeiboCsrfToken) return cachedWeiboCsrfToken;
+	throw new Error("Weibo likes require a signed-in session.");
+}
+async function requestWeiboAjaxJson(options) {
+	const page = typeof unsafeWindow === "undefined" ? globalThis : unsafeWindow;
+	const loc = page.location ?? (typeof location === "undefined" ? void 0 : location);
+	const { method = "GET", path, headers, body, errorPrefix, signal } = options;
+	if (!isMainWeiboOrigin(loc)) return requestViaGm(`${weiboMainOrigin}${path}`, options);
+	const origin = loc?.origin ?? weiboMainOrigin;
+	const response = await page.fetch.bind(page)(`${origin}${path}`, {
+		method,
+		credentials: "same-origin",
+		signal,
+		headers,
+		...body !== void 0 ? { body } : {}
+	});
+	if (!response.ok) throw new Error(errorPrefix ? `${errorPrefix} failed with HTTP ${response.status}` : `HTTP ${response.status}`);
+	try {
+		return await response.json();
+	} catch {
+		throw new Error(errorPrefix ? `${errorPrefix} returned an unreadable response.` : "Unreadable JSON response");
+	}
+}
+
+// src/likes.ts
+const defaultLikeTimeoutMs = 8e3;
 function requireCsrfToken() {
-	const token = csrfToken();
+	const token = readCookieCsrfToken();
 	if (!token) throw new Error("Weibo likes require a signed-in session.");
 	return token;
 }
 function assertLikePayload(payload, operation) {
 	const body = typeof payload === "object" && payload !== null && !Array.isArray(payload) ? payload : void 0;
-	if (body?.ok !== 1) {
+	if (body?.ok !== 1 && String(body?.code ?? "") !== "100000") {
 		const detail = typeof body?.msg === "string" && body.msg.trim() ? body.msg.trim() : typeof body?.message === "string" && body.message.trim() ? body.message.trim() : void 0;
 		throw new Error(detail ? `${operation} failed: ${detail}` : `${operation} did not confirm the update.`);
 	}
@@ -5723,7 +6253,13 @@ function assertLikePayload(payload, operation) {
 function isWeiboLikeMutationUrl(input, operation) {
 	try {
 		const url = new URL(input, location.origin);
-		return weiboHosts.has(url.hostname) && url.pathname === `/ajax/statuses/${operation}`;
+		if (isMainWeiboHost(url.hostname)) return url.pathname === `/ajax/statuses/${operation}`;
+		if (isWeiboSearchHost(url.hostname)) {
+			if (url.pathname === "/ajax/statuses/" + operation) return true;
+			if (/\/ajax_Mblog\/likeAdd(?:\/|$)/i.test(url.pathname)) return true;
+			return operation === "setLike" ? /\/(?:ajax_Mblog\/(?:like|addLike|setLike|attitude(?:Add)?|praise(?:Add)?)|aj\/v6\/like\/(?:add|objectlike)|ajax\/like\/(?:add|setLike|like))(?:\/|$)/i.test(url.pathname) : /\/(?:ajax_Mblog\/(?:like(?:Del|Cancel)?|delLike|cancelLike|unlike|attitude(?:Del|Cancel)?|praise(?:Del|Cancel)?)|aj\/v6\/like\/(?:del|cancel|objectlike)|ajax\/like\/(?:del|cancel|cancelLike|unlike))(?:\/|$)/i.test(url.pathname);
+		}
+		return false;
 	} catch {
 		return false;
 	}
@@ -5754,6 +6290,13 @@ function collectScopeStatusKeys(scope, excludeRetweet) {
 		const attr = readStatusAttribute(holder);
 		if (attr) keys.add(attr);
 	}
+	for (const node of scope.querySelectorAll("[action-data]")) {
+		if (isInsideComment(node, scope)) continue;
+		if (excludeRetweet && isInsideRetweet(node, scope)) continue;
+		const data = node.getAttribute("action-data") ?? "";
+		const match = /(?:^|&)mid=([A-Za-z0-9]+)(?:&|$)/.exec(data);
+		if (match?.[1]) keys.add(match[1]);
+	}
 	for (const link of scope.querySelectorAll("a[href]")) {
 		if (isInsideComment(link, scope)) continue;
 		if (excludeRetweet && isInsideRetweet(link, scope)) continue;
@@ -5773,7 +6316,7 @@ function normalizeExpectedKeys(statusKeys) {
 }
 function isNativeLikeButtonElement(button) {
 	if (button.tagName !== "BUTTON") return false;
-	return button.matches(".woo-like-main") || Boolean(button.querySelector(".woo-like-iconWrap"));
+	return button.matches(".woo-like-main, a[action-type=\"feed_list_like\"]") || Boolean(button.querySelector(".woo-like-iconWrap"));
 }
 function findWeiboLikeButtons(scope, excludeRetweet) {
 	const candidates = [];
@@ -5783,6 +6326,12 @@ function findWeiboLikeButtons(scope, excludeRetweet) {
 		if (excludeRetweet && isInsideRetweet(button, scope)) continue;
 		candidates.push(button);
 	}
+	if (candidates.length) return candidates;
+	for (const anchor of scope.querySelectorAll("a[action-type=\"feed_list_like\"]")) {
+		if (isInsideComment(anchor, scope)) continue;
+		if (excludeRetweet && isInsideRetweet(anchor, scope)) continue;
+		candidates.push(anchor);
+	}
 	return candidates;
 }
 const likedTokenRe = /(?:^|[_-])liked(?:$|[_-])/i;
@@ -5790,7 +6339,7 @@ const likedSvgHrefRe = /#?[^#]*liked\b/i;
 const unlikedTokenRe = /unliked/i;
 function hasLikedClassName(element) {
 	if (!element) return false;
-	if (element.matches(".woo-like-liked, .woo-like-an, .woo-font--liked")) return true;
+	if (element.matches(".woo-like-liked, .woo-like-an, .woo-font--liked, a[action-type=\"feed_list_like\"].cur")) return true;
 	const raw = element.getAttribute("class") ?? "";
 	for (const token of raw.split(/\s+/)) {
 		if (!token || unlikedTokenRe.test(token)) continue;
@@ -5852,8 +6401,9 @@ function hasLikedIndicator(button) {
 function readWeiboLikeButtonState(button) {
 	const pressed = button.getAttribute("aria-pressed");
 	const pressedState = pressed === "true" ? true : pressed === "false" ? false : void 0;
-	const title = (button.getAttribute("title") ?? "").trim();
-	const titleLiked = title === "取消赞" || title.toLowerCase() === "unlike";
+	const parentTitle = (button.parentElement?.getAttribute("title") ?? "").trim();
+	const title = (button.getAttribute("title") ?? "").trim() || parentTitle;
+	const titleLiked = title === "取消赞" || title.toLowerCase() === "unlike" || parentTitle === "取消赞" || parentTitle.toLowerCase() === "unlike";
 	const titleUnliked = title === "赞" || title.toLowerCase() === "like";
 	if (titleLiked || hasLikedIndicator(button)) {
 		if (pressedState === false) return void 0;
@@ -5891,7 +6441,7 @@ function resolveNativeLikeButton(target, statusKeys, expectedFavorited) {
 		readState: readWeiboLikeButtonState
 	});
 }
-async function clickNativeLikeButton(button, liked, signal, options = {}) {
+async function clickNativeLikeButton(button, liked, signal, options) {
 	const operation = liked ? "setLike" : "cancelLike";
 	const page = options.page ?? (typeof unsafeWindow === "undefined" ? globalThis : unsafeWindow);
 	const retweetScope = findRetweetScope(button);
@@ -5904,9 +6454,10 @@ async function clickNativeLikeButton(button, liked, signal, options = {}) {
 		page,
 		label: operation,
 		ensureSession: () => {
-			requireCsrfToken();
+			if (isMainWeiboOrigin(typeof location === "undefined" ? void 0 : location)) requireCsrfToken();
 		},
 		matchesUrl: (url) => isWeiboLikeMutationUrl(url, operation),
+		matchesBody: ({ id, mid }) => String(mid ?? id) === options.statusId,
 		confirmPayload: (payload) => {
 			assertLikePayload(payload, operation);
 		},
@@ -5928,13 +6479,13 @@ async function clickNativeLikeButton(button, liked, signal, options = {}) {
 }
 async function setStatusLike(statusId, liked, signal) {
 	if (!/^\d+$/.test(statusId)) throw new Error("Weibo likes require a numeric status id.");
-	const token = requireCsrfToken();
+	const token = await ensureWeiboCsrfToken(signal, statusId);
 	const operation = liked ? "setLike" : "cancelLike";
-	const page = typeof unsafeWindow === "undefined" ? globalThis : unsafeWindow;
-	const response = await page.fetch.bind(page)(`${page.location?.origin ?? location.origin}/ajax/statuses/${operation}`, {
+	assertLikePayload(await requestWeiboAjaxJson({
 		method: "POST",
-		credentials: "same-origin",
+		path: `/ajax/statuses/${operation}`,
 		signal,
+		errorPrefix: operation,
 		headers: {
 			Accept: "application/json, text/plain, */*",
 			"Content-Type": "application/x-www-form-urlencoded",
@@ -5942,18 +6493,11 @@ async function setStatusLike(statusId, liked, signal) {
 			"X-XSRF-TOKEN": token
 		},
 		body: new URLSearchParams({ id: statusId }).toString()
-	});
-	if (!response.ok) throw new Error(`${operation} failed with HTTP ${response.status}`);
-	let payload;
-	try {
-		payload = await response.json();
-	} catch {
-		throw new Error(`${operation} returned an unreadable response.`);
-	}
-	assertLikePayload(payload, operation);
+	}), operation);
 }
 
 // src/live-photo.ts
+const canPlayFallbackMs = 800;
 function renderLivePhoto(container, picture, signal, onReady, onError) {
 	if (!picture.animatedUrl) return false;
 	const video = document.createElement("video");
@@ -5961,36 +6505,57 @@ function renderLivePhoto(container, picture, signal, onReady, onError) {
 	video.loop = true;
 	video.playsInline = true;
 	video.preload = "auto";
-	video.autoplay = true;
 	video.draggable = false;
-	video.src = picture.animatedUrl;
+	let starting = false;
 	let settled = false;
 	let disposed = false;
+	let fallbackTimer;
+	const clearFallback = () => {
+		if (fallbackTimer !== void 0) {
+			window.clearTimeout(fallbackTimer);
+			fallbackTimer = void 0;
+		}
+	};
 	const fail = () => {
 		if (settled || disposed || signal.aborted) return;
 		settled = true;
+		clearFallback();
 		onError();
 	};
 	const play = () => {
-		if (settled || disposed || signal.aborted) return;
+		if (starting || settled || disposed || signal.aborted) return;
 		const width = video.videoWidth;
 		const height = video.videoHeight;
 		if (!width || !height) return;
+		starting = true;
+		clearFallback();
+		if (video.parentElement !== container) container.append(video);
 		video.play().then(() => {
 			if (settled || disposed || signal.aborted) return;
 			settled = true;
 			onReady(width, height);
 		}).catch(fail);
 	};
-	video.addEventListener("loadedmetadata", play);
-	video.addEventListener("canplay", play);
+	const onCanPlay = () => {
+		if (starting || settled || disposed || signal.aborted) return;
+		if (video.readyState >= 4) {
+			play();
+			return;
+		}
+		if (fallbackTimer === void 0) fallbackTimer = window.setTimeout(play, canPlayFallbackMs);
+	};
+	video.addEventListener("canplaythrough", play);
+	video.addEventListener("canplay", onCanPlay);
 	video.addEventListener("error", fail);
+	video.src = picture.animatedUrl;
+	video.load();
 	const dispose = () => {
 		if (disposed) return;
 		disposed = true;
+		clearFallback();
 		signal.removeEventListener("abort", dispose);
-		video.removeEventListener("loadedmetadata", play);
-		video.removeEventListener("canplay", play);
+		video.removeEventListener("canplaythrough", play);
+		video.removeEventListener("canplay", onCanPlay);
 		video.removeEventListener("error", fail);
 		video.pause();
 		video.removeAttribute("src");
@@ -5998,7 +6563,6 @@ function renderLivePhoto(container, picture, signal, onReady, onError) {
 		video.remove();
 	};
 	signal.addEventListener("abort", dispose, { once: true });
-	container.append(video);
 	return dispose;
 }
 
@@ -6135,7 +6699,7 @@ function createWeiboPreviewAdapter(index, options = {}) {
 			let record = (statusKey ? index.get(statusKey) : void 0) ?? context?.record;
 			let mid = record?.mid ?? (record?.id && /^\d+$/.test(record.id) ? record.id : void 0) ?? (statusKey && /^\d+$/.test(statusKey) ? statusKey : void 0);
 			if (!mid && statusKey) {
-				record = await index.resolve(statusKey, signal) ?? record;
+				record = await index.resolve(statusKey, signal, true) ?? record;
 				mid = record?.mid ?? (record?.id && /^\d+$/.test(record.id) ? record.id : void 0);
 			}
 			if (!mid || signal.aborted) return null;
@@ -6146,7 +6710,7 @@ function createWeiboPreviewAdapter(index, options = {}) {
 				record?.mblogid,
 				context?.statusId
 			], favorite.favorited);
-			if (nativeMatch?.status === "ready") await clickNativeLikeButton(nativeMatch.button, liked, signal);
+			if (nativeMatch?.status === "ready") await clickNativeLikeButton(nativeMatch.button, liked, signal, { statusId: mid });
 			else await (options.setLike ?? setStatusLike)(mid, liked, signal);
 			const count = Math.max(0, favorite.count + (liked ? 1 : -1));
 			index.setLike(record?.id ?? mid, liked, count);
@@ -6182,17 +6746,14 @@ function createWeiboPreviewAdapter(index, options = {}) {
 
 // src/status-index.ts
 async function requestWeiboStatus(id, signal) {
-	const page = typeof unsafeWindow === "undefined" ? window : unsafeWindow;
-	const response = await page.fetch.bind(page)(`${page.location.origin}/ajax/statuses/show?id=${encodeURIComponent(id)}&locale=zh-CN&isGetLongText=true`, {
-		credentials: "same-origin",
+	return requestWeiboAjaxJson({
+		path: `/ajax/statuses/show?id=${encodeURIComponent(id)}&locale=zh-CN&isGetLongText=true`,
 		signal,
 		headers: {
 			Accept: "application/json, text/plain, */*",
 			"X-Requested-With": "XMLHttpRequest"
 		}
 	});
-	if (!response.ok) throw new Error(`HTTP ${response.status}`);
-	return response.json();
 }
 function createStatusIndex(options = {}) {
 	const capacity = Math.max(1, Math.floor(options.capacity ?? 500));
@@ -6455,16 +7016,22 @@ onDomReady(() => {
 		}
 	});
 	const dock = mountNativeDock(dockHost);
+	let feedSurface = null;
 	const syncDock = () => {
-		const supported = hasFeedSurface();
+		feedSurface = findFeedSurface();
+		const supported = Boolean(feedSurface);
 		dockHost.hidden = !supported;
 		dockHost.style.display = supported ? "flex" : "none";
 		if (!supported) preview.dismiss();
 		dock.sync();
 	};
-	onUrlChange(syncDock, unsafeWindow);
+	onUrlChange(() => {
+		feedSurface = null;
+		syncDock();
+	}, unsafeWindow);
 	let dockTimer;
 	new MutationObserver(() => {
+		if (feedSurface?.isConnected) return;
 		window.clearTimeout(dockTimer);
 		dockTimer = window.setTimeout(syncDock, 250);
 	}).observe(document.body, {

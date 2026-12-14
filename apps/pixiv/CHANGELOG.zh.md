@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [2026.1214.0] - 2026-12-14
+
 ### 变更
 
 - 在 Pixiv 预览适配器与动图渲染器中复用 `@previewer/core/infra/async` 的 `raceWithSignal`，移除重复实现。
@@ -175,7 +177,8 @@
 
 - 修复英语、日语和韩语 Pixiv 标签页中缺失本地标签控件的问题。
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1209.0...master
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1214.0...master
+[2026.1214.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1211.0...v2026.1214.0
 [2026.1209.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1207.0...v2026.1209.0
 [2026.1207.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1206.0...v2026.1207.0
 [2026.1206.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1204.0...v2026.1206.0

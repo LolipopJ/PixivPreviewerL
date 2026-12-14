@@ -8,7 +8,7 @@
 // @name:de             Pixiv Previewer L
 // @name:fr             Pixiv Previewer L
 // @namespace           https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/pixiv
-// @version             2026.1211.0
+// @version             2026.1214.0
 // @description         Pixiv userscript to preview illustrations, manga, and Ugoira on hover. Supports sorting by bookmarks, original image downloads with progress tracking, hiding bookmarked artworks, and local tag management.
 // @description:zh-CN   Pixiv 油猴脚本。鼠标悬停即可预览插画、漫画和动图。支持按收藏数排序、原图下载与进度追踪、隐藏已收藏作品和本地标签管理。
 // @description:zh-TW   Pixiv 油猴腳本。滑鼠懸停即可預覽插畫、漫畫與動圖。支援依收藏數排序、原圖下載與進度追蹤、隱藏已收藏作品和本地標籤管理。
@@ -407,6 +407,86 @@ const favoriteActiveIcon = `<svg aria-hidden="true" focusable="false" viewBox="0
     <circle cx="17.4" cy="7.8" r="0.85" fill="rgba(255, 255, 255, 0.35)" />
 </svg>`;
 
+// ../../packages/core/src/infra/debounce.ts
+function debounce(func, delay = 100, options = {}) {
+	let timeout = null;
+	let maxTimeout = null;
+	let latestArgs;
+	const clearTimers = () => {
+		if (timeout !== null) {
+			clearTimeout(timeout);
+			timeout = null;
+		}
+		if (maxTimeout !== null) {
+			clearTimeout(maxTimeout);
+			maxTimeout = null;
+		}
+	};
+	const invoke = () => {
+		const args = latestArgs;
+		latestArgs = void 0;
+		clearTimers();
+		if (args) func(...args);
+	};
+	const debounced = function(...args) {
+		latestArgs = args;
+		if (timeout !== null) clearTimeout(timeout);
+		const wait = typeof delay === "function" ? delay() : delay;
+		timeout = setTimeout(invoke, wait);
+		if (options.maxWait !== void 0 && maxTimeout === null) {
+			const maxWait = typeof options.maxWait === "function" ? options.maxWait() : options.maxWait;
+			if (Number.isFinite(maxWait) && maxWait >= 0) maxTimeout = setTimeout(invoke, maxWait);
+		}
+	};
+	debounced.cancel = () => {
+		latestArgs = void 0;
+		clearTimers();
+	};
+	debounced.isPending = () => timeout !== null || maxTimeout !== null;
+	return debounced;
+}
+function rafThrottle(func, host = globalThis, options = {}) {
+	let frame = null;
+	let pendingTrailing = false;
+	let latestArgs;
+	const run = () => {
+		frame = null;
+		if (!pendingTrailing) return;
+		const args = latestArgs;
+		latestArgs = void 0;
+		pendingTrailing = false;
+		if (args) func(...args);
+	};
+	const throttled = function(...args) {
+		const raf = host?.requestAnimationFrame;
+		if (typeof raf !== "function") {
+			func(...args);
+			return;
+		}
+		if (options.leading && frame === null) {
+			frame = raf.call(host, run);
+			try {
+				func(...args);
+			} catch (error) {
+				throttled.cancel();
+				throw error;
+			}
+			return;
+		}
+		latestArgs = args;
+		pendingTrailing = true;
+		if (frame === null) frame = raf.call(host, run);
+	};
+	throttled.cancel = () => {
+		if (frame !== null && typeof host?.cancelAnimationFrame === "function") host.cancelAnimationFrame(frame);
+		frame = null;
+		pendingTrailing = false;
+		latestArgs = void 0;
+	};
+	throttled.isPending = () => frame !== null;
+	return throttled;
+}
+
 // ../../packages/core/src/settings/store.ts
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 function isColorTiersValue(value) {
@@ -517,13 +597,16 @@ function parseField(field, value, isUnlimited) {
 		ok: false,
 		error: "errOption"
 	};
-	if (field.kind === "text") return typeof value === "string" ? {
-		ok: true,
-		value
-	} : {
-		ok: false,
-		error: "errRequired"
-	};
+	if (field.kind === "text") {
+		if (typeof value !== "string") return {
+			ok: false,
+			error: "errRequired"
+		};
+		return field.parse ? field.parse(value) : {
+			ok: true,
+			value
+		};
+	}
 	if (field.kind === "select") {
 		const match = field.options.find((option) => option.value === value);
 		return match ? {
@@ -615,13 +698,23 @@ function composeSettingsSchema(fields, crossValidate, isUnlimited) {
 				return [field.key, parsedValue.ok ? parsedValue.value : field.defaultValue];
 			})));
 		},
-		validate(input) {
+		validate(input, previous) {
 			const parsedValues = {};
 			let errors = {};
 			for (const field of fields) {
 				const parsedValue = parseField(field, input[field.key], isUnlimited);
-				if (!parsedValue.ok) errors[field.key] = parsedValue.error;
-				else parsedValues[field.key] = parsedValue.value;
+				if (!parsedValue.ok) {
+					errors[field.key] = parsedValue.error;
+					continue;
+				}
+				if (field.kind === "boolean" && field.beforeEnable && parsedValue.value === true && previous?.[field.key] !== true) {
+					const guardError = field.beforeEnable();
+					if (guardError) {
+						errors[field.key] = guardError;
+						continue;
+					}
+				}
+				parsedValues[field.key] = parsedValue.value;
 			}
 			const values = parsedValues;
 			if (!Object.keys(errors).length && crossValidate) errors = crossValidate(values);
@@ -694,10 +787,11 @@ function createSettingsStore(namespace, schema) {
 			save() {
 				const patch = new Map(edits);
 				return navigator.locks.request(changed, () => {
+					const storedSnapshot = read();
 					const result = schema.validate({
-						...read(),
+						...storedSnapshot,
 						...Object.fromEntries(patch)
-					});
+					}, storedSnapshot);
 					if (!result.ok) return result;
 					if (patch.size) {
 						const stored = Object.fromEntries(Array.from(patch.keys(), (key) => [prefix + key, at(result.values, key)]));
@@ -852,6 +946,11 @@ function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit)
 			overflowColor: state.overflowColor
 		});
 	}
+	const emitColor = rafThrottle(emit, doc.defaultView, { leading: true });
+	function emitImmediate() {
+		emitColor.cancel();
+		emit();
+	}
 	function updateRowTranslations() {
 		const pickerLabel = i18n.t("favoriteColorPicker");
 		const thresholdLabel = i18n.t("favoriteColorThreshold");
@@ -885,7 +984,7 @@ function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit)
 		colorInput.setAttribute("aria-label", i18n.t("favoriteColorPicker"));
 		colorInput.addEventListener("input", () => {
 			tier.color = colorInput.value.toLowerCase();
-			emit();
+			emitColor();
 		});
 		const op = doc.createElement("span");
 		op.className = "pp-color-tier-op";
@@ -899,7 +998,7 @@ function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit)
 		maxInput.setAttribute("aria-label", i18n.t("favoriteColorThreshold"));
 		maxInput.addEventListener("input", () => {
 			tier.max = maxInput.value;
-			emit();
+			emitImmediate();
 		});
 		const removeButton = doc.createElement("button");
 		removeButton.type = "button";
@@ -912,7 +1011,7 @@ function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit)
 			const index = state.tiers.indexOf(tier);
 			if (index !== -1) state.tiers.splice(index, 1);
 			tierRow.remove();
-			emit();
+			emitImmediate();
 		});
 		tierRow.append(colorInput, op, maxInput);
 		if (field.unit) {
@@ -927,7 +1026,7 @@ function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit)
 	}
 	overflowColorInput.addEventListener("input", () => {
 		state.overflowColor = overflowColorInput.value.toLowerCase();
-		emit();
+		emitColor();
 	});
 	addButton.addEventListener("click", () => {
 		const last = state.tiers[state.tiers.length - 1];
@@ -938,12 +1037,13 @@ function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit)
 		};
 		state.tiers.push(tier);
 		appendTierRow(tier, true);
-		emit();
+		emitImmediate();
 	});
 	registerTranslation(updateRowTranslations);
 	return {
 		element: container,
 		write(value) {
+			emitColor.cancel();
 			state = normalizeDraftColorTiers(value, field.defaultValue);
 			list.replaceChildren();
 			for (const tier of state.tiers) appendTierRow(tier);
@@ -1079,7 +1179,23 @@ function renderSettingFieldRow({ doc, root, field, i18n, translate, registerTran
 	if (field.kind !== "color-tiers") {
 		const scalarInput = input;
 		const onChange = () => {
-			getSession()?.set(field.key, readControlValue(field, scalarInput, i18n));
+			const nextValue = readControlValue(field, scalarInput, i18n);
+			if (field.kind === "boolean" && nextValue === true && field.beforeEnable) {
+				const guardError = field.beforeEnable();
+				if (guardError) {
+					writeControlValue(field, scalarInput, false);
+					getSession()?.set(field.key, false);
+					entry.errorCode = guardError;
+					error.textContent = formatFieldError(field, guardError, i18n);
+					error.hidden = false;
+					input.setAttribute("aria-invalid", "true");
+					input.setAttribute("aria-describedby", baseDescribedBy ? baseDescribedBy + " " + error.id : error.id);
+					onClearStatus();
+					syncRowState();
+					return;
+				}
+			}
+			getSession()?.set(field.key, nextValue);
 			clearError();
 			onClearStatus();
 			syncRowState();
@@ -1727,7 +1843,13 @@ function createDownloadStore(options) {
 	const isLocalPending = options.isLocalPending ?? (() => false);
 	const listeners = /* @__PURE__ */ new Set();
 	let expiry;
-	let updateId = 0;
+	let refreshPromise;
+	let refreshScheduled = false;
+	let refreshDirty = false;
+	let trimPromise;
+	let trimScheduled = false;
+	let trimDirty = false;
+	let pendingTrimLimits;
 	const recordKey = (id) => prefix + id;
 	const read = (id) => {
 		const key = recordKey(id);
@@ -1740,14 +1862,37 @@ function createDownloadStore(options) {
 		const held = snapshot.some((record) => record.status === "downloading") ? new Set((await navigator.locks.query()).held?.map(({ name }) => name)) : void 0;
 		return snapshot.map((record) => resolveRecordStatus(record, held?.has(recordKey(record.id)))).sort((a, b) => b.createdAt - a.createdAt);
 	}
-	async function refresh() {
-		const id = ++updateId;
-		clearTimeout(expiry);
-		if (!listeners.size) return;
-		const snapshot = await records();
-		if (id !== updateId || !listeners.size) return;
-		if (snapshot.some((record) => record.status === "downloading" && !isLocalPending(record.id))) expiry = setTimeout(refresh, lockPollMs);
-		for (const listener of listeners) listener(snapshot);
+	function refresh() {
+		if (!listeners.size) {
+			clearTimeout(expiry);
+			return Promise.resolve();
+		}
+		if (refreshScheduled) return refreshPromise;
+		if (refreshPromise) {
+			refreshDirty = true;
+			return refreshPromise;
+		}
+		refreshScheduled = true;
+		refreshPromise = Promise.resolve().then(async () => {
+			try {
+				do {
+					refreshScheduled = false;
+					refreshDirty = false;
+					clearTimeout(expiry);
+					if (!listeners.size) return;
+					const snapshot = await records();
+					if (!listeners.size) return;
+					if (refreshDirty) continue;
+					if (snapshot.some((record) => record.status === "downloading" && !isLocalPending(record.id))) expiry = setTimeout(() => void refresh(), lockPollMs);
+					for (const listener of listeners) listener(snapshot);
+				} while (refreshDirty);
+			} finally {
+				refreshScheduled = false;
+				refreshDirty = false;
+				refreshPromise = void 0;
+			}
+		});
+		return refreshPromise;
 	}
 	function write(record) {
 		GM_setValues({
@@ -1774,10 +1919,34 @@ function createDownloadStore(options) {
 			refresh();
 		}
 	}
-	async function trimHistory(completedLimit, retryableLimit) {
-		const snapshot = await records();
-		const excess = [...snapshot.filter((record) => !isLocalPending(record.id)).filter((record) => isFinished(record.status)).slice(completedLimit), ...snapshot.filter((record) => !isLocalPending(record.id)).filter((record) => record.status !== "downloading" && !isFinished(record.status)).slice(retryableLimit)];
-		if (excess.length) await forget(excess);
+	function trimHistory(completedLimit, retryableLimit) {
+		pendingTrimLimits = {
+			completedLimit,
+			retryableLimit
+		};
+		if (trimScheduled) return trimPromise;
+		if (trimPromise) {
+			trimDirty = true;
+			return trimPromise;
+		}
+		trimScheduled = true;
+		trimPromise = Promise.resolve().then(async () => {
+			try {
+				do {
+					trimScheduled = false;
+					trimDirty = false;
+					const limits = pendingTrimLimits;
+					const snapshot = await records();
+					const excess = [...snapshot.filter((record) => !isLocalPending(record.id)).filter((record) => isFinished(record.status)).slice(limits.completedLimit), ...snapshot.filter((record) => !isLocalPending(record.id)).filter((record) => record.status !== "downloading" && !isFinished(record.status)).slice(limits.retryableLimit)];
+					if (excess.length) await forget(excess);
+				} while (trimDirty);
+			} finally {
+				trimScheduled = false;
+				trimDirty = false;
+				trimPromise = void 0;
+			}
+		});
+		return trimPromise;
 	}
 	GM_addValueChangeListener(changed, (_key, _old, _new, remote) => {
 		if (remote) refresh();
@@ -1804,7 +1973,7 @@ function createDownloadStore(options) {
 
 // ../../packages/core/src/downloads/transport.ts
 function isImageBlob(blob) {
-	return blob instanceof Blob && (!blob.type || blob.type.startsWith("image/") || blob.type === "application/octet-stream");
+	return blob instanceof Blob && blob.size > 0 && (!blob.type || blob.type.startsWith("image/") || blob.type === "application/octet-stream");
 }
 const fallbackSaveErrors = /* @__PURE__ */ new Set([
 	"not_enabled",
@@ -2038,6 +2207,10 @@ function createDownloadManager(options) {
 				if (update.loaded !== void 0) {
 					if (update.loaded <= record.loaded) return;
 					record.loaded = update.loaded;
+					if (record.generated) {
+						resetTimer();
+						return;
+					}
 					record.total = typeof update.total === "number" && Number.isFinite(update.total) && update.total > 0 ? update.total : null;
 				}
 				if (update.progress !== void 0) record.progress = Math.min(100, Math.max(0, Math.round(update.progress)));
@@ -2081,7 +2254,8 @@ function createDownloadManager(options) {
 		const sources = [{
 			url: record.url,
 			filename: record.filename
-		}, ...record.alternates ?? []];
+		}];
+		for (const alternate of record.alternates ?? []) if (!sources.some(({ url }) => url === alternate.url)) sources.push(alternate);
 		for (const [index, source] of sources.entries()) {
 			signal.throwIfAborted();
 			if (index > 0) report({ reset: true });
@@ -2099,6 +2273,7 @@ function createDownloadManager(options) {
 				}
 				record.url = source.url;
 				record.filename = source.filename;
+				if (record.alternates) record.alternates = sources.filter(({ url }) => url !== source.url);
 				return blob;
 			} catch (error) {
 				if (index === sources.length - 1) throw error;
@@ -2162,7 +2337,7 @@ function createDownloadManager(options) {
 			}, input.resolveDirectory, void 0, (report, signal) => input.createBlob((percent) => {
 				report({ progress: percent });
 				onProgress?.(percent);
-			}, signal));
+			}, signal, (loaded) => report({ loaded })));
 		});
 		if (result) await trimHistory();
 		return result;
@@ -2596,6 +2771,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 			(next?.querySelector(".pp-download-remove:not([hidden])") ?? next?.querySelector("a") ?? closeButton).focus({ preventScroll: true });
 		}
 	}
+	const scheduleDraw = rafThrottle(draw, win, { leading: true });
 	function translate() {
 		labelButton(toggle, i18n.t("downloads"));
 		title.textContent = i18n.t("downloads");
@@ -2609,6 +2785,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 		dismiss.textContent = i18n.t("clearRetryable");
 		dismiss.title = i18n.t("clearRetryableHelp");
 		list.setAttribute("aria-label", i18n.t("downloadList"));
+		scheduleDraw.cancel();
 		draw();
 	}
 	function close(restoreFocus = false) {
@@ -2632,6 +2809,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 		options.onOpen?.();
 		panel.hidden = false;
 		toggle.setAttribute("aria-expanded", "true");
+		scheduleDraw.cancel();
 		draw();
 		positionPanel();
 		closeButton.focus();
@@ -2650,19 +2828,102 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 			more.focus();
 		} else close(true);
 	});
-	new ResizeObserver(() => {
+	const schedulePositionPanel = rafThrottle(() => {
 		positionPanel();
 		if (preview && previewAnchor && !preview.hidden) positionPreview();
-	}).observe(panel, { box: "border-box" });
+	}, win);
+	new ResizeObserver(schedulePositionPanel).observe(panel, { box: "border-box" });
 	list.addEventListener("scroll", hidePreview, { passive: true });
 	win.addEventListener("resize", hidePreview);
-	win.addEventListener("resize", positionPanel);
+	win.addEventListener("resize", schedulePositionPanel);
 	manager.subscribe((snapshot) => {
 		records = snapshot;
-		draw();
+		scheduleDraw();
 	});
 	i18n.subscribe(translate);
 	translate();
+}
+
+// ../../packages/core/src/downloads/sensitive.ts
+const DEFAULT_SENSITIVE_DOWNLOAD_DIRECTORY = "sensitive";
+const DEFAULT_EXTREME_DOWNLOAD_DIRECTORY = "extreme";
+const INVALID_DIRECTORY_CHAR_RE = /[<>:"|?*\x00-\x1f\x7f]/;
+const ABSOLUTE_PATH_RE = /^(?:[/\\]|[a-zA-Z]:)/;
+function isBrowserApiDownloadMode() {
+	return typeof GM_download === "function" && globalThis.GM_info?.downloadMode === "browser";
+}
+function normalizeDownloadDirectory(raw) {
+	const trimmed = raw.trim();
+	if (!trimmed) return {
+		ok: true,
+		value: ""
+	};
+	if (ABSOLUTE_PATH_RE.test(trimmed)) return {
+		ok: false,
+		error: "errDownloadDirectory"
+	};
+	const normalized = trimmed.replace(/\\/g, "/").replace(/\/+$/g, "");
+	if (!normalized) return {
+		ok: false,
+		error: "errDownloadDirectory"
+	};
+	const segments = normalized.split("/");
+	for (const segment of segments) if (!segment || segment === "." || segment === ".." || INVALID_DIRECTORY_CHAR_RE.test(segment) || /[. ]$/.test(segment)) return {
+		ok: false,
+		error: "errDownloadDirectory"
+	};
+	return {
+		ok: true,
+		value: segments.join("/")
+	};
+}
+function createSensitiveDownloadSettings(overrides) {
+	const group = overrides?.group ?? "downloads";
+	const section = overrides?.section ?? "common";
+	return [
+		{
+			key: "separateSensitiveDownloads",
+			kind: "boolean",
+			group,
+			section,
+			label: "separateSensitiveDownloads",
+			description: "separateSensitiveDownloadsDesc",
+			defaultValue: false,
+			beforeEnable: () => isBrowserApiDownloadMode() ? void 0 : "errBrowserApiDownloadModeRequired"
+		},
+		{
+			key: "sensitiveDownloadDirectory",
+			kind: "text",
+			group,
+			section,
+			label: "sensitiveDownloadDirectory",
+			description: "sensitiveDownloadDirectoryDesc",
+			defaultValue: "",
+			placeholder: DEFAULT_SENSITIVE_DOWNLOAD_DIRECTORY,
+			parse: normalizeDownloadDirectory
+		},
+		{
+			key: "extremeDownloadDirectory",
+			kind: "text",
+			group,
+			section,
+			label: "extremeDownloadDirectory",
+			description: "extremeDownloadDirectoryDesc",
+			defaultValue: "",
+			placeholder: DEFAULT_EXTREME_DOWNLOAD_DIRECTORY,
+			parse: normalizeDownloadDirectory
+		}
+	];
+}
+const sensitiveDownloadSettings = createSensitiveDownloadSettings();
+function resolveSensitiveDownloadDirectory(settings, level) {
+	if (!settings.separateSensitiveDownloads || level === "none") return;
+	if (level === "extreme") {
+		const parsed = normalizeDownloadDirectory(settings.extremeDownloadDirectory);
+		return parsed.ok && parsed.value || "extreme";
+	}
+	const parsed = normalizeDownloadDirectory(settings.sensitiveDownloadDirectory);
+	return parsed.ok && parsed.value || "sensitive";
 }
 
 // src/utils/logger.ts
@@ -2691,6 +2952,7 @@ var de_default$1 = {
 	favoriteColorThreshold: "Schwellenwert (≤)",
 	favoriteColorPicker: "Badge-Farbe",
 	autoFavoriteOnDownload: "Beim Original-Download automatisch favorisieren",
+	longImage: "Langes Bild",
 	longImageAspectRatio: "Seitenverhältnis für lange Bilder",
 	longImageAspectRatioDesc: "Bilder mit Höhe/Breite ab diesem Wert (und höher als der Ansichtsbereich) nutzen eine oben ausgerichtete, scrollbare Vorschau.",
 	tags: "Tags",
@@ -2757,7 +3019,15 @@ var de_default$1 = {
 	retryDownload: "Download von %1 wiederholen",
 	removeDownload: "Eintrag für %1 entfernen",
 	downloadFailed: "Download fehlgeschlagen: %1",
-	downloadNetworkError: "Netzwerkfehler"
+	downloadNetworkError: "Netzwerkfehler",
+	separateSensitiveDownloads: "Sensible Medien in separaten Ordnern speichern",
+	separateSensitiveDownloadsDesc: "Speichert sensible und extreme Medien in Unterordnern des Browser-Downloadordners. Erfordert den Tampermonkey-Downloadmodus „Browser-API“.",
+	sensitiveDownloadDirectory: "Ordner für sensible Medien",
+	sensitiveDownloadDirectoryDesc: "Relativer Pfad im Browser-Downloadordner (z. B. sensitive oder nsfw). Leer lassen für „sensitive“.",
+	extremeDownloadDirectory: "Ordner für extreme Medien",
+	extremeDownloadDirectoryDesc: "Relativer Pfad für R-18G- oder Gewaltmedien. Leer lassen für „extreme“.",
+	errBrowserApiDownloadModeRequired: "Erfordert den Tampermonkey-Downloadmodus „Browser-API“. Öffne Tampermonkey-Übersicht → Einstellungen → Konfigurationsmodus: Erweitert → Downloads BETA → Downloadmodus: Browser-API und lade die Seite neu.",
+	errDownloadDirectory: "Gib einen gültigen relativen Ordnerpfad ein (kein führender Schrägstrich, Laufwerksbuchstabe, „..“ oder Sonderzeichen)."
 };
 
 // ../../packages/core/src/i18n/messages/en.ts
@@ -2783,6 +3053,7 @@ var en_default$1 = {
 	favoriteColorThreshold: "Threshold (≤)",
 	favoriteColorPicker: "Badge color",
 	autoFavoriteOnDownload: "Auto-favorite on original download",
+	longImage: "Long image",
 	longImageAspectRatio: "Long image aspect ratio",
 	longImageAspectRatioDesc: "Images with height/width at or above this ratio (and taller than the viewport) use top-aligned scrollable preview.",
 	tags: "Tags",
@@ -2849,7 +3120,15 @@ var en_default$1 = {
 	retryDownload: "Retry downloading %1",
 	removeDownload: "Remove the record for %1",
 	downloadFailed: "Download failed: %1",
-	downloadNetworkError: "Network error"
+	downloadNetworkError: "Network error",
+	separateSensitiveDownloads: "Save sensitive media in separate folders",
+	separateSensitiveDownloadsDesc: "Save sensitive and extreme media into subdirectories under your browser download folder. Requires Tampermonkey Browser API download mode.",
+	sensitiveDownloadDirectory: "Sensitive media folder",
+	sensitiveDownloadDirectoryDesc: "Relative path under your browser download folder (e.g. sensitive or nsfw). Leave blank for \"sensitive\".",
+	extremeDownloadDirectory: "Extreme media folder",
+	extremeDownloadDirectoryDesc: "Relative path for R-18G or graphic violence media. Leave blank for \"extreme\".",
+	errBrowserApiDownloadModeRequired: "Requires Tampermonkey Browser API download mode. Open Tampermonkey Dashboard -> Settings -> Config mode: Advanced -> Downloads BETA -> Download Mode: Browser API, then reload.",
+	errDownloadDirectory: "Enter a valid relative folder path (no leading slash, drive letter, \"..\", or special characters)."
 };
 
 // ../../packages/core/src/i18n/messages/fr.ts
@@ -2875,6 +3154,7 @@ var fr_default$1 = {
 	favoriteColorThreshold: "Seuil (≤)",
 	favoriteColorPicker: "Couleur du badge",
 	autoFavoriteOnDownload: "Ajouter aux favoris lors du téléchargement de l'original",
+	longImage: "Image longue",
 	longImageAspectRatio: "Ratio des images longues",
 	longImageAspectRatioDesc: "Les images dont le ratio hauteur/largeur atteint ce seuil (et dépassent la fenêtre) utilisent un aperçu aligné en haut et défilable.",
 	tags: "Tags",
@@ -2941,7 +3221,15 @@ var fr_default$1 = {
 	retryDownload: "Réessayer le téléchargement de %1",
 	removeDownload: "Supprimer l'entrée pour %1",
 	downloadFailed: "Échec du téléchargement : %1",
-	downloadNetworkError: "Erreur réseau"
+	downloadNetworkError: "Erreur réseau",
+	separateSensitiveDownloads: "Enregistrer les médias sensibles dans des dossiers séparés",
+	separateSensitiveDownloadsDesc: "Enregistre les médias sensibles et extrêmes dans des sous-dossiers du dossier de téléchargement. Nécessite le mode de téléchargement « API du navigateur » de Tampermonkey.",
+	sensitiveDownloadDirectory: "Dossier des médias sensibles",
+	sensitiveDownloadDirectoryDesc: "Chemin relatif dans le dossier de téléchargement (ex. sensitive ou nsfw). Laissez vide pour « sensitive ».",
+	extremeDownloadDirectory: "Dossier des médias extrêmes",
+	extremeDownloadDirectoryDesc: "Chemin relatif pour les médias R-18G ou violents. Laissez vide pour « extreme ».",
+	errBrowserApiDownloadModeRequired: "Nécessite le mode de téléchargement « API du navigateur » de Tampermonkey. Ouvrez le tableau de bord Tampermonkey → Paramètres → Mode de configuration : Avancé → Téléchargements BETA → Mode de téléchargement : API du navigateur, puis rechargez la page.",
+	errDownloadDirectory: "Saisissez un chemin de dossier relatif valide (sans barre initiale, lettre de lecteur, « .. » ni caractères interdits)."
 };
 
 // ../../packages/core/src/i18n/messages/ja.ts
@@ -2967,6 +3255,7 @@ var ja_default$1 = {
 	favoriteColorThreshold: "しきい値（≤）",
 	favoriteColorPicker: "バッジの色",
 	autoFavoriteOnDownload: "オリジナル保存時に自動でお気に入り",
+	longImage: "縦長",
 	longImageAspectRatio: "縦長画像の縦横比しきい値",
 	longImageAspectRatioDesc: "高さ/幅がこの値以上で画面より縦に長い画像は、上部から見やすく表示し縦スクロールで閲覧します。",
 	tags: "タグ",
@@ -3033,7 +3322,15 @@ var ja_default$1 = {
 	retryDownload: "%1 のダウンロードを再試行",
 	removeDownload: "%1 の履歴を削除",
 	downloadFailed: "ダウンロードに失敗しました（%1）",
-	downloadNetworkError: "ネットワークエラー"
+	downloadNetworkError: "ネットワークエラー",
+	separateSensitiveDownloads: "センシティブなメディアを別フォルダに保存",
+	separateSensitiveDownloadsDesc: "センシティブ・過激なメディアをブラウザのデフォルトダウンロード先配下のサブフォルダに保存します。Tampermonkey の「ブラウザ API」ダウンロードモードが必要です。",
+	sensitiveDownloadDirectory: "センシティブ保存先フォルダ",
+	sensitiveDownloadDirectoryDesc: "デフォルトダウンロード先からの相対パス（例: sensitive、nsfw）。空欄時は sensitive を使用します。",
+	extremeDownloadDirectory: "過激コンテンツ保存先フォルダ",
+	extremeDownloadDirectoryDesc: "R-18G や暴力描写メディア用の相対パス。空欄時は extreme を使用します。",
+	errBrowserApiDownloadModeRequired: "Tampermonkey の「ブラウザ API」ダウンロードモードが必要です。管理画面 → 設定 → 設定モードを「高度」→ ダウンロード BETA → ダウンロードモードを「ブラウザ API」に変更し、ページを再読み込みしてください。",
+	errDownloadDirectory: "有効な相対フォルダパスを入力してください（先頭スラッシュ、ドライブ文字、「..」、使用不可文字は不可）。"
 };
 
 // ../../packages/core/src/i18n/messages/ko.ts
@@ -3059,6 +3356,7 @@ var ko_default$1 = {
 	favoriteColorThreshold: "기준값 (≤)",
 	favoriteColorPicker: "배지 색상",
 	autoFavoriteOnDownload: "원본 다운로드 시 자동 즐겨찾기",
+	longImage: "긴 이미지",
 	longImageAspectRatio: "긴 이미지 세로 비율 기준",
 	longImageAspectRatioDesc: "세로/가로 비율이 이 값 이상이고 화면보다 긴 이미지는 상단부터 선명하게 표시하며 세로 스크롤로 탐색합니다.",
 	tags: "태그",
@@ -3125,7 +3423,15 @@ var ko_default$1 = {
 	retryDownload: "%1 다운로드 다시 시도",
 	removeDownload: "%1 기록 삭제",
 	downloadFailed: "다운로드 실패: %1",
-	downloadNetworkError: "네트워크 오류"
+	downloadNetworkError: "네트워크 오류",
+	separateSensitiveDownloads: "민감한 미디어를 별도 폴더에 저장",
+	separateSensitiveDownloadsDesc: "민감하거나 극단적인 미디어를 브라우저 기본 다운로드 폴더의 하위 폴더에 저장합니다. Tampermonkey의 브라우저 API 다운로드 모드가 필요합니다.",
+	sensitiveDownloadDirectory: "민감한 미디어 폴더",
+	sensitiveDownloadDirectoryDesc: "기본 다운로드 폴더 기준 상대 경로(예: sensitive 또는 nsfw). 비워 두면 sensitive를 사용합니다.",
+	extremeDownloadDirectory: "극단적 미디어 폴더",
+	extremeDownloadDirectoryDesc: "R-18G 또는 잔혹한 폭력 미디어용 상대 경로. 비워 두면 extreme을 사용합니다.",
+	errBrowserApiDownloadModeRequired: "Tampermonkey 브라우저 API 다운로드 모드가 필요합니다. Tampermonkey 대시보드 → 설정 → 설정 모드: 고급 → 다운로드 BETA → 다운로드 모드: 브라우저 API로 변경한 뒤 페이지를 새로고침하세요.",
+	errDownloadDirectory: "유효한 상대 폴더 경로를 입력하세요(선행 슬래시, 드라이브 문자, \"..\" 및 특수문자 불가)."
 };
 
 // ../../packages/core/src/i18n/messages/ru.ts
@@ -3151,6 +3457,7 @@ var ru_default$1 = {
 	favoriteColorThreshold: "Порог (≤)",
 	favoriteColorPicker: "Цвет значка",
 	autoFavoriteOnDownload: "Автоматически добавлять в избранное при скачивании оригинала",
+	longImage: "Длинное",
 	longImageAspectRatio: "Порог пропорций длинных изображений",
 	longImageAspectRatioDesc: "Изображения с отношением высоты к ширине не ниже этого порога (и выше окна) открываются с чётким верхом и вертикальной прокруткой.",
 	tags: "Теги",
@@ -3217,7 +3524,15 @@ var ru_default$1 = {
 	retryDownload: "Повторить загрузку %1",
 	removeDownload: "Удалить запись %1",
 	downloadFailed: "Ошибка загрузки: %1",
-	downloadNetworkError: "Ошибка сети"
+	downloadNetworkError: "Ошибка сети",
+	separateSensitiveDownloads: "Сохранять чувствительный контент в отдельные папки",
+	separateSensitiveDownloadsDesc: "Сохраняет чувствительные и экстремальные медиа в подпапки стандартной папки загрузок браузера. Требуется режим загрузки Tampermonkey «API браузера».",
+	sensitiveDownloadDirectory: "Папка для чувствительного контента",
+	sensitiveDownloadDirectoryDesc: "Относительный путь внутри папки загрузок (например, sensitive или nsfw). Оставьте пустым для «sensitive».",
+	extremeDownloadDirectory: "Папка для экстремального контента",
+	extremeDownloadDirectoryDesc: "Относительный путь для R-18G или сцен насилия. Оставьте пустым для «extreme».",
+	errBrowserApiDownloadModeRequired: "Требуется режим загрузки Tampermonkey «API браузера». Откройте панель Tampermonkey → Настройки → Режим конфигурации: Продвинутый → Загрузки BETA → Режим загрузки: API браузера, затем обновите страницу.",
+	errDownloadDirectory: "Введите корректный относительный путь к папке (без начального слеша, буквы диска, «..» и запрещённых символов)."
 };
 
 // ../../packages/core/src/i18n/messages/zh-cn.ts
@@ -3243,6 +3558,7 @@ var zh_cn_default = {
 	favoriteColorThreshold: "阈值（≤）",
 	favoriteColorPicker: "徽章颜色",
 	autoFavoriteOnDownload: "下载原图时自动收藏",
+	longImage: "长图",
 	longImageAspectRatio: "长图高宽比阈值",
 	longImageAspectRatioDesc: "高宽比达到或超过此值且高度超出视口的竖图，将启用顶部清晰预览与纵向滚动浏览。",
 	tags: "标签",
@@ -3309,7 +3625,15 @@ var zh_cn_default = {
 	retryDownload: "重试下载 %1",
 	removeDownload: "移除 %1 的记录",
 	downloadFailed: "下载失败：%1",
-	downloadNetworkError: "网络错误"
+	downloadNetworkError: "网络错误",
+	separateSensitiveDownloads: "敏感内容单独存放到子目录",
+	separateSensitiveDownloadsDesc: "将敏感与极端敏感内容保存到浏览器默认下载目录下的子文件夹。需要 Tampermonkey 开启「浏览器 API」下载模式。",
+	sensitiveDownloadDirectory: "敏感内容目录名",
+	sensitiveDownloadDirectoryDesc: "相对浏览器默认下载目录的路径（如 sensitive 或 nsfw），留空则使用默认目录 sensitive。",
+	extremeDownloadDirectory: "极端敏感内容目录名",
+	extremeDownloadDirectoryDesc: "用于 R-18G 或暴力血腥内容的相对路径，留空则使用默认目录 extreme。",
+	errBrowserApiDownloadModeRequired: "需要 Tampermonkey「浏览器 API」下载模式。请打开 Tampermonkey 管理面板 → 设置 → 配置模式改为高级 → 下载 BETA → 下载模式选择「浏览器 API」，保存后刷新页面再开启。",
+	errDownloadDirectory: "请输入合法的相对目录路径（不能以斜杠或盘符开头，不能包含 .. 或非法文件名字符）。"
 };
 
 // ../../packages/core/src/i18n/messages/zh-tw.ts
@@ -3335,6 +3659,7 @@ var zh_tw_default$1 = {
 	favoriteColorThreshold: "閾值（≤）",
 	favoriteColorPicker: "徽章顏色",
 	autoFavoriteOnDownload: "下載原圖時自動收藏",
+	longImage: "長圖",
 	longImageAspectRatio: "長圖高寬比閾值",
 	longImageAspectRatioDesc: "高寬比達到或超過此值且高度超出視窗的直圖，將啟用頂部清晰預覽與縱向捲動瀏覽。",
 	tags: "標籤",
@@ -3401,7 +3726,15 @@ var zh_tw_default$1 = {
 	retryDownload: "重試下載 %1",
 	removeDownload: "移除 %1 的紀錄",
 	downloadFailed: "下載失敗：%1",
-	downloadNetworkError: "網路錯誤"
+	downloadNetworkError: "網路錯誤",
+	separateSensitiveDownloads: "敏感內容單獨存放至子資料夾",
+	separateSensitiveDownloadsDesc: "將敏感與極端敏感內容儲存至瀏覽器預設下載目錄下的子資料夾。需要 Tampermonkey 開啟「瀏覽器 API」下載模式。",
+	sensitiveDownloadDirectory: "敏感內容資料夾名稱",
+	sensitiveDownloadDirectoryDesc: "相對於瀏覽器預設下載目錄的路徑（如 sensitive 或 nsfw），留空則使用預設資料夾 sensitive。",
+	extremeDownloadDirectory: "極端敏感內容資料夾名稱",
+	extremeDownloadDirectoryDesc: "用於 R-18G 或暴力血腥內容的相對路徑，留空則使用預設資料夾 extreme。",
+	errBrowserApiDownloadModeRequired: "需要 Tampermonkey「瀏覽器 API」下載模式。請開啟 Tampermonkey 管理面板 → 設定 → 設定模式改為進階 → 下載 BETA → 下載模式選擇「瀏覽器 API」，儲存後重新整理頁面再開啟。",
+	errDownloadDirectory: "請輸入合法的相對資料夾路徑（不可使用斜線或磁碟機代號開頭，不可包含 .. 或非法字元）。"
 };
 
 // ../../packages/core/src/i18n/index.ts
@@ -5898,6 +6231,7 @@ const previewStyle = `
     background: rgba(31, 31, 31, 0.8);
     text-align: center;
     pointer-events: none;
+    contain: layout style;
   }
   .hover-preview.interactive { pointer-events: auto; }
   .hover-preview.fullscreen {
@@ -5986,6 +6320,7 @@ const previewStyle = `
     box-sizing: border-box;
     padding: 12px;
     animation: pp-spin 1s linear infinite;
+    will-change: transform;
   }
   .preview-loading[data-overlay="true"] {
     position: absolute;
@@ -6018,8 +6353,8 @@ const previewStyle = `
     left: 0;
     width: 40%;
     background: linear-gradient(90deg, rgb(0, 150, 250), #8fd8ff);
-    box-shadow: 0 0 6px rgba(120, 205, 255, 0.8);
     animation: pp-progress 1.1s ease-in-out infinite;
+    will-change: transform;
   }
   .preview-retry {
     display: grid;
@@ -6261,7 +6596,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	const getPreloadCount = () => Math.max(1, Math.floor(options.preloadCount?.() ?? 2));
 	const decoded = createLru(getDecodedCacheCapacity(getPreloadCount()));
 	const visitedPages = createLru(300);
-	const autoFavoriteInFlight = /* @__PURE__ */ new Set();
+	const autoFavoriteInFlight = /* @__PURE__ */ new Map();
 	const panel = doc.createElement("section");
 	panel.className = "hover-preview";
 	panel.hidden = true;
@@ -6320,6 +6655,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	host.root.append(panel, press);
 	let target = null;
 	let targetId = null;
+	let lastEventTarget = null;
 	let hover;
 	let page;
 	let disposeMedia;
@@ -6369,6 +6705,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		longImage = next;
 		panel.dataset.longImage = String(next);
 		if (!next) stage.scrollTop = 0;
+		updateMeta();
 	}
 	function scrollLongImage(deltaY) {
 		if (!deltaY) return;
@@ -6555,10 +6892,12 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		}
 		resetHold();
 		displayed = void 0;
+		if (session && autoFavoriteInFlight.get(session.gallery.id) !== session.metaController) session.metaController.abort();
 		session = void 0;
 		clearPage();
 		hover?.abort();
 		target = targetId = null;
+		lastEventTarget = null;
 		stage.replaceChildren();
 		meta.replaceChildren();
 		pinned = false;
@@ -6614,8 +6953,15 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			if (background) badge.style.background = background;
 			if (label) badge.setAttribute("aria-label", label);
 			meta.append(badge);
+			return badge;
 		}
-		for (const badge of data?.badges ?? []) add(i18n.t(badge.text), badge.background);
+		const beforeBadges = (data?.badges ?? []).filter((badge) => badge.position !== "after");
+		const afterBadges = (data?.badges ?? []).filter((badge) => badge.position === "after");
+		for (const badge of beforeBadges) add(i18n.t(badge.text), badge.background);
+		if (longImage) {
+			const badge = add(i18n.t("longImage"), "rgb(14, 116, 144)");
+			badge.dataset.longImageBadge = "true";
+		}
 		const currentSettings = options.settings();
 		if (data?.favorite && currentSettings.showFavoriteCount) {
 			const favorite = data.favorite;
@@ -6628,7 +6974,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			const background = favorite.background ?? getFavoriteBadgeColor(favorite.count, currentSettings.favoriteColorTiers);
 			if (adapter.toggleFavorite && session) {
 				const current = session;
-				const pending = current.favoritePending;
+				const pending = current.favoritePending || autoFavoriteInFlight.has(current.gallery.id);
 				const control = doc.createElement("button");
 				control.type = "button";
 				control.className = "preview-badge preview-favorite";
@@ -6662,9 +7008,18 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				meta.append(badge);
 			}
 		}
+		for (const badge of afterBadges) add(i18n.t(badge.text), badge.background);
+	}
+	function setFavorite(current, favorite) {
+		const previous = current.meta?.favorite?.favorited;
+		if (previous !== void 0 && previous !== favorite.favorited) current.favoriteAnim = favorite.favorited ? "like" : "unlike";
+		current.meta = {
+			...current.meta,
+			favorite
+		};
 	}
 	async function toggleFavorite(current, favorite) {
-		if (current.favoritePending || !adapter.toggleFavorite || session !== current || current.signal.aborted) return;
+		if (current.favoritePending || autoFavoriteInFlight.has(current.gallery.id) || !adapter.toggleFavorite || session !== current || current.signal.aborted) return;
 		current.favoritePending = true;
 		updateMeta();
 		try {
@@ -6674,68 +7029,31 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				favorite,
 				signal: current.signal
 			});
-			if (next) {
-				current.favorite = next;
-				if (session === current && !current.signal.aborted && current.meta) {
-					const prevFavorited = current.meta.favorite?.favorited ?? favorite.favorited;
-					if (next.favorited !== prevFavorited) current.favoriteAnim = next.favorited ? "like" : "unlike";
-					current.meta = {
-						...current.meta,
-						favorite: next
-					};
-				}
-			}
+			if (next && session === current) setFavorite(current, next);
 		} catch {} finally {
 			current.favoritePending = false;
 			if (session === current) updateMeta();
 		}
 	}
 	async function triggerAutoFavorite(current) {
-		const galleryId = current.gallery.id;
-		if (!options.settings().autoFavoriteOnDownload || !adapter.toggleFavorite || current.favoritePending || autoFavoriteInFlight.has(galleryId)) return;
-		let favorite = current.meta?.favorite ?? current.favorite;
-		if (!favorite && current.metaPromise) {
-			const loaded = await current.metaPromise;
-			favorite = current.meta?.favorite ?? current.favorite ?? loaded?.favorite;
-		}
-		if (!favorite || favorite.favorited || current.favoritePending || autoFavoriteInFlight.has(galleryId) || session !== current || current.signal.aborted) return;
-		autoFavoriteInFlight.add(galleryId);
-		current.favoritePending = true;
+		const { gallery, metaController } = current;
+		if (!options.settings().autoFavoriteOnDownload || !adapter.toggleFavorite || current.favoritePending || current.meta?.favorite?.favorited || autoFavoriteInFlight.has(gallery.id)) return;
+		autoFavoriteInFlight.set(gallery.id, metaController);
 		updateMeta();
-		const request = new AbortController();
 		try {
+			if (!current.meta?.favorite) await current.metaPromise;
+			const favorite = current.meta?.favorite;
+			if (!favorite || favorite.favorited) return;
 			const next = await adapter.toggleFavorite({
-				gallery: current.gallery,
-				context: current.gallery.context,
+				gallery,
+				context: gallery.context,
 				favorite,
-				signal: request.signal
+				signal: metaController.signal
 			});
-			if (next) {
-				current.favorite = next;
-				if (session === current && !current.signal.aborted && current.meta) {
-					const prevFavorited = current.meta.favorite?.favorited ?? favorite.favorited;
-					if (next.favorited !== prevFavorited) current.favoriteAnim = next.favorited ? "like" : "unlike";
-					current.meta = {
-						...current.meta,
-						favorite: next
-					};
-				} else if (session && session.gallery.id === galleryId && !session.signal.aborted) {
-					const prevFavorited = session.meta?.favorite?.favorited ?? session.favorite?.favorited;
-					session.favorite = next;
-					if (session.meta) {
-						if (prevFavorited !== void 0 && next.favorited !== prevFavorited) session.favoriteAnim = next.favorited ? "like" : "unlike";
-						session.meta = {
-							...session.meta,
-							favorite: next
-						};
-						updateMeta();
-					}
-				}
-			}
+			if (next && session?.gallery.id === gallery.id) setFavorite(session, next);
 		} catch {} finally {
-			autoFavoriteInFlight.delete(galleryId);
-			current.favoritePending = false;
-			if (session === current) updateMeta();
+			autoFavoriteInFlight.delete(gallery.id);
+			if (session?.gallery.id === gallery.id) updateMeta();
 		}
 	}
 	function load(item, current) {
@@ -6895,6 +7213,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				panel.hidden = false;
 				position();
 				gallery = await maybeGallery;
+				if (target !== candidate || session) return;
 			} else gallery = maybeGallery;
 			if (current.signal.aborted) return;
 			if (!candidate.isConnected) {
@@ -6911,43 +7230,41 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				gallery,
 				requestedIndex: index,
 				signal: current.signal,
+				metaController: new AbortController(),
 				pending: /* @__PURE__ */ new Map(),
 				favoritePending: false
 			};
 			session = opened;
 			adapter.subscribeFavorite?.(gallery.context, current.signal, (favorite) => {
 				if (current.signal.aborted || session !== opened) return;
-				const prevFavorited = opened.meta?.favorite?.favorited;
-				opened.favorite = favorite;
-				if (!opened.meta) return;
-				if (prevFavorited !== void 0 && favorite.favorited !== prevFavorited) opened.favoriteAnim = favorite.favorited ? "like" : "unlike";
-				opened.meta = {
-					...opened.meta,
-					favorite
-				};
+				setFavorite(opened, favorite);
 				updateMeta();
 			});
 			panel.hidden = false;
 			position();
 			showPage();
-			opened.metaPromise = Promise.resolve().then(() => adapter.loadMeta?.(candidate, gallery.id, current.signal, gallery.context)).then((data) => {
+			opened.metaPromise = Promise.resolve().then(() => adapter.loadMeta?.(candidate, gallery.id, opened.metaController.signal, gallery.context)).then((data) => {
+				opened.meta = opened.meta?.favorite ? {
+					...data,
+					favorite: opened.meta.favorite
+				} : data;
 				if (!current.signal.aborted && session === opened) {
-					opened.meta = data && opened.favorite ? {
-						...data,
-						favorite: opened.favorite
-					} : data;
 					updateMeta();
 					if (page && !page.signal.aborted) tryCustomMedia(opened, page.signal);
 				}
-				return data;
-			}).catch(() => null);
+			}).catch(() => void 0);
 		} catch {
-			if (!current.signal.aborted) dismiss();
+			if (!current.signal.aborted && target === candidate) dismiss();
 		}
 	}
 	function changeTarget(candidate) {
 		const id = candidate ? adapter.getTargetId(candidate) : null;
 		if (candidate === target && id === targetId) return;
+		if (candidate && id !== null && id === targetId && target && (!target.isConnected || candidate.parentElement !== null && candidate.parentElement === target.parentElement)) {
+			target = candidate;
+			if (!session && !panel.hidden && hover) open(candidate, hover);
+			return;
+		}
 		dismiss();
 		if (!candidate || id === null) return;
 		target = candidate;
@@ -6955,7 +7272,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		const current = hover = new AbortController();
 		adapter.onHoverTarget?.(candidate);
 		hoverTimer = win.setTimeout(() => {
-			open(candidate, current);
+			if (target) open(target, current);
 		}, options.settings().hoverDelay);
 	}
 	function setModifier(held) {
@@ -6994,6 +7311,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			url,
 			filename: item.filename ?? sources.find((source) => source.url === url)?.filename ?? new URL(url).pathname.split("/").pop(),
 			recordLink: item.recordLink,
+			...item.resolveDirectory ? { resolveDirectory: item.resolveDirectory } : {},
 			...alternates.length ? { alternates } : {}
 		};
 		win.clearTimeout(noticeTimer);
@@ -7050,7 +7368,13 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		if (pinned || modifier) return;
 		originX = pointerX;
 		originY = pointerY;
-		if (!event.composedPath().includes(panel)) changeTarget(adapter.findTarget(resolveEventTarget(event)));
+		if (!event.composedPath().includes(panel)) {
+			const resolved = resolveEventTarget(event);
+			if (resolved !== lastEventTarget || target !== null && (!target.isConnected || adapter.getTargetId(target) !== targetId)) {
+				changeTarget(adapter.findTarget(resolved));
+				lastEventTarget = resolved;
+			}
+		}
 		if (!panel.hidden) schedulePosition();
 	}, true);
 	doc.addEventListener("pointerout", (event) => {
@@ -7143,7 +7467,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	win.addEventListener("resize", () => {
 		viewportWidth = doc.documentElement.clientWidth;
 		viewportHeight = doc.documentElement.clientHeight;
-		if (!panel.hidden) position();
+		if (!panel.hidden) schedulePosition();
 	});
 	win.addEventListener("blur", () => {
 		resetHold();
@@ -7263,7 +7587,8 @@ const [enablePreviewField, hoverDelayField, holdDelayField, overlayDelayField, d
 		label: "settings_field_autoFavoriteOnDownload_label",
 		description: "settings_field_autoFavoriteOnDownload_desc",
 		defaultValue: false
-	}
+	},
+	longImageAspectRatio: { defaultValue: 4 }
 });
 const generalSettingsFields = [{
 	key: "language",
@@ -7658,7 +7983,12 @@ const cacheSettingsFields = [
 		unit: "settings_unit_entries"
 	}
 ];
+const sensitiveDownloadFields = createSensitiveDownloadSettings({
+	group: "settings_group_download",
+	section: "common"
+});
 const downloadSettingsFields = [
+	...sensitiveDownloadFields,
 	{
 		key: "completedDownloadsMaxEntries",
 		kind: "number",
@@ -7846,10 +8176,10 @@ const schedulingSettingsFields = [
 const pixivSettingsFields = [
 	...generalSettingsFields,
 	...previewSettingsFields,
+	...downloadSettingsFields,
 	...sortSettingsFields,
 	...localTagsSettingsFields,
 	...cacheSettingsFields,
-	...downloadSettingsFields,
 	...networkSettingsFields,
 	...schedulingSettingsFields
 ];
@@ -7976,10 +8306,14 @@ function createFavoriteFilter(host, i18n, adapter, page = window) {
 // src/adapters/fav-filter.ts
 function hideFavoritedArtworks(doc = document) {
 	const view = doc.defaultView ?? window;
-	for (const svg of doc.querySelectorAll("svg")) {
-		if (view.getComputedStyle(svg).color !== "rgb(255, 64, 96)") continue;
+	const itemsToHide = /* @__PURE__ */ new Set();
+	for (const svg of doc.querySelectorAll("li svg, div.col-span-2 svg")) {
 		const item = svg.closest("li, div.col-span-2");
-		if (!item) continue;
+		if (!item || item.dataset.ppFavHidden === "true" || itemsToHide.has(item)) continue;
+		if (view.getComputedStyle(svg).color !== "rgb(255, 64, 96)") continue;
+		itemsToHide.add(item);
+	}
+	for (const item of itemsToHide) {
 		item.hidden = true;
 		item.style.setProperty("display", "none", "important");
 		item.dataset.ppFavHidden = "true";
@@ -8033,10 +8367,28 @@ const createPendingPromiseCache = () => {
 		return promise;
 	} };
 };
+/**
+* 让当前调用方响应取消信号，而不中止底层共享的 Promise。
+*/
+const raceWithSignal = (promise, signal) => {
+	if (!signal) return promise;
+	if (signal.aborted) return Promise.reject(signal.reason);
+	return new Promise((resolve, reject) => {
+		const onAbort = () => reject(signal.reason);
+		signal.addEventListener("abort", onAbort, { once: true });
+		promise.then((value) => {
+			signal.removeEventListener("abort", onAbort);
+			resolve(value);
+		}, (error) => {
+			signal.removeEventListener("abort", onAbort);
+			reject(error);
+		});
+	});
+};
 
 // src/constants/index.ts
 /** 版本号，发生改变时将会弹窗 */
-const g_version = "2026.1211.0";
+const g_version = "2026.1214.0";
 /** 默认设置 */
 const g_defaultSettings = pixivSettingsSchema.defaults;
 /** 加载中占位图片 */
@@ -8048,8 +8400,6 @@ const SORT_NEXT_PAGE_EVENT_NAME = "PIXIV_PREVIEWER_JUMP_TO_NEXT_PAGE";
 /** 各模块注入的 `<style>` 节点 ID，用于避免重复注入 */
 const PREVIEW_STYLE_ID = "pp-preview-styles";
 const LOCAL_TAGS_STYLE_ID = "pp-local-tags-styles";
-/** R18G 作品原图下载目录 */
-const R18G_DOWNLOAD_DIRECTORY = "r18-g";
 /** R18 标签列表，全小写 */
 const R18_TAGS = ["r-18", "r18"];
 /** R18G 标签列表，全小写 */
@@ -8142,8 +8492,8 @@ const createIdleCoalescer = (getTimeoutMs, scheduleIdle = (callback, options) =>
 
 // src/databases/connection.ts
 const INDEX_DB_NAME = "PIXIV_PREVIEWER_L";
-/** 4：为 IndexedDB 缓存表增加 lastAccessedAt 索引以支持近似 LRU 淘汰 */
-const INDEX_DB_VERSION = 4;
+/** 5：重建缓存表，作品详情改用账号与作品 ID 组成的缓存键 */
+const INDEX_DB_VERSION = 5;
 const ILLUSTRATION_DETAILS_CACHE_TABLE_KEY = "illustrationDetailsCache";
 const ILLUST_PAGES_CACHE_TABLE_KEY = "illustPagesCache";
 const UGOIRA_FRAMES_CACHE_TABLE_KEY = "ugoiraFramesCache";
@@ -8184,7 +8534,7 @@ const openDatabase = () => new Promise((resolve, reject) => {
 		CACHE_TABLE_KEYS.forEach((key) => {
 			if (db.objectStoreNames.contains(key)) db.deleteObjectStore(key);
 		});
-		const detailsStore = db.createObjectStore(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, { keyPath: "id" });
+		const detailsStore = db.createObjectStore(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, { keyPath: "cacheKey" });
 		detailsStore.createIndex(STATIC_DATE_INDEX, "staticDate");
 		detailsStore.createIndex(LAST_ACCESSED_AT_INDEX, "lastAccessedAt");
 		const pagesStore = db.createObjectStore(ILLUST_PAGES_CACHE_TABLE_KEY, { keyPath: "id" });
@@ -8460,8 +8810,11 @@ const discardPendingIllustrationDetailsCache = () => {
 	pendingDetailsBatch.clear();
 };
 /** 将作品详情加入微批队列，合并排序或连续预览时的多次单条写入 */
-const enqueueIllustrationDetailsCache = (illustration) => {
-	pendingDetailsBatch.set(illustration.id, { details: illustration });
+const enqueueIllustrationDetailsCache = (cacheKey, illustration) => {
+	pendingDetailsBatch.set(cacheKey, {
+		cacheKey,
+		details: { ...illustration }
+	});
 	if (pendingDetailsBatch.size >= DETAIL_WRITE_BATCH_MAX_SIZE) {
 		flushIllustrationDetailsCache();
 		return;
@@ -8479,12 +8832,13 @@ const writeIllustrationDetailsBatch = async (items, now = Date.now()) => {
 	const generation = detailsCacheGeneration;
 	const saved = await runTransaction(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, (store) => {
 		if (generation !== detailsCacheGeneration) return;
-		cacheable.forEach(({ details: illustration, dirty }) => {
-			const request = store.get(illustration.id);
+		cacheable.forEach(({ cacheKey, details: illustration, dirty }) => {
+			const request = store.get(cacheKey);
 			request.onsuccess = () => {
 				const existing = request.result;
 				const entry = {
 					...illustration,
+					cacheKey,
 					staticDate: existing?.staticDate ?? now,
 					cacheDate: dirty ? 0 : now,
 					lastAccessedAt: now
@@ -8503,20 +8857,20 @@ const writeIllustrationDetailsBatch = async (items, now = Date.now()) => {
 	return saved;
 };
 /** 读取作品详情缓存。静态字段超过有效期时删除缓存并返回 `null` */
-const getCachedIllustrationDetails = async (id, now = Date.now(), mutableMaxAge = getSettings().illustrationMutableCacheTtlMs) => {
-	const queued = pendingDetailsBatch.get(id);
+const getCachedIllustrationDetails = async (cacheKey, now = Date.now(), mutableMaxAge = getSettings().illustrationMutableCacheTtlMs) => {
+	const queued = pendingDetailsBatch.get(cacheKey);
 	if (queued) return {
 		details: { ...queued.details },
 		mutableFresh: !queued.dirty
 	};
 	const { illustrationStaticCacheTtlMs } = getSettings();
-	const entry = await runRequest(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, "readonly", (store) => store.get(id));
+	const entry = await runRequest(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, "readonly", (store) => store.get(cacheKey));
 	if (!entry) return null;
 	if (isCacheExpired(entry.staticDate, illustrationStaticCacheTtlMs, now)) {
-		deleteCachedIllustrationDetails([id]);
+		deleteCachedIllustrationDetails([cacheKey]);
 		return null;
 	}
-	touchCacheAccess(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, id, now);
+	touchCacheAccess(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, cacheKey, now);
 	return {
 		details: stripCacheMetadata(entry),
 		mutableFresh: !isCacheExpired(entry.cacheDate, mutableMaxAge, now)
@@ -8525,6 +8879,7 @@ const getCachedIllustrationDetails = async (id, now = Date.now(), mutableMaxAge 
 /** 移除只用于缓存管理的时间字段，避免泄露到业务数据中 */
 const stripCacheMetadata = (entry) => {
 	const details = { ...entry };
+	delete details.cacheKey;
 	delete details.staticDate;
 	delete details.cacheDate;
 	delete details.lastAccessedAt;
@@ -8534,19 +8889,20 @@ const stripCacheMetadata = (entry) => {
 * 收藏状态变更后原地更新缓存中的 `bookmarkId` 并将 `cacheDate` 标脏，
 * 保留静态字段与 stale-if-error 兜底能力。
 */
-const patchCachedIllustrationBookmark = async (id, bookmarkId) => {
-	const queued = pendingDetailsBatch.get(id);
+const patchCachedIllustrationBookmark = async (cacheKey, bookmarkId) => {
+	const queued = pendingDetailsBatch.get(cacheKey);
 	if (queued) {
 		const next = { ...queued.details };
 		if (bookmarkId) next.bookmarkId = bookmarkId;
 		else delete next.bookmarkId;
-		pendingDetailsBatch.set(id, {
+		pendingDetailsBatch.set(cacheKey, {
+			cacheKey,
 			details: next,
 			dirty: true
 		});
 	}
 	return runTransaction(ILLUSTRATION_DETAILS_CACHE_TABLE_KEY, (store) => {
-		const request = store.get(id);
+		const request = store.get(cacheKey);
 		request.onsuccess = () => {
 			const existing = request.result;
 			if (!existing) return;
@@ -8558,7 +8914,7 @@ const patchCachedIllustrationBookmark = async (id, bookmarkId) => {
 			else delete next.bookmarkId;
 			const putRequest = store.put(next);
 			putRequest.onerror = () => {
-				iLog.w(`An error occurred while patching cached bookmark of illustration ${id}`, putRequest.error);
+				iLog.w(`An error occurred while patching cached bookmark of illustration ${existing.id}`, putRequest.error);
 			};
 		};
 	});
@@ -8802,7 +9158,10 @@ function parsePng(data) {
 		if (end > data.length) return null;
 		const type = String.fromCharCode(data[offset + 4], data[offset + 5], data[offset + 6], data[offset + 7]);
 		const chunkData = data.subarray(offset + 8, offset + 8 + length);
-		if (type === "IHDR") ihdr = chunkData.slice();
+		if (type === "IHDR") {
+			if (chunkData[9] === 3) return null;
+			ihdr = chunkData.slice();
+		} else if (type === "tRNS") return null;
 		else if (type === "IDAT") idat.push(chunkData);
 		else if (type === "IEND") break;
 		offset = end;
@@ -8818,13 +9177,13 @@ function sameIhdr(left, right) {
 }
 /**
 * 将尺寸与 PNG 头一致的帧组装为无限循环的 APNG。
-* 任一帧不是 PNG 或 IHDR 不一致时抛错，调用方应改用重编码路径。
+* 任一帧无法直接复用或 IHDR 不一致时抛错，调用方应改用重编码路径。
 */
 function buildApng(frames) {
 	if (!frames[0]) throw new Error("No frames for APNG");
 	const parsed = frames.map(({ data }) => parsePng(data));
 	const first = parsed[0];
-	if (!first) throw new Error("The first APNG frame is not a PNG");
+	if (!first) throw new Error("The first APNG frame requires re-encoding");
 	if (!parsed.every((png) => png !== null && sameIhdr(png.ihdr, first.ihdr))) throw new Error("APNG frames must share the same PNG header");
 	const width = readUint32(first.ihdr, 0);
 	const height = readUint32(first.ihdr, 4);
@@ -8971,9 +9330,9 @@ const flushLocalTagState = async () => {
 		clearTimeout(persistTimer);
 		persistTimer = null;
 	}
-	if (!pendingEdits.length) return;
+	if (!pendingEdits.length) return true;
 	try {
-		await navigator.locks.request(LOCAL_TAGS_KEY, () => {
+		await navigator.locks.request(LOCAL_TAGS_KEY, async () => {
 			if (!pendingEdits.length) return;
 			const state = readLocalTagState();
 			let changed = false;
@@ -8982,8 +9341,10 @@ const flushLocalTagState = async () => {
 			pendingEdits.length = 0;
 			localTagState.invalidate();
 		});
+		return true;
 	} catch (error) {
 		iLog.e("Failed to save local tags:", error);
+		return false;
 	}
 };
 /** 在浏览器锁内把待提交的标签翻译写入应用到最新的存储状态。 */
@@ -9215,14 +9576,16 @@ const clearLocalTagCaches = async () => {
 		}
 		return changed;
 	});
-	await Promise.all([flushLocalTagState(), navigator.locks.request(LOCAL_TAG_TRANSLATIONS_KEY, () => {
+	const [metadataCleared, translationsCleared] = await Promise.all([flushLocalTagState(), navigator.locks.request(LOCAL_TAG_TRANSLATIONS_KEY, async () => {
 		GM_deleteValues([LOCAL_TAG_TRANSLATIONS_KEY]);
-		tagTranslationState.invalidate();
+		return true;
 	}).catch((error) => {
 		iLog.e("Failed to clear tag translation cache:", error);
+		return false;
 	})]);
 	localTagState.invalidate();
 	tagTranslationState.invalidate();
+	return metadataCleared && translationsCleared;
 };
 
 // ../../packages/core/src/infra/object.ts
@@ -9247,8 +9610,39 @@ const subscribersByPage = /* @__PURE__ */ new WeakMap();
 function jsonType(contentType) {
 	return /[/+]json$/i.test(contentType?.split(";")[0].trim() ?? "");
 }
+function parseJsonText(text, isJsonContentType) {
+	const trimmed = text.trimStart();
+	if (!isJsonContentType && !trimmed.startsWith("{") && !trimmed.startsWith("[")) return;
+	return JSON.parse(text);
+}
+function requestFields(body) {
+	if (typeof body === "string") {
+		if (body.trimStart().startsWith("{")) return JSON.parse(body);
+		return Object.fromEntries(new URLSearchParams(body));
+	}
+	if (body && "get" in body && "forEach" in body) {
+		const fields = Object.create(null);
+		body.forEach((value, key) => {
+			fields[key] = value;
+		});
+		return fields;
+	}
+	return {};
+}
+function matchingBody(subscribers, body) {
+	let fields;
+	return subscribers.filter(({ matchesBody }) => {
+		try {
+			if (!matchesBody) return true;
+			fields ??= requestFields(body);
+			return matchesBody(fields);
+		} catch {
+			return false;
+		}
+	});
+}
 function matching(subscribers, url) {
-	return Array.from(subscribers).filter(({ matches }) => {
+	return subscribers.filter(({ matches }) => {
 		try {
 			return matches(url);
 		} catch {
@@ -9262,44 +9656,62 @@ async function dispatch(subscribers, data, url) {
 function install(page, subscribers) {
 	const fetch = page.fetch;
 	page.fetch = function(...args) {
+		let listeners = Array.from(subscribers);
+		const [input, init] = args;
+		const request = input && typeof input === "object" && "url" in input ? input : void 0;
+		const requestUrl = request?.url ?? String(input);
+		let body;
+		try {
+			if (init?.body == null && request?.body && listeners.some((s) => s.matchesBody && s.matches(requestUrl))) {
+				const copy = request.clone();
+				body = (copy.headers.get("content-type")?.startsWith("multipart/form-data") ? copy.formData() : copy.text()).catch(() => void 0);
+			}
+		} catch {}
+		if (!body) listeners = matchingBody(listeners, init?.body);
 		const result = Reflect.apply(fetch, this, args);
 		result.then(async (response) => {
-			if (!jsonType(response.headers.get("content-type"))) return;
-			const input = args[0];
-			const url = response.url || (typeof input === "object" && "url" in input ? input.url : String(input));
-			const receivers = matching(subscribers, url);
-			if (receivers.length) await dispatch(receivers, await response.clone().json(), url);
+			const url = response.url || requestUrl;
+			const receivers = matching(listeners, url);
+			if (!receivers.length) return;
+			const clone = response.clone();
+			const targets = body ? matchingBody(receivers, await body) : receivers;
+			if (!targets.length) return;
+			const parsed = jsonType(response.headers.get("content-type")) ? await clone.json() : parseJsonText(await clone.text(), false);
+			if (parsed !== void 0) await dispatch(targets, parsed, url);
 		}).catch(() => {});
 		return result;
 	};
 	const prototype = page.XMLHttpRequest.prototype;
 	const send = prototype.send;
-	const observed = /* @__PURE__ */ new WeakSet();
+	const observed = /* @__PURE__ */ new WeakMap();
 	prototype.send = function(body) {
-		if (!observed.has(this)) {
-			this.addEventListener("load", () => {
-				try {
-					const url = this.responseURL;
-					if (!jsonType(this.getResponseHeader("content-type"))) return;
-					const receivers = matching(subscribers, url);
-					if (!receivers.length) return;
-					const kind = this.responseType;
-					const response = kind === "" || kind === "text" ? this.responseText : this.response;
-					Promise.resolve().then(async () => {
-						if (kind === "json") await dispatch(receivers, structuredClone(response), url);
-						else {
-							const text = response instanceof Blob ? await response.text() : response instanceof ArrayBuffer ? new TextDecoder().decode(response) : response;
-							if (typeof text === "string") await dispatch(receivers, JSON.parse(text), url);
+		if (!observed.has(this)) this.addEventListener("load", () => {
+			try {
+				const url = this.responseURL;
+				const receivers = matching(observed.get(this) ?? [], url);
+				observed.set(this, []);
+				if (!receivers.length) return;
+				const isJson = jsonType(this.getResponseHeader("content-type"));
+				const kind = this.responseType;
+				const response = kind === "" || kind === "text" ? this.responseText : this.response;
+				Promise.resolve().then(async () => {
+					if (kind === "json") {
+						if (response !== null && response !== void 0) await dispatch(receivers, structuredClone(response), url);
+					} else {
+						const text = response instanceof Blob ? await response.text() : response instanceof ArrayBuffer ? new TextDecoder().decode(response) : response;
+						if (typeof text === "string") {
+							const parsed = parseJsonText(text, isJson);
+							if (parsed !== void 0) await dispatch(receivers, parsed, url);
 						}
-					}).catch(() => {});
-				} catch {}
-			});
-			observed.add(this);
-		}
+					}
+				}).catch(() => {});
+			} catch {}
+		});
+		observed.set(this, matchingBody(Array.from(subscribers), body));
 		return send.call(this, body);
 	};
 }
-function interceptNetwork(page, matches, consume) {
+function interceptNetwork(page, matches, consume, matchesBody) {
 	let subscribers = subscribersByPage.get(page);
 	if (!subscribers) {
 		subscribers = /* @__PURE__ */ new Set();
@@ -9308,7 +9720,8 @@ function interceptNetwork(page, matches, consume) {
 	}
 	const subscription = {
 		matches,
-		consume
+		consume,
+		matchesBody
 	};
 	subscribers.add(subscription);
 	return () => {
@@ -9415,7 +9828,7 @@ async function clickNativeFavoriteButton(options) {
 				observer = void 0;
 			}
 		}
-		const unsubscribe = interceptNetwork(page, matchesUrl, (payload, url) => {
+		const onResponse = (payload, url) => {
 			if (settled) return;
 			let result;
 			try {
@@ -9440,7 +9853,8 @@ async function clickNativeFavoriteButton(options) {
 				checkDomState();
 				if (!settled) finishResolve(result);
 			}, settleDelayMs);
-		});
+		};
+		const unsubscribe = interceptNetwork(page, matchesUrl, onResponse, options.matchesBody);
 		const timeoutTimer = setTimeout(() => {
 			finishReject(/* @__PURE__ */ new Error(`${label} timed out.`));
 		}, timeoutMs);
@@ -9462,16 +9876,30 @@ async function clickNativeFavoriteButton(options) {
 const pixivHosts = /* @__PURE__ */ new Set(["www.pixiv.net", "pixiv.net"]);
 const artworkPathRe = /^\/(?:[a-z]{2}\/)?artworks\/(\d+)(?:\/|$)/;
 const defaultBookmarkTimeoutMs = 8e3;
-function readPixivSession(signInMessage = "Pixiv bookmarks require a signed-in session.") {
-	const rawPageData = document.getElementById("__NEXT_DATA__")?.textContent;
-	if (!rawPageData) throw new Error(signInMessage);
+function readPageProps(element) {
+	const rawPageData = element?.textContent;
+	if (!rawPageData) return;
 	let pageData;
 	try {
 		pageData = JSON.parse(rawPageData);
 	} catch {
-		throw new Error(signInMessage);
+		return;
 	}
-	const props = pageData?.props?.pageProps;
+	return pageData?.props?.pageProps;
+}
+const viewers = /* @__PURE__ */ new WeakMap();
+function readPixivViewerId() {
+	const element = document.getElementById("__NEXT_DATA__");
+	const node = element?.firstChild;
+	if (node && viewers.has(node)) return viewers.get(node);
+	const props = readPageProps(element);
+	const viewer = props?.isLoggedIn === false ? "guest" : props?.isLoggedIn && props.gaUserData?.userId;
+	if (!viewer) return;
+	if (node) viewers.set(node, String(viewer));
+	return String(viewer);
+}
+function readPixivSession(signInMessage = "Pixiv bookmarks require a signed-in session.") {
+	const props = readPageProps(document.getElementById("__NEXT_DATA__"));
 	if (!props?.isLoggedIn || !props.serverSerializedPreloadedState) throw new Error(signInMessage);
 	let state;
 	try {
@@ -9616,7 +10044,7 @@ function resolveNativeBookmarkButton(target, illustId, expectedFavorited) {
 		readState: readPixivBookmarkButtonState
 	});
 }
-async function clickNativeBookmarkButton$1(button, favorited, signal, options = {}) {
+async function clickNativeBookmarkButton$1(button, favorited, signal, options) {
 	const action = favorited ? "add" : "delete";
 	return clickNativeFavoriteButton({
 		button,
@@ -9628,6 +10056,7 @@ async function clickNativeBookmarkButton$1(button, favorited, signal, options = 
 			readPixivSession(options.signInMessage);
 		},
 		matchesUrl: (url) => isBookmarkMutationUrl(url, action),
+		matchesBody: (fields) => String(fields[favorited ? "illust_id" : "bookmark_id"]) === options.targetId,
 		confirmPayload: (payload) => confirmPixivBookmarkPayload(payload, favorited, options.unconfirmedMessage),
 		readState: readPixivBookmarkButtonState,
 		observeTarget: button,
@@ -9667,6 +10096,15 @@ const requestAttempt = (options, signal) => {
 		pending.then(resolve, reject);
 	}).finally(() => signal.removeEventListener("abort", abort));
 };
+const retryableStatuses = /* @__PURE__ */ new Set([
+	0,
+	408,
+	429,
+	500,
+	502,
+	503,
+	504
+]);
 const requestWithRetry = async (options) => {
 	const { retryDelay, maxRetryTimes, onRetry, onRateLimit, signal, ...restOptions } = options;
 	const maxAttempts = maxRetryTimes === void 0 ? getSettings().requestMaxAttempts ?? 1e400 : maxRetryTimes ?? 1e400;
@@ -9689,6 +10127,7 @@ const requestWithRetry = async (options) => {
 			if (responseData && !responseData.error) return response;
 		}
 		attempts += 1;
+		if (response && !retryableStatuses.has(response.status)) break;
 		const willRetry = attempts < maxAttempts;
 		if (response?.status === 429 && onRateLimit) onRateLimit(willRetry ? attempts : attempts - 1);
 		else if (willRetry) onRetry?.(response ?? lastError, attempts);
@@ -9728,11 +10167,25 @@ const addBookmark = async (illustId) => {
 const deleteBookmark = async (bookmarkId) => {
 	await postBookmark("delete", new URLSearchParams({ bookmark_id: bookmarkId }));
 };
-const clickNativeBookmarkButton = (button, favorited, signal, options = {}) => clickNativeBookmarkButton$1(button, favorited, signal, {
-	signInMessage: Texts.sort_bookmarkSignIn,
-	unconfirmedMessage: Texts.sort_bookmarkUnconfirmed,
-	...options
-});
+const clickNativeBookmarkButton = async (button, favorited, signal, options) => {
+	const viewer = readPixivViewerId();
+	const result = await clickNativeBookmarkButton$1(button, favorited, signal, {
+		signInMessage: Texts.sort_bookmarkSignIn,
+		unconfirmedMessage: Texts.sort_bookmarkUnconfirmed,
+		...options
+	});
+	if (viewer !== readPixivViewerId()) throw new Error(Texts.sort_bookmarkUnconfirmed);
+	return result;
+};
+const getIllustrationCacheKey = (illustId) => {
+	const viewer = readPixivViewerId();
+	return viewer ? `${viewer}:${illustId}` : void 0;
+};
+function applyBookmarkState(details, bookmarkId) {
+	const delta = Number(Boolean(bookmarkId)) - Number(Boolean(details.bookmarkId));
+	details.bookmarkId = bookmarkId;
+	if (delta) details.bookmarkUserTotal = Math.max(0, details.bookmarkUserTotal + delta);
+}
 const listeners = /* @__PURE__ */ new Map();
 /** 本页最近一次成功的收藏状态及其递增版本号，供之后打开或重建的控件复用。 */
 const knownBookmarks = /* @__PURE__ */ new Map();
@@ -9740,46 +10193,60 @@ let bookmarkVersion = 0;
 const getBookmarkVersion = () => bookmarkVersion;
 /** 订阅作品收藏状态；`signal` 中止时自动取消订阅。 */
 const subscribeBookmark = (illustId, listener, signal) => {
-	const set = listeners.get(illustId) ?? /* @__PURE__ */ new Set();
+	const key = getIllustrationCacheKey(illustId) ?? illustId;
+	const set = listeners.get(key) ?? /* @__PURE__ */ new Set();
 	set.add(listener);
-	listeners.set(illustId, set);
-	if (knownBookmarks.has(illustId)) listener(knownBookmarks.get(illustId)?.bookmarkId);
+	listeners.set(key, set);
+	const known = knownBookmarks.get(key);
+	if (known && !known.reconciled) listener(known.bookmarkId);
 	signal.addEventListener("abort", () => {
 		set.delete(listener);
-		if (!set.size) listeners.delete(illustId);
+		if (!set.size) listeners.delete(key);
 	}, { once: true });
 };
-/** 收到新鲜的 Pixiv 详情数据时，校正本页缓存的收藏状态并清理过期记录。 */
-const reconcileBookmark = (illustId, bookmarkId, sinceVersion) => {
+/** 缓存读取和网络请求都可能晚于收藏操作完成。 */
+const newerBookmark = (key, sinceVersion) => {
+	const known = knownBookmarks.get(key);
+	return known && known.version > sinceVersion ? known : void 0;
+};
+/** 保留版本号，防止更早发出的详情请求在校正后才返回。 */
+const reconcileBookmark = (key, bookmarkId, sinceVersion) => {
 	const fresh = bookmarkId || void 0;
-	const known = knownBookmarks.get(illustId);
+	const known = knownBookmarks.get(key);
 	if (known) {
-		if (known.version > sinceVersion) return;
-		knownBookmarks.delete(illustId);
-		if (known.bookmarkId === fresh) return;
+		if (known.version > sinceVersion) return known.bookmarkId;
+		known.reconciled = true;
+		if (known.bookmarkId === fresh) return fresh;
+		known.bookmarkId = fresh;
 	}
-	for (const listener of listeners.get(illustId) ?? []) listener(fresh);
+	for (const listener of listeners.get(key) ?? []) listener(fresh);
+	return fresh;
 };
 const clearKnownBookmark = (illustId) => {
-	knownBookmarks.delete(illustId);
+	knownBookmarks.delete(getIllustrationCacheKey(illustId) ?? illustId);
 };
 /** 同步原生按钮代理点击或直调接口后的收藏状态，失效详情缓存并通知订阅者。 */
 const syncNativeBookmark = (illustId, nextBookmarkId) => {
 	const next = nextBookmarkId || void 0;
 	bookmarkVersion += 1;
-	knownBookmarks.set(illustId, {
+	const cacheKey = getIllustrationCacheKey(illustId);
+	const key = cacheKey ?? illustId;
+	knownBookmarks.set(key, {
 		bookmarkId: next,
-		version: bookmarkVersion
+		version: bookmarkVersion,
+		reconciled: false
 	});
-	patchIllustrationBookmarkCache(illustId, next);
-	for (const listener of listeners.get(illustId) ?? []) listener(next);
+	if (cacheKey) patchIllustrationBookmarkCache(cacheKey, next);
+	for (const listener of listeners.get(key) ?? []) listener(next);
 	return next;
 };
 /** 切换作品收藏，成功后让缓存的详情失效并通知所有订阅者。 */
 const toggleBookmark = async (illustId, bookmarkId) => {
+	const viewer = readPixivViewerId();
 	let next;
 	if (bookmarkId) await deleteBookmark(bookmarkId);
 	else next = await addBookmark(illustId);
+	if (viewer !== readPixivViewerId()) throw new Error(Texts.sort_bookmarkUnconfirmed);
 	return syncNativeBookmark(illustId, next);
 };
 
@@ -9812,9 +10279,9 @@ const readNewIllustrationCache = (id) => {
 		return null;
 	}
 };
-const writeNewIllustrationCache = (details, now = Date.now()) => {
+const writeNewIllustrationCache = (cacheKey, details, now = Date.now()) => {
 	if (typeof sessionStorage === "undefined") return;
-	const key = getNewIllustrationCacheKey(details.id);
+	const key = getNewIllustrationCacheKey(cacheKey);
 	const value = JSON.stringify({
 		version: NEW_ILLUSTRATION_CACHE_VERSION,
 		cachedAt: now,
@@ -9845,7 +10312,7 @@ const patchNewIllustrationBookmark = (id, bookmarkId) => {
 	const nextDetails = { ...existing.details };
 	if (bookmarkId) nextDetails.bookmarkId = bookmarkId;
 	else delete nextDetails.bookmarkId;
-	writeNewIllustrationCache(nextDetails, 0);
+	writeNewIllustrationCache(id, nextDetails, 0);
 };
 /** 清理 Session Storage 中缓存的新作品详情，供“清除缓存”使用 */
 const clearNewIllustrationsCache = () => {
@@ -9854,18 +10321,19 @@ const clearNewIllustrationsCache = () => {
 };
 /** 使指定作品在 IndexedDB 与 Session Storage 中的详情缓存同时失效 */
 const invalidateIllustrationDetailsCache = (id) => {
-	deleteNewIllustrationCache(id);
-	return deleteCachedIllustrationDetails([id]);
+	const cacheKey = getIllustrationCacheKey(id);
+	if (!cacheKey) return Promise.resolve(false);
+	deleteNewIllustrationCache(cacheKey);
+	return deleteCachedIllustrationDetails([cacheKey]);
 };
 /** 收藏状态变更后原地更新 IndexedDB 与 Session Storage 中的缓存记录 */
-const patchIllustrationBookmarkCache = (id, bookmarkId) => {
-	patchNewIllustrationBookmark(id, bookmarkId);
-	return patchCachedIllustrationBookmark(id, bookmarkId);
+const patchIllustrationBookmarkCache = (cacheKey, bookmarkId) => {
+	patchNewIllustrationBookmark(cacheKey, bookmarkId);
+	return patchCachedIllustrationBookmark(cacheKey, bookmarkId);
 };
 /** 请求指定作品的详细信息 */
 const requestIllustrationDetails = async (id, retry) => {
 	const requestUrl = `/touch/ajax/illust/details?illust_id=${id}`;
-	const startVersion = getBookmarkVersion();
 	const getIllustDetailsRes = retry ? await requestWithRetry({
 		...retry,
 		url: requestUrl,
@@ -9874,9 +10342,7 @@ const requestIllustrationDetails = async (id, retry) => {
 		}
 	}) : await request({ url: requestUrl });
 	if (getIllustDetailsRes.status !== 200) return null;
-	const details = convertObjectKeysFromSnakeToCamel(getIllustDetailsRes.response.body.illust_details);
-	if (details) reconcileBookmark(details.id, details.bookmarkId, startVersion);
-	return details;
+	return convertObjectKeysFromSnakeToCamel(getIllustDetailsRes.response.body.illust_details);
 };
 /**
 * 从 IndexedDB / Session Storage 或接口获取指定作品的详细信息。
@@ -9889,33 +10355,47 @@ const requestIllustrationDetails = async (id, retry) => {
 */
 const getIllustrationDetailsWithCache = (id, { maxStale = 0, retry } = {}) => {
 	const signal = retry?.signal;
+	const cacheKey = getIllustrationCacheKey(id);
+	const key = cacheKey ?? id;
+	const startVersion = getBookmarkVersion();
 	const getDetails = async () => {
 		signal?.throwIfAborted();
 		const { illustrationMutableCacheTtlMs, newIllustrationNoCacheMs } = getSettings();
 		const now = Date.now();
 		const mutableMaxAge = illustrationMutableCacheTtlMs + maxStale;
-		let cached = await getCachedIllustrationDetails(id, now, mutableMaxAge);
+		let cached = cacheKey ? await getCachedIllustrationDetails(cacheKey, now, mutableMaxAge) : null;
 		signal?.throwIfAborted();
-		if (!cached) {
-			const sessionEntry = readNewIllustrationCache(id);
+		if (getIllustrationCacheKey(id) !== cacheKey) return null;
+		if (!cached && cacheKey) {
+			const sessionEntry = readNewIllustrationCache(cacheKey);
 			if (sessionEntry) cached = {
 				details: sessionEntry.details,
 				mutableFresh: now - sessionEntry.cachedAt <= mutableMaxAge
 			};
 		}
+		const cachedDetails = () => {
+			if (!cached) return null;
+			const newer = newerBookmark(key, startVersion);
+			if (newer) applyBookmarkState(cached.details, newer.bookmarkId);
+			return cached.details;
+		};
 		if (cached?.mutableFresh) {
 			iLog.d(`Use cached details of illustration ${id}`, cached.details);
-			return cached.details;
+			return cachedDetails();
 		}
 		try {
 			const illustDetails = await requestIllustrationDetails(id, retry);
 			signal?.throwIfAborted();
+			if (getIllustrationCacheKey(id) !== cacheKey) return null;
 			if (illustDetails) {
+				const bookmarkId = reconcileBookmark(key, illustDetails.bookmarkId, startVersion);
+				applyBookmarkState(illustDetails, bookmarkId);
+				if (!cacheKey) return illustDetails;
 				const fetchedAt = Date.now();
-				if (fetchedAt - illustDetails.uploadTimestamp * 1e3 <= newIllustrationNoCacheMs) writeNewIllustrationCache(illustDetails, fetchedAt);
+				if (fetchedAt - illustDetails.uploadTimestamp * 1e3 <= newIllustrationNoCacheMs) writeNewIllustrationCache(cacheKey, illustDetails, fetchedAt);
 				else {
-					deleteNewIllustrationCache(id);
-					enqueueIllustrationDetailsCache(illustDetails);
+					deleteNewIllustrationCache(cacheKey);
+					enqueueIllustrationDetailsCache(cacheKey, illustDetails);
 				}
 				return illustDetails;
 			}
@@ -9923,13 +10403,9 @@ const getIllustrationDetailsWithCache = (id, { maxStale = 0, retry } = {}) => {
 			signal?.throwIfAborted();
 			if (!(retry?.onRateLimit && error instanceof Error && "status" in error && error.status === 429)) iLog.w(`Failed to fetch details of illustration ${id}:`, error);
 		}
-		if (cached) {
-			iLog.d(`Use stale cached details of illustration ${id}`, cached.details);
-			return cached.details;
-		}
-		return null;
+		return getIllustrationCacheKey(id) === cacheKey ? cachedDetails() : null;
 	};
-	return retry ? getDetails() : pendingIllustrationDetails.run(`${id}|${maxStale}`, getDetails);
+	return retry || !cacheKey ? getDetails() : pendingIllustrationDetails.run(`${cacheKey}|${maxStale}`, getDetails);
 };
 /** 获取用户发布的所有作品，按照发布时间倒叙 */
 const getUserIllustrations = async (userId, controls) => {
@@ -10083,12 +10559,17 @@ const getCacheUsage = async () => {
 const clearAllLocalCaches = async () => {
 	discardPendingIllustrationDetailsCache();
 	clearPendingAccessUpdates();
-	clearUserIllustrationsCache();
-	clearNewIllustrationsCache();
-	await clearLocalTagCaches();
-	const cleared = await clearCacheTables(CACHE_TABLE_KEYS);
-	if (!cleared) iLog.w("Failed to clear some IndexedDB caches.");
-	return cleared;
+	let sessionCleared = true;
+	try {
+		clearUserIllustrationsCache();
+		clearNewIllustrationsCache();
+	} catch (error) {
+		sessionCleared = false;
+		iLog.e("Failed to clear session storage:", error);
+	}
+	const [tagsCleared, tablesCleared] = await Promise.all([clearLocalTagCaches(), clearCacheTables(CACHE_TABLE_KEYS)]);
+	if (!tablesCleared) iLog.w("Failed to clear some IndexedDB caches.");
+	return sessionCleared && tagsCleared && tablesCleared;
 };
 
 // src/services/preview.ts
@@ -10130,7 +10611,6 @@ const requestTagTopBody = async (tag) => {
 	});
 	const data = response.response;
 	if (response.status !== 200 || data.error || !data.body) throw new Error(data.message || "标签信息加载失败");
-	recordTagTotal(tag, data.body);
 	return data.body;
 };
 /** 提取中文翻译，未找到翻译或翻译与标签相同时返回空字符串 */
@@ -10149,7 +10629,7 @@ const getTagTranslation = (tag) => {
 		return translation;
 	});
 };
-/** 获取标签当前的插画漫画作品总数，同时记录为上次访问总数 */
+/** 查询标签当前的插画漫画作品总数，不改变上次访问记录 */
 const getTagCurrentTotal = (tag) => pendingTotals.run(tag, () => requestTagTopBody(tag).then((body) => getIllustMangaTotal(body)));
 const getTagDetails = (tag) => {
 	const cached = getCachedLocalTagDetails(tag);
@@ -10380,21 +10860,6 @@ var ZipImagePlayer = class {
 // src/features/ugoira-renderer.ts
 const ugoiraMetaCache = createLru(100);
 const pendingUgoiraMeta = createPendingPromiseCache();
-function raceWithSignal(promise, signal) {
-	if (!signal) return promise;
-	if (signal.aborted) return Promise.reject(signal.reason);
-	return new Promise((resolve, reject) => {
-		const onAbort = () => reject(signal.reason);
-		signal.addEventListener("abort", onAbort, { once: true });
-		promise.then((value) => {
-			signal.removeEventListener("abort", onAbort);
-			resolve(value);
-		}, (error) => {
-			signal.removeEventListener("abort", onAbort);
-			reject(error);
-		});
-	});
-}
 function setUgoiraMetaCacheMaxEntries(maxEntries) {
 	ugoiraMetaCache.setMaxSize(maxEntries);
 }
@@ -10521,10 +10986,11 @@ function yieldToMain() {
 	if (scheduler?.yield) return scheduler.yield();
 	return new Promise((resolve) => setTimeout(resolve, 0));
 }
-async function fetchUgoiraZip(source, onProgress, signal) {
+async function fetchUgoiraZip(source, onProgress, onBytes, signal) {
 	signal.throwIfAborted();
 	let lastPercent = -1;
 	const request = requestBlob(source, { headers: { Referer: "https://www.pixiv.net/" } }, (loaded, total) => {
+		onBytes(loaded);
 		if (!total) return;
 		const percent = Math.min(ZIP_PROGRESS_END, loaded / total * ZIP_PROGRESS_END);
 		if (percent < lastPercent + 1) return;
@@ -10540,12 +11006,12 @@ async function fetchUgoiraZip(source, onProgress, signal) {
 		signal.removeEventListener("abort", abort);
 	}
 }
-async function loadFrameSource({ tools, metadata, onProgress, signal, cachedFrames }) {
+async function loadFrameSource({ tools, metadata, onProgress, onBytes, signal, cachedFrames }) {
 	if (cachedFrames) {
 		onProgress(ZIP_PROGRESS_END);
 		return { cachedFrames };
 	}
-	const zip = await fetchUgoiraZip(metadata.src, onProgress, signal);
+	const zip = await fetchUgoiraZip(metadata.src, onProgress, onBytes, signal);
 	signal.throwIfAborted();
 	return { entries: tools.unzipSync(zip) };
 }
@@ -10679,7 +11145,7 @@ async function encodeUgoiraApng({ metadata, source, onProgress, signal }) {
 	onProgress(100);
 	return new Blob([bytes], { type: "image/apng" });
 }
-async function createUgoiraAnimation({ tools, galleryId, format, onProgress, signal }) {
+async function createUgoiraAnimation({ tools, galleryId, format, onProgress, onBytes, signal }) {
 	const cached = await getCachedUgoiraFrames(galleryId).catch(() => null);
 	signal.throwIfAborted();
 	const cachedFrames = cached?.frames.length ? cached.frames : void 0;
@@ -10697,6 +11163,7 @@ async function createUgoiraAnimation({ tools, galleryId, format, onProgress, sig
 		tools,
 		metadata,
 		onProgress,
+		onBytes,
 		signal,
 		cachedFrames
 	});
@@ -10782,13 +11249,17 @@ const checkIsR18 = (tags) => {
 const checkIsR18G = (tags) => {
 	return checkUsingTags(tags, R18G_TAGS);
 };
+const getIllustrationSensitivity = (tags) => {
+	if (checkIsR18G(tags)) return "extreme";
+	if (checkIsR18(tags)) return "sensitive";
+	return "none";
+};
 /**
-* 获取作品原图下载时使用的子目录。
-* R18G 作品优先归入 r18-g 目录，R18 作品归入 r18 目录，其他作品返回 `undefined`。
+* 获取作品原图或动图下载时使用的子目录。
+* 开启敏感内容分目录后，R18G 优先归入 extreme 目录，R18 归入 sensitive 目录，其余返回 `undefined`。
 */
-const getDownloadDirectory = (tags) => {
-	if (checkIsR18G(tags)) return R18G_DOWNLOAD_DIRECTORY;
-	if (checkIsR18(tags)) return "r18";
+const getDownloadDirectory = (tags, settings) => {
+	return resolveSensitiveDownloadDirectory(settings, getIllustrationSensitivity(tags));
 };
 const checkIsUgoira = (illustType) => {
 	return illustType === 2;
@@ -10833,13 +11304,10 @@ function disableUgoiraPlayOverlay(target) {
 }
 /** 把收藏状态写回详情；重复应用同一状态不会再次改变收藏数。 */
 function applyBookmark(details, bookmarkId) {
-	const wasBookmarked = Boolean(details.bookmarkId);
-	const bookmarked = Boolean(bookmarkId);
-	details.bookmarkId = bookmarkId;
-	if (bookmarked !== wasBookmarked) details.bookmarkUserTotal = Math.max(0, details.bookmarkUserTotal + (bookmarked ? 1 : -1));
+	applyBookmarkState(details, bookmarkId);
 	return {
 		count: details.bookmarkUserTotal,
-		favorited: bookmarked
+		favorited: Boolean(bookmarkId)
 	};
 }
 function buildItems(illustId, pages) {
@@ -10902,21 +11370,6 @@ pixiv-icon[name="24/Play"] {
 	const pagesCache = createLru(initialCacheMax);
 	const pendingIllustPages = createPendingPromiseCache();
 	setUgoiraMetaCacheMaxEntries(initialCacheMax);
-	function raceWithSignal(promise, signal) {
-		if (!signal) return promise;
-		if (signal.aborted) return Promise.reject(signal.reason);
-		return new Promise((resolve, reject) => {
-			const onAbort = () => reject(signal.reason);
-			signal.addEventListener("abort", onAbort, { once: true });
-			promise.then((value) => {
-				signal.removeEventListener("abort", onAbort);
-				resolve(value);
-			}, (error) => {
-				signal.removeEventListener("abort", onAbort);
-				reject(error);
-			});
-		});
-	}
 	async function loadIllustPages(illustId, signal) {
 		const memoryCached = pagesCache.get(illustId);
 		if (memoryCached) return memoryCached;
@@ -11029,7 +11482,10 @@ pixiv-icon[name="24/Play"] {
 			try {
 				const nativeMatch = resolveNativeBookmarkButton(context?.target, details.id, currentlyBookmarked);
 				if (nativeMatch?.status === "ready") {
-					const nextBookmarkId = await clickNativeBookmarkButton(nativeMatch.button, nextBookmarked, signal, { page: unsafeWindow });
+					const nextBookmarkId = await clickNativeBookmarkButton(nativeMatch.button, nextBookmarked, signal, {
+						page: unsafeWindow,
+						targetId: details.bookmarkId || details.id
+					});
 					return applyBookmark(details, syncNativeBookmark(details.id, nextBookmarkId));
 				}
 				return applyBookmark(details, await toggleBookmark(details.id, details.bookmarkId));
@@ -11068,12 +11524,13 @@ pixiv-icon[name="24/Play"] {
 							filename: `${gallery.id}_ugoira.${format}`,
 							recordLink: `https://www.pixiv.net/artworks/${gallery.id}`,
 							thumbnail: cover,
-							resolveDirectory: () => getDownloadDirectory(tags ?? []),
-							createBlob: (report, signal) => createUgoiraAnimation({
+							resolveDirectory: () => getDownloadDirectory(tags ?? [], getSettings()),
+							createBlob: (report, signal, onBytes) => createUgoiraAnimation({
 								tools,
 								galleryId: gallery.id,
 								format,
 								onProgress: report,
+								onBytes,
 								signal
 							})
 						}, onProgress);
@@ -11104,7 +11561,7 @@ pixiv-icon[name="24/Play"] {
 			});
 			return downloadManager.start({
 				...input,
-				resolveDirectory: () => getDownloadDirectory(tags ?? [])
+				resolveDirectory: () => getDownloadDirectory(tags ?? [], getSettings())
 			}, onProgress);
 		}
 	});
@@ -11117,27 +11574,6 @@ pixiv-icon[name="24/Play"] {
 		if (!next.enableAnimePreview && prev.enableAnimePreview) engine.stopCustomMedia();
 	});
 	return engine;
-}
-
-// ../../packages/core/src/infra/debounce.ts
-function debounce(func, delay = 100) {
-	let timeout = null;
-	const debounced = function(...args) {
-		if (timeout !== null) clearTimeout(timeout);
-		const wait = typeof delay === "function" ? delay() : delay;
-		timeout = setTimeout(() => {
-			timeout = null;
-			func(...args);
-		}, wait);
-	};
-	debounced.cancel = () => {
-		if (timeout !== null) {
-			clearTimeout(timeout);
-			timeout = null;
-		}
-	};
-	debounced.isPending = () => timeout !== null;
-	return debounced;
 }
 
 // src/features/local-tags-store.ts
@@ -11844,7 +12280,7 @@ const extractTagSearchBody = (data) => {
 	return response.body;
 };
 const recordTagSearchTotal = (tag, data) => {
-	if (!getSettings().enableLocalTags) return false;
+	if (!getSettings().enableLocalTags || getTagFromPath(location.pathname) !== tag) return false;
 	const body = extractTagSearchBody(data);
 	if (body === void 0) return false;
 	recordTagTotal(tag, body);
@@ -11984,7 +12420,7 @@ const loadLocalTags = () => {
 		const activeLink = popover.getActiveLink();
 		if (activeLink && !$.contains($("html").get(0), activeLink)) hidePopover();
 		strips.mountEntries();
-	}, () => getSettings().localTagRenderDebounceMs);
+	}, () => getSettings().localTagRenderDebounceMs, { maxWait: () => Math.max(500, getSettings().localTagRenderDebounceMs * 3) });
 	const observer = new MutationObserver(debouncedObserver);
 	observer.observe($("body").get(0), {
 		childList: true,
@@ -12270,8 +12706,9 @@ const filterAndSortDetailedIllustrations = (detailedIllustrations, { favFilter, 
 		missingBookmarkCounts += 1;
 		if (favFilter <= 0) filtered.push(illustration);
 	} else if (illustration.bookmarkUserTotal >= favFilter) filtered.push(illustration);
+	filtered.sort(orderType === "bookmark" ? (a, b) => b.bookmarkUserTotal - a.bookmarkUserTotal : (a, b) => Date.parse(b.createDate) - Date.parse(a.createDate));
 	return {
-		illustrations: orderType === "bookmark" ? [...filtered].sort((a, b) => b.bookmarkUserTotal - a.bookmarkUserTotal) : filtered,
+		illustrations: filtered,
 		missingBookmarkCounts
 	};
 };
@@ -13186,7 +13623,7 @@ const initializeDom = () => {
 			if (next.enableLocalTags) loadLocalTags();
 			else unloadLocalTags();
 		});
-		if (getStoredVersion() !== "2026.1211.0") showUpgradeNotice(host, pixivI18n, g_version, () => setStoredVersion(g_version));
+		if (getStoredVersion() !== "2026.1214.0") showUpgradeNotice(host, pixivI18n, g_version, () => setStoredVersion(g_version));
 		let cancelDeletedArtworkProbe;
 		const refreshDeletedArtworkLinks = () => {
 			cancelDeletedArtworkProbe?.();

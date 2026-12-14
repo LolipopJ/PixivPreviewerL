@@ -8,6 +8,8 @@ For versions 1.9.0 and earlier, see the [Greasy Fork version history](https://gr
 
 ## [Unreleased]
 
+## [2026.1214.0] - 2026-12-14
+
 ### Changed
 
 - Deduplicate `raceWithSignal` in the Pixiv preview adapter and Ugoira renderer by reusing `@previewer/core/infra/async`.
@@ -175,7 +177,8 @@ This section covers the `1.10.0-20261119` userscript on Greasy Fork, including t
 
 - Fixed missing local tag controls on English, Japanese, and Korean Pixiv tag pages.
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1209.0...master
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1214.0...master
+[2026.1214.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1211.0...v2026.1214.0
 [2026.1209.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1207.0...v2026.1209.0
 [2026.1207.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1206.0...v2026.1207.0
 [2026.1206.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1204.0...v2026.1206.0

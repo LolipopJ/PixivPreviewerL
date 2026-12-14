@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [2026.1214.0] - 2026-12-14
+
 ### 新增
 
 - 支持微博搜索页（`s.weibo.com`）：识别 `.media-piclist` / `.media-pic` 配图、`.card-comment` 转发卡片与 `.card-review` 评论配图；通过 `GM_xmlhttpRequest` 拉取完整画廊、Live 图与点赞信息；支持搜索页原生点赞按钮代理点击（兼容搜索页点赞接口与 `code: "100000"` 确认）及跨域 `setStatusLike` 回退（自动从 `weibo.com` 响应头提取 `XSRF-TOKEN`）；同时将下载管理按钮挂载在 `#pl_common_scrollToTop .m-gotop` 上方并在页面顶部隐藏 `.m-gotop` 时保留右下角入口。
@@ -68,7 +70,8 @@
 
 - 修复自定义封面而非静态缩略图的 GIF 与 Live 图卡片（包括微博以 `gif_mp4` 视频播放的 GIF）无法打开预览的问题，并在状态数据提供动态变体时保留 GIF 动画。
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1209.0...master
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1214.0...master
+[2026.1214.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1211.0...v2026.1214.0
 [2026.1209.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1207.0...v2026.1209.0
 [2026.1207.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1206.0...v2026.1207.0
 [2026.1206.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1204.0...v2026.1206.0

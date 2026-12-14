@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [2026.1214.0] - 2026-12-14
+
 ### Added
 
 - Show a localized `POTENTIAL` badge (`rgb(161, 98, 7)`) in the hover preview header for `possibly_sensitive` posts without per-media sensitive warnings, and localize all sensitivity badges (`EXTREME`, `NSFW`, `SENSITIVE`, `POTENTIAL`) across all 8 languages.
@@ -92,7 +94,8 @@
 - Give X's native like state priority once it changes from the state observed before a like or unlike made from the preview, including changes seen without a new timeline response.
 - Download and retry the same original URL candidates used by the preview, keeping the filename of the URL that succeeds and moving on when a candidate succeeds with a non-image body.
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1211.0...master
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1214.0...master
+[2026.1214.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1211.0...v2026.1214.0
 [2026.1211.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1209.0...v2026.1211.0
 [2026.1209.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1207.0...v2026.1209.0
 [2026.1207.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1206.0...v2026.1207.0

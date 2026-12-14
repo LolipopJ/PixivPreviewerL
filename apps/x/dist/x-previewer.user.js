@@ -8,7 +8,7 @@
 // @name:de             X Previewer
 // @name:fr             X Previewer
 // @namespace           https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/x
-// @version             2026.1211.0
+// @version             2026.1214.0
 // @description         Hover to preview and download original photos on X.
 // @description:zh-CN   悬浮预览并下载 X 推文原图。
 // @description:zh-TW   懸浮預覽並下載 X 推文原圖。
@@ -96,7 +96,13 @@ function createDownloadStore(options) {
 	const isLocalPending = options.isLocalPending ?? (() => false);
 	const listeners = /* @__PURE__ */ new Set();
 	let expiry;
-	let updateId = 0;
+	let refreshPromise;
+	let refreshScheduled = false;
+	let refreshDirty = false;
+	let trimPromise;
+	let trimScheduled = false;
+	let trimDirty = false;
+	let pendingTrimLimits;
 	const recordKey = (id) => prefix + id;
 	const read = (id) => {
 		const key = recordKey(id);
@@ -109,14 +115,37 @@ function createDownloadStore(options) {
 		const held = snapshot.some((record) => record.status === "downloading") ? new Set((await navigator.locks.query()).held?.map(({ name }) => name)) : void 0;
 		return snapshot.map((record) => resolveRecordStatus(record, held?.has(recordKey(record.id)))).sort((a, b) => b.createdAt - a.createdAt);
 	}
-	async function refresh() {
-		const id = ++updateId;
-		clearTimeout(expiry);
-		if (!listeners.size) return;
-		const snapshot = await records();
-		if (id !== updateId || !listeners.size) return;
-		if (snapshot.some((record) => record.status === "downloading" && !isLocalPending(record.id))) expiry = setTimeout(refresh, lockPollMs);
-		for (const listener of listeners) listener(snapshot);
+	function refresh() {
+		if (!listeners.size) {
+			clearTimeout(expiry);
+			return Promise.resolve();
+		}
+		if (refreshScheduled) return refreshPromise;
+		if (refreshPromise) {
+			refreshDirty = true;
+			return refreshPromise;
+		}
+		refreshScheduled = true;
+		refreshPromise = Promise.resolve().then(async () => {
+			try {
+				do {
+					refreshScheduled = false;
+					refreshDirty = false;
+					clearTimeout(expiry);
+					if (!listeners.size) return;
+					const snapshot = await records();
+					if (!listeners.size) return;
+					if (refreshDirty) continue;
+					if (snapshot.some((record) => record.status === "downloading" && !isLocalPending(record.id))) expiry = setTimeout(() => void refresh(), lockPollMs);
+					for (const listener of listeners) listener(snapshot);
+				} while (refreshDirty);
+			} finally {
+				refreshScheduled = false;
+				refreshDirty = false;
+				refreshPromise = void 0;
+			}
+		});
+		return refreshPromise;
 	}
 	function write(record) {
 		GM_setValues({
@@ -143,10 +172,34 @@ function createDownloadStore(options) {
 			refresh();
 		}
 	}
-	async function trimHistory(completedLimit, retryableLimit) {
-		const snapshot = await records();
-		const excess = [...snapshot.filter((record) => !isLocalPending(record.id)).filter((record) => isFinished(record.status)).slice(completedLimit), ...snapshot.filter((record) => !isLocalPending(record.id)).filter((record) => record.status !== "downloading" && !isFinished(record.status)).slice(retryableLimit)];
-		if (excess.length) await forget(excess);
+	function trimHistory(completedLimit, retryableLimit) {
+		pendingTrimLimits = {
+			completedLimit,
+			retryableLimit
+		};
+		if (trimScheduled) return trimPromise;
+		if (trimPromise) {
+			trimDirty = true;
+			return trimPromise;
+		}
+		trimScheduled = true;
+		trimPromise = Promise.resolve().then(async () => {
+			try {
+				do {
+					trimScheduled = false;
+					trimDirty = false;
+					const limits = pendingTrimLimits;
+					const snapshot = await records();
+					const excess = [...snapshot.filter((record) => !isLocalPending(record.id)).filter((record) => isFinished(record.status)).slice(limits.completedLimit), ...snapshot.filter((record) => !isLocalPending(record.id)).filter((record) => record.status !== "downloading" && !isFinished(record.status)).slice(limits.retryableLimit)];
+					if (excess.length) await forget(excess);
+				} while (trimDirty);
+			} finally {
+				trimScheduled = false;
+				trimDirty = false;
+				trimPromise = void 0;
+			}
+		});
+		return trimPromise;
 	}
 	GM_addValueChangeListener(changed, (_key, _old, _new, remote) => {
 		if (remote) refresh();
@@ -173,7 +226,7 @@ function createDownloadStore(options) {
 
 // ../../packages/core/src/downloads/transport.ts
 function isImageBlob(blob) {
-	return blob instanceof Blob && (!blob.type || blob.type.startsWith("image/") || blob.type === "application/octet-stream");
+	return blob instanceof Blob && blob.size > 0 && (!blob.type || blob.type.startsWith("image/") || blob.type === "application/octet-stream");
 }
 const fallbackSaveErrors = /* @__PURE__ */ new Set([
 	"not_enabled",
@@ -407,6 +460,10 @@ function createDownloadManager(options) {
 				if (update.loaded !== void 0) {
 					if (update.loaded <= record.loaded) return;
 					record.loaded = update.loaded;
+					if (record.generated) {
+						resetTimer();
+						return;
+					}
 					record.total = typeof update.total === "number" && Number.isFinite(update.total) && update.total > 0 ? update.total : null;
 				}
 				if (update.progress !== void 0) record.progress = Math.min(100, Math.max(0, Math.round(update.progress)));
@@ -450,7 +507,8 @@ function createDownloadManager(options) {
 		const sources = [{
 			url: record.url,
 			filename: record.filename
-		}, ...record.alternates ?? []];
+		}];
+		for (const alternate of record.alternates ?? []) if (!sources.some(({ url }) => url === alternate.url)) sources.push(alternate);
 		for (const [index, source] of sources.entries()) {
 			signal.throwIfAborted();
 			if (index > 0) report({ reset: true });
@@ -468,6 +526,7 @@ function createDownloadManager(options) {
 				}
 				record.url = source.url;
 				record.filename = source.filename;
+				if (record.alternates) record.alternates = sources.filter(({ url }) => url !== source.url);
 				return blob;
 			} catch (error) {
 				if (index === sources.length - 1) throw error;
@@ -531,7 +590,7 @@ function createDownloadManager(options) {
 			}, input.resolveDirectory, void 0, (report, signal) => input.createBlob((percent) => {
 				report({ progress: percent });
 				onProgress?.(percent);
-			}, signal));
+			}, signal, (loaded) => report({ loaded })));
 		});
 		if (result) await trimHistory();
 		return result;
@@ -843,6 +902,49 @@ const favoriteActiveIcon = `<svg aria-hidden="true" focusable="false" viewBox="0
           stroke-linecap="round" />
     <circle cx="17.4" cy="7.8" r="0.85" fill="rgba(255, 255, 255, 0.35)" />
 </svg>`;
+
+// ../../packages/core/src/infra/debounce.ts
+function rafThrottle(func, host = globalThis, options = {}) {
+	let frame = null;
+	let pendingTrailing = false;
+	let latestArgs;
+	const run = () => {
+		frame = null;
+		if (!pendingTrailing) return;
+		const args = latestArgs;
+		latestArgs = void 0;
+		pendingTrailing = false;
+		if (args) func(...args);
+	};
+	const throttled = function(...args) {
+		const raf = host?.requestAnimationFrame;
+		if (typeof raf !== "function") {
+			func(...args);
+			return;
+		}
+		if (options.leading && frame === null) {
+			frame = raf.call(host, run);
+			try {
+				func(...args);
+			} catch (error) {
+				throttled.cancel();
+				throw error;
+			}
+			return;
+		}
+		latestArgs = args;
+		pendingTrailing = true;
+		if (frame === null) frame = raf.call(host, run);
+	};
+	throttled.cancel = () => {
+		if (frame !== null && typeof host?.cancelAnimationFrame === "function") host.cancelAnimationFrame(frame);
+		frame = null;
+		pendingTrailing = false;
+		latestArgs = void 0;
+	};
+	throttled.isPending = () => frame !== null;
+	return throttled;
+}
 
 // ../../packages/core/src/infra/format.ts
 function formatBytes(bytes) {
@@ -1251,6 +1353,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 			(next?.querySelector(".pp-download-remove:not([hidden])") ?? next?.querySelector("a") ?? closeButton).focus({ preventScroll: true });
 		}
 	}
+	const scheduleDraw = rafThrottle(draw, win, { leading: true });
 	function translate() {
 		labelButton(toggle, i18n.t("downloads"));
 		title.textContent = i18n.t("downloads");
@@ -1264,6 +1367,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 		dismiss.textContent = i18n.t("clearRetryable");
 		dismiss.title = i18n.t("clearRetryableHelp");
 		list.setAttribute("aria-label", i18n.t("downloadList"));
+		scheduleDraw.cancel();
 		draw();
 	}
 	function close(restoreFocus = false) {
@@ -1287,6 +1391,7 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 		options.onOpen?.();
 		panel.hidden = false;
 		toggle.setAttribute("aria-expanded", "true");
+		scheduleDraw.cancel();
 		draw();
 		positionPanel();
 		closeButton.focus();
@@ -1305,19 +1410,102 @@ function mountDownloadPanel(host, manager, i18n, options = {}) {
 			more.focus();
 		} else close(true);
 	});
-	new ResizeObserver(() => {
+	const schedulePositionPanel = rafThrottle(() => {
 		positionPanel();
 		if (preview && previewAnchor && !preview.hidden) positionPreview();
-	}).observe(panel, { box: "border-box" });
+	}, win);
+	new ResizeObserver(schedulePositionPanel).observe(panel, { box: "border-box" });
 	list.addEventListener("scroll", hidePreview, { passive: true });
 	win.addEventListener("resize", hidePreview);
-	win.addEventListener("resize", positionPanel);
+	win.addEventListener("resize", schedulePositionPanel);
 	manager.subscribe((snapshot) => {
 		records = snapshot;
-		draw();
+		scheduleDraw();
 	});
 	i18n.subscribe(translate);
 	translate();
+}
+
+// ../../packages/core/src/downloads/sensitive.ts
+const DEFAULT_SENSITIVE_DOWNLOAD_DIRECTORY = "sensitive";
+const DEFAULT_EXTREME_DOWNLOAD_DIRECTORY = "extreme";
+const INVALID_DIRECTORY_CHAR_RE = /[<>:"|?*\x00-\x1f\x7f]/;
+const ABSOLUTE_PATH_RE = /^(?:[/\\]|[a-zA-Z]:)/;
+function isBrowserApiDownloadMode() {
+	return typeof GM_download === "function" && globalThis.GM_info?.downloadMode === "browser";
+}
+function normalizeDownloadDirectory(raw) {
+	const trimmed = raw.trim();
+	if (!trimmed) return {
+		ok: true,
+		value: ""
+	};
+	if (ABSOLUTE_PATH_RE.test(trimmed)) return {
+		ok: false,
+		error: "errDownloadDirectory"
+	};
+	const normalized = trimmed.replace(/\\/g, "/").replace(/\/+$/g, "");
+	if (!normalized) return {
+		ok: false,
+		error: "errDownloadDirectory"
+	};
+	const segments = normalized.split("/");
+	for (const segment of segments) if (!segment || segment === "." || segment === ".." || INVALID_DIRECTORY_CHAR_RE.test(segment) || /[. ]$/.test(segment)) return {
+		ok: false,
+		error: "errDownloadDirectory"
+	};
+	return {
+		ok: true,
+		value: segments.join("/")
+	};
+}
+function createSensitiveDownloadSettings(overrides) {
+	const group = overrides?.group ?? "downloads";
+	const section = overrides?.section ?? "common";
+	return [
+		{
+			key: "separateSensitiveDownloads",
+			kind: "boolean",
+			group,
+			section,
+			label: "separateSensitiveDownloads",
+			description: "separateSensitiveDownloadsDesc",
+			defaultValue: false,
+			beforeEnable: () => isBrowserApiDownloadMode() ? void 0 : "errBrowserApiDownloadModeRequired"
+		},
+		{
+			key: "sensitiveDownloadDirectory",
+			kind: "text",
+			group,
+			section,
+			label: "sensitiveDownloadDirectory",
+			description: "sensitiveDownloadDirectoryDesc",
+			defaultValue: "",
+			placeholder: DEFAULT_SENSITIVE_DOWNLOAD_DIRECTORY,
+			parse: normalizeDownloadDirectory
+		},
+		{
+			key: "extremeDownloadDirectory",
+			kind: "text",
+			group,
+			section,
+			label: "extremeDownloadDirectory",
+			description: "extremeDownloadDirectoryDesc",
+			defaultValue: "",
+			placeholder: DEFAULT_EXTREME_DOWNLOAD_DIRECTORY,
+			parse: normalizeDownloadDirectory
+		}
+	];
+}
+const sensitiveDownloadSettings = createSensitiveDownloadSettings();
+function resolveSensitiveDownloadDirectory(settings, level) {
+	if (!settings.separateSensitiveDownloads || level === "none") return;
+	if (level === "extreme") {
+		const parsed = normalizeDownloadDirectory(settings.extremeDownloadDirectory);
+		return parsed.ok && parsed.value || "extreme";
+	}
+	const parsed = normalizeDownloadDirectory(settings.sensitiveDownloadDirectory);
+	return parsed.ok && parsed.value || "sensitive";
 }
 
 // ../../packages/core/src/infra/navigation.ts
@@ -1404,6 +1592,7 @@ var de_default$1 = {
 	favoriteColorThreshold: "Schwellenwert (≤)",
 	favoriteColorPicker: "Badge-Farbe",
 	autoFavoriteOnDownload: "Beim Original-Download automatisch favorisieren",
+	longImage: "Langes Bild",
 	longImageAspectRatio: "Seitenverhältnis für lange Bilder",
 	longImageAspectRatioDesc: "Bilder mit Höhe/Breite ab diesem Wert (und höher als der Ansichtsbereich) nutzen eine oben ausgerichtete, scrollbare Vorschau.",
 	tags: "Tags",
@@ -1470,7 +1659,15 @@ var de_default$1 = {
 	retryDownload: "Download von %1 wiederholen",
 	removeDownload: "Eintrag für %1 entfernen",
 	downloadFailed: "Download fehlgeschlagen: %1",
-	downloadNetworkError: "Netzwerkfehler"
+	downloadNetworkError: "Netzwerkfehler",
+	separateSensitiveDownloads: "Sensible Medien in separaten Ordnern speichern",
+	separateSensitiveDownloadsDesc: "Speichert sensible und extreme Medien in Unterordnern des Browser-Downloadordners. Erfordert den Tampermonkey-Downloadmodus „Browser-API“.",
+	sensitiveDownloadDirectory: "Ordner für sensible Medien",
+	sensitiveDownloadDirectoryDesc: "Relativer Pfad im Browser-Downloadordner (z. B. sensitive oder nsfw). Leer lassen für „sensitive“.",
+	extremeDownloadDirectory: "Ordner für extreme Medien",
+	extremeDownloadDirectoryDesc: "Relativer Pfad für R-18G- oder Gewaltmedien. Leer lassen für „extreme“.",
+	errBrowserApiDownloadModeRequired: "Erfordert den Tampermonkey-Downloadmodus „Browser-API“. Öffne Tampermonkey-Übersicht → Einstellungen → Konfigurationsmodus: Erweitert → Downloads BETA → Downloadmodus: Browser-API und lade die Seite neu.",
+	errDownloadDirectory: "Gib einen gültigen relativen Ordnerpfad ein (kein führender Schrägstrich, Laufwerksbuchstabe, „..“ oder Sonderzeichen)."
 };
 
 // ../../packages/core/src/i18n/messages/en.ts
@@ -1496,6 +1693,7 @@ var en_default$1 = {
 	favoriteColorThreshold: "Threshold (≤)",
 	favoriteColorPicker: "Badge color",
 	autoFavoriteOnDownload: "Auto-favorite on original download",
+	longImage: "Long image",
 	longImageAspectRatio: "Long image aspect ratio",
 	longImageAspectRatioDesc: "Images with height/width at or above this ratio (and taller than the viewport) use top-aligned scrollable preview.",
 	tags: "Tags",
@@ -1562,7 +1760,15 @@ var en_default$1 = {
 	retryDownload: "Retry downloading %1",
 	removeDownload: "Remove the record for %1",
 	downloadFailed: "Download failed: %1",
-	downloadNetworkError: "Network error"
+	downloadNetworkError: "Network error",
+	separateSensitiveDownloads: "Save sensitive media in separate folders",
+	separateSensitiveDownloadsDesc: "Save sensitive and extreme media into subdirectories under your browser download folder. Requires Tampermonkey Browser API download mode.",
+	sensitiveDownloadDirectory: "Sensitive media folder",
+	sensitiveDownloadDirectoryDesc: "Relative path under your browser download folder (e.g. sensitive or nsfw). Leave blank for \"sensitive\".",
+	extremeDownloadDirectory: "Extreme media folder",
+	extremeDownloadDirectoryDesc: "Relative path for R-18G or graphic violence media. Leave blank for \"extreme\".",
+	errBrowserApiDownloadModeRequired: "Requires Tampermonkey Browser API download mode. Open Tampermonkey Dashboard -> Settings -> Config mode: Advanced -> Downloads BETA -> Download Mode: Browser API, then reload.",
+	errDownloadDirectory: "Enter a valid relative folder path (no leading slash, drive letter, \"..\", or special characters)."
 };
 
 // ../../packages/core/src/i18n/messages/fr.ts
@@ -1588,6 +1794,7 @@ var fr_default$1 = {
 	favoriteColorThreshold: "Seuil (≤)",
 	favoriteColorPicker: "Couleur du badge",
 	autoFavoriteOnDownload: "Ajouter aux favoris lors du téléchargement de l'original",
+	longImage: "Image longue",
 	longImageAspectRatio: "Ratio des images longues",
 	longImageAspectRatioDesc: "Les images dont le ratio hauteur/largeur atteint ce seuil (et dépassent la fenêtre) utilisent un aperçu aligné en haut et défilable.",
 	tags: "Tags",
@@ -1654,7 +1861,15 @@ var fr_default$1 = {
 	retryDownload: "Réessayer le téléchargement de %1",
 	removeDownload: "Supprimer l'entrée pour %1",
 	downloadFailed: "Échec du téléchargement : %1",
-	downloadNetworkError: "Erreur réseau"
+	downloadNetworkError: "Erreur réseau",
+	separateSensitiveDownloads: "Enregistrer les médias sensibles dans des dossiers séparés",
+	separateSensitiveDownloadsDesc: "Enregistre les médias sensibles et extrêmes dans des sous-dossiers du dossier de téléchargement. Nécessite le mode de téléchargement « API du navigateur » de Tampermonkey.",
+	sensitiveDownloadDirectory: "Dossier des médias sensibles",
+	sensitiveDownloadDirectoryDesc: "Chemin relatif dans le dossier de téléchargement (ex. sensitive ou nsfw). Laissez vide pour « sensitive ».",
+	extremeDownloadDirectory: "Dossier des médias extrêmes",
+	extremeDownloadDirectoryDesc: "Chemin relatif pour les médias R-18G ou violents. Laissez vide pour « extreme ».",
+	errBrowserApiDownloadModeRequired: "Nécessite le mode de téléchargement « API du navigateur » de Tampermonkey. Ouvrez le tableau de bord Tampermonkey → Paramètres → Mode de configuration : Avancé → Téléchargements BETA → Mode de téléchargement : API du navigateur, puis rechargez la page.",
+	errDownloadDirectory: "Saisissez un chemin de dossier relatif valide (sans barre initiale, lettre de lecteur, « .. » ni caractères interdits)."
 };
 
 // ../../packages/core/src/i18n/messages/ja.ts
@@ -1680,6 +1895,7 @@ var ja_default$1 = {
 	favoriteColorThreshold: "しきい値（≤）",
 	favoriteColorPicker: "バッジの色",
 	autoFavoriteOnDownload: "オリジナル保存時に自動でお気に入り",
+	longImage: "縦長",
 	longImageAspectRatio: "縦長画像の縦横比しきい値",
 	longImageAspectRatioDesc: "高さ/幅がこの値以上で画面より縦に長い画像は、上部から見やすく表示し縦スクロールで閲覧します。",
 	tags: "タグ",
@@ -1746,7 +1962,15 @@ var ja_default$1 = {
 	retryDownload: "%1 のダウンロードを再試行",
 	removeDownload: "%1 の履歴を削除",
 	downloadFailed: "ダウンロードに失敗しました（%1）",
-	downloadNetworkError: "ネットワークエラー"
+	downloadNetworkError: "ネットワークエラー",
+	separateSensitiveDownloads: "センシティブなメディアを別フォルダに保存",
+	separateSensitiveDownloadsDesc: "センシティブ・過激なメディアをブラウザのデフォルトダウンロード先配下のサブフォルダに保存します。Tampermonkey の「ブラウザ API」ダウンロードモードが必要です。",
+	sensitiveDownloadDirectory: "センシティブ保存先フォルダ",
+	sensitiveDownloadDirectoryDesc: "デフォルトダウンロード先からの相対パス（例: sensitive、nsfw）。空欄時は sensitive を使用します。",
+	extremeDownloadDirectory: "過激コンテンツ保存先フォルダ",
+	extremeDownloadDirectoryDesc: "R-18G や暴力描写メディア用の相対パス。空欄時は extreme を使用します。",
+	errBrowserApiDownloadModeRequired: "Tampermonkey の「ブラウザ API」ダウンロードモードが必要です。管理画面 → 設定 → 設定モードを「高度」→ ダウンロード BETA → ダウンロードモードを「ブラウザ API」に変更し、ページを再読み込みしてください。",
+	errDownloadDirectory: "有効な相対フォルダパスを入力してください（先頭スラッシュ、ドライブ文字、「..」、使用不可文字は不可）。"
 };
 
 // ../../packages/core/src/i18n/messages/ko.ts
@@ -1772,6 +1996,7 @@ var ko_default$1 = {
 	favoriteColorThreshold: "기준값 (≤)",
 	favoriteColorPicker: "배지 색상",
 	autoFavoriteOnDownload: "원본 다운로드 시 자동 즐겨찾기",
+	longImage: "긴 이미지",
 	longImageAspectRatio: "긴 이미지 세로 비율 기준",
 	longImageAspectRatioDesc: "세로/가로 비율이 이 값 이상이고 화면보다 긴 이미지는 상단부터 선명하게 표시하며 세로 스크롤로 탐색합니다.",
 	tags: "태그",
@@ -1838,7 +2063,15 @@ var ko_default$1 = {
 	retryDownload: "%1 다운로드 다시 시도",
 	removeDownload: "%1 기록 삭제",
 	downloadFailed: "다운로드 실패: %1",
-	downloadNetworkError: "네트워크 오류"
+	downloadNetworkError: "네트워크 오류",
+	separateSensitiveDownloads: "민감한 미디어를 별도 폴더에 저장",
+	separateSensitiveDownloadsDesc: "민감하거나 극단적인 미디어를 브라우저 기본 다운로드 폴더의 하위 폴더에 저장합니다. Tampermonkey의 브라우저 API 다운로드 모드가 필요합니다.",
+	sensitiveDownloadDirectory: "민감한 미디어 폴더",
+	sensitiveDownloadDirectoryDesc: "기본 다운로드 폴더 기준 상대 경로(예: sensitive 또는 nsfw). 비워 두면 sensitive를 사용합니다.",
+	extremeDownloadDirectory: "극단적 미디어 폴더",
+	extremeDownloadDirectoryDesc: "R-18G 또는 잔혹한 폭력 미디어용 상대 경로. 비워 두면 extreme을 사용합니다.",
+	errBrowserApiDownloadModeRequired: "Tampermonkey 브라우저 API 다운로드 모드가 필요합니다. Tampermonkey 대시보드 → 설정 → 설정 모드: 고급 → 다운로드 BETA → 다운로드 모드: 브라우저 API로 변경한 뒤 페이지를 새로고침하세요.",
+	errDownloadDirectory: "유효한 상대 폴더 경로를 입력하세요(선행 슬래시, 드라이브 문자, \"..\" 및 특수문자 불가)."
 };
 
 // ../../packages/core/src/i18n/messages/ru.ts
@@ -1864,6 +2097,7 @@ var ru_default$1 = {
 	favoriteColorThreshold: "Порог (≤)",
 	favoriteColorPicker: "Цвет значка",
 	autoFavoriteOnDownload: "Автоматически добавлять в избранное при скачивании оригинала",
+	longImage: "Длинное",
 	longImageAspectRatio: "Порог пропорций длинных изображений",
 	longImageAspectRatioDesc: "Изображения с отношением высоты к ширине не ниже этого порога (и выше окна) открываются с чётким верхом и вертикальной прокруткой.",
 	tags: "Теги",
@@ -1930,7 +2164,15 @@ var ru_default$1 = {
 	retryDownload: "Повторить загрузку %1",
 	removeDownload: "Удалить запись %1",
 	downloadFailed: "Ошибка загрузки: %1",
-	downloadNetworkError: "Ошибка сети"
+	downloadNetworkError: "Ошибка сети",
+	separateSensitiveDownloads: "Сохранять чувствительный контент в отдельные папки",
+	separateSensitiveDownloadsDesc: "Сохраняет чувствительные и экстремальные медиа в подпапки стандартной папки загрузок браузера. Требуется режим загрузки Tampermonkey «API браузера».",
+	sensitiveDownloadDirectory: "Папка для чувствительного контента",
+	sensitiveDownloadDirectoryDesc: "Относительный путь внутри папки загрузок (например, sensitive или nsfw). Оставьте пустым для «sensitive».",
+	extremeDownloadDirectory: "Папка для экстремального контента",
+	extremeDownloadDirectoryDesc: "Относительный путь для R-18G или сцен насилия. Оставьте пустым для «extreme».",
+	errBrowserApiDownloadModeRequired: "Требуется режим загрузки Tampermonkey «API браузера». Откройте панель Tampermonkey → Настройки → Режим конфигурации: Продвинутый → Загрузки BETA → Режим загрузки: API браузера, затем обновите страницу.",
+	errDownloadDirectory: "Введите корректный относительный путь к папке (без начального слеша, буквы диска, «..» и запрещённых символов)."
 };
 
 // ../../packages/core/src/i18n/messages/zh-cn.ts
@@ -1956,6 +2198,7 @@ var zh_cn_default$1 = {
 	favoriteColorThreshold: "阈值（≤）",
 	favoriteColorPicker: "徽章颜色",
 	autoFavoriteOnDownload: "下载原图时自动收藏",
+	longImage: "长图",
 	longImageAspectRatio: "长图高宽比阈值",
 	longImageAspectRatioDesc: "高宽比达到或超过此值且高度超出视口的竖图，将启用顶部清晰预览与纵向滚动浏览。",
 	tags: "标签",
@@ -2022,7 +2265,15 @@ var zh_cn_default$1 = {
 	retryDownload: "重试下载 %1",
 	removeDownload: "移除 %1 的记录",
 	downloadFailed: "下载失败：%1",
-	downloadNetworkError: "网络错误"
+	downloadNetworkError: "网络错误",
+	separateSensitiveDownloads: "敏感内容单独存放到子目录",
+	separateSensitiveDownloadsDesc: "将敏感与极端敏感内容保存到浏览器默认下载目录下的子文件夹。需要 Tampermonkey 开启「浏览器 API」下载模式。",
+	sensitiveDownloadDirectory: "敏感内容目录名",
+	sensitiveDownloadDirectoryDesc: "相对浏览器默认下载目录的路径（如 sensitive 或 nsfw），留空则使用默认目录 sensitive。",
+	extremeDownloadDirectory: "极端敏感内容目录名",
+	extremeDownloadDirectoryDesc: "用于 R-18G 或暴力血腥内容的相对路径，留空则使用默认目录 extreme。",
+	errBrowserApiDownloadModeRequired: "需要 Tampermonkey「浏览器 API」下载模式。请打开 Tampermonkey 管理面板 → 设置 → 配置模式改为高级 → 下载 BETA → 下载模式选择「浏览器 API」，保存后刷新页面再开启。",
+	errDownloadDirectory: "请输入合法的相对目录路径（不能以斜杠或盘符开头，不能包含 .. 或非法文件名字符）。"
 };
 
 // ../../packages/core/src/i18n/messages/zh-tw.ts
@@ -2048,6 +2299,7 @@ var zh_tw_default$1 = {
 	favoriteColorThreshold: "閾值（≤）",
 	favoriteColorPicker: "徽章顏色",
 	autoFavoriteOnDownload: "下載原圖時自動收藏",
+	longImage: "長圖",
 	longImageAspectRatio: "長圖高寬比閾值",
 	longImageAspectRatioDesc: "高寬比達到或超過此值且高度超出視窗的直圖，將啟用頂部清晰預覽與縱向捲動瀏覽。",
 	tags: "標籤",
@@ -2114,7 +2366,15 @@ var zh_tw_default$1 = {
 	retryDownload: "重試下載 %1",
 	removeDownload: "移除 %1 的紀錄",
 	downloadFailed: "下載失敗：%1",
-	downloadNetworkError: "網路錯誤"
+	downloadNetworkError: "網路錯誤",
+	separateSensitiveDownloads: "敏感內容單獨存放至子資料夾",
+	separateSensitiveDownloadsDesc: "將敏感與極端敏感內容儲存至瀏覽器預設下載目錄下的子資料夾。需要 Tampermonkey 開啟「瀏覽器 API」下載模式。",
+	sensitiveDownloadDirectory: "敏感內容資料夾名稱",
+	sensitiveDownloadDirectoryDesc: "相對於瀏覽器預設下載目錄的路徑（如 sensitive 或 nsfw），留空則使用預設資料夾 sensitive。",
+	extremeDownloadDirectory: "極端敏感內容資料夾名稱",
+	extremeDownloadDirectoryDesc: "用於 R-18G 或暴力血腥內容的相對路徑，留空則使用預設資料夾 extreme。",
+	errBrowserApiDownloadModeRequired: "需要 Tampermonkey「瀏覽器 API」下載模式。請開啟 Tampermonkey 管理面板 → 設定 → 設定模式改為進階 → 下載 BETA → 下載模式選擇「瀏覽器 API」，儲存後重新整理頁面再開啟。",
+	errDownloadDirectory: "請輸入合法的相對資料夾路徑（不可使用斜線或磁碟機代號開頭，不可包含 .. 或非法字元）。"
 };
 
 // ../../packages/core/src/i18n/index.ts
@@ -2430,6 +2690,7 @@ const previewStyle = `
     background: rgba(31, 31, 31, 0.8);
     text-align: center;
     pointer-events: none;
+    contain: layout style;
   }
   .hover-preview.interactive { pointer-events: auto; }
   .hover-preview.fullscreen {
@@ -2518,6 +2779,7 @@ const previewStyle = `
     box-sizing: border-box;
     padding: 12px;
     animation: pp-spin 1s linear infinite;
+    will-change: transform;
   }
   .preview-loading[data-overlay="true"] {
     position: absolute;
@@ -2550,8 +2812,8 @@ const previewStyle = `
     left: 0;
     width: 40%;
     background: linear-gradient(90deg, rgb(0, 150, 250), #8fd8ff);
-    box-shadow: 0 0 6px rgba(120, 205, 255, 0.8);
     animation: pp-progress 1.1s ease-in-out infinite;
+    will-change: transform;
   }
   .preview-retry {
     display: grid;
@@ -2793,7 +3055,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	const getPreloadCount = () => Math.max(1, Math.floor(options.preloadCount?.() ?? 2));
 	const decoded = createLru(getDecodedCacheCapacity(getPreloadCount()));
 	const visitedPages = createLru(300);
-	const autoFavoriteInFlight = /* @__PURE__ */ new Set();
+	const autoFavoriteInFlight = /* @__PURE__ */ new Map();
 	const panel = doc.createElement("section");
 	panel.className = "hover-preview";
 	panel.hidden = true;
@@ -2852,6 +3114,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	host.root.append(panel, press);
 	let target = null;
 	let targetId = null;
+	let lastEventTarget = null;
 	let hover;
 	let page;
 	let disposeMedia;
@@ -2901,6 +3164,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		longImage = next;
 		panel.dataset.longImage = String(next);
 		if (!next) stage.scrollTop = 0;
+		updateMeta();
 	}
 	function scrollLongImage(deltaY) {
 		if (!deltaY) return;
@@ -3087,10 +3351,12 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		}
 		resetHold();
 		displayed = void 0;
+		if (session && autoFavoriteInFlight.get(session.gallery.id) !== session.metaController) session.metaController.abort();
 		session = void 0;
 		clearPage();
 		hover?.abort();
 		target = targetId = null;
+		lastEventTarget = null;
 		stage.replaceChildren();
 		meta.replaceChildren();
 		pinned = false;
@@ -3146,8 +3412,15 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			if (background) badge.style.background = background;
 			if (label) badge.setAttribute("aria-label", label);
 			meta.append(badge);
+			return badge;
 		}
-		for (const badge of data?.badges ?? []) add(i18n.t(badge.text), badge.background);
+		const beforeBadges = (data?.badges ?? []).filter((badge) => badge.position !== "after");
+		const afterBadges = (data?.badges ?? []).filter((badge) => badge.position === "after");
+		for (const badge of beforeBadges) add(i18n.t(badge.text), badge.background);
+		if (longImage) {
+			const badge = add(i18n.t("longImage"), "rgb(14, 116, 144)");
+			badge.dataset.longImageBadge = "true";
+		}
 		const currentSettings = options.settings();
 		if (data?.favorite && currentSettings.showFavoriteCount) {
 			const favorite = data.favorite;
@@ -3160,7 +3433,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			const background = favorite.background ?? getFavoriteBadgeColor(favorite.count, currentSettings.favoriteColorTiers);
 			if (adapter.toggleFavorite && session) {
 				const current = session;
-				const pending = current.favoritePending;
+				const pending = current.favoritePending || autoFavoriteInFlight.has(current.gallery.id);
 				const control = doc.createElement("button");
 				control.type = "button";
 				control.className = "preview-badge preview-favorite";
@@ -3194,9 +3467,18 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				meta.append(badge);
 			}
 		}
+		for (const badge of afterBadges) add(i18n.t(badge.text), badge.background);
+	}
+	function setFavorite(current, favorite) {
+		const previous = current.meta?.favorite?.favorited;
+		if (previous !== void 0 && previous !== favorite.favorited) current.favoriteAnim = favorite.favorited ? "like" : "unlike";
+		current.meta = {
+			...current.meta,
+			favorite
+		};
 	}
 	async function toggleFavorite(current, favorite) {
-		if (current.favoritePending || !adapter.toggleFavorite || session !== current || current.signal.aborted) return;
+		if (current.favoritePending || autoFavoriteInFlight.has(current.gallery.id) || !adapter.toggleFavorite || session !== current || current.signal.aborted) return;
 		current.favoritePending = true;
 		updateMeta();
 		try {
@@ -3206,68 +3488,31 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				favorite,
 				signal: current.signal
 			});
-			if (next) {
-				current.favorite = next;
-				if (session === current && !current.signal.aborted && current.meta) {
-					const prevFavorited = current.meta.favorite?.favorited ?? favorite.favorited;
-					if (next.favorited !== prevFavorited) current.favoriteAnim = next.favorited ? "like" : "unlike";
-					current.meta = {
-						...current.meta,
-						favorite: next
-					};
-				}
-			}
+			if (next && session === current) setFavorite(current, next);
 		} catch {} finally {
 			current.favoritePending = false;
 			if (session === current) updateMeta();
 		}
 	}
 	async function triggerAutoFavorite(current) {
-		const galleryId = current.gallery.id;
-		if (!options.settings().autoFavoriteOnDownload || !adapter.toggleFavorite || current.favoritePending || autoFavoriteInFlight.has(galleryId)) return;
-		let favorite = current.meta?.favorite ?? current.favorite;
-		if (!favorite && current.metaPromise) {
-			const loaded = await current.metaPromise;
-			favorite = current.meta?.favorite ?? current.favorite ?? loaded?.favorite;
-		}
-		if (!favorite || favorite.favorited || current.favoritePending || autoFavoriteInFlight.has(galleryId) || session !== current || current.signal.aborted) return;
-		autoFavoriteInFlight.add(galleryId);
-		current.favoritePending = true;
+		const { gallery, metaController } = current;
+		if (!options.settings().autoFavoriteOnDownload || !adapter.toggleFavorite || current.favoritePending || current.meta?.favorite?.favorited || autoFavoriteInFlight.has(gallery.id)) return;
+		autoFavoriteInFlight.set(gallery.id, metaController);
 		updateMeta();
-		const request = new AbortController();
 		try {
+			if (!current.meta?.favorite) await current.metaPromise;
+			const favorite = current.meta?.favorite;
+			if (!favorite || favorite.favorited) return;
 			const next = await adapter.toggleFavorite({
-				gallery: current.gallery,
-				context: current.gallery.context,
+				gallery,
+				context: gallery.context,
 				favorite,
-				signal: request.signal
+				signal: metaController.signal
 			});
-			if (next) {
-				current.favorite = next;
-				if (session === current && !current.signal.aborted && current.meta) {
-					const prevFavorited = current.meta.favorite?.favorited ?? favorite.favorited;
-					if (next.favorited !== prevFavorited) current.favoriteAnim = next.favorited ? "like" : "unlike";
-					current.meta = {
-						...current.meta,
-						favorite: next
-					};
-				} else if (session && session.gallery.id === galleryId && !session.signal.aborted) {
-					const prevFavorited = session.meta?.favorite?.favorited ?? session.favorite?.favorited;
-					session.favorite = next;
-					if (session.meta) {
-						if (prevFavorited !== void 0 && next.favorited !== prevFavorited) session.favoriteAnim = next.favorited ? "like" : "unlike";
-						session.meta = {
-							...session.meta,
-							favorite: next
-						};
-						updateMeta();
-					}
-				}
-			}
+			if (next && session?.gallery.id === gallery.id) setFavorite(session, next);
 		} catch {} finally {
-			autoFavoriteInFlight.delete(galleryId);
-			current.favoritePending = false;
-			if (session === current) updateMeta();
+			autoFavoriteInFlight.delete(gallery.id);
+			if (session?.gallery.id === gallery.id) updateMeta();
 		}
 	}
 	function load(item, current) {
@@ -3427,6 +3672,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				panel.hidden = false;
 				position();
 				gallery = await maybeGallery;
+				if (target !== candidate || session) return;
 			} else gallery = maybeGallery;
 			if (current.signal.aborted) return;
 			if (!candidate.isConnected) {
@@ -3443,43 +3689,41 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				gallery,
 				requestedIndex: index,
 				signal: current.signal,
+				metaController: new AbortController(),
 				pending: /* @__PURE__ */ new Map(),
 				favoritePending: false
 			};
 			session = opened;
 			adapter.subscribeFavorite?.(gallery.context, current.signal, (favorite) => {
 				if (current.signal.aborted || session !== opened) return;
-				const prevFavorited = opened.meta?.favorite?.favorited;
-				opened.favorite = favorite;
-				if (!opened.meta) return;
-				if (prevFavorited !== void 0 && favorite.favorited !== prevFavorited) opened.favoriteAnim = favorite.favorited ? "like" : "unlike";
-				opened.meta = {
-					...opened.meta,
-					favorite
-				};
+				setFavorite(opened, favorite);
 				updateMeta();
 			});
 			panel.hidden = false;
 			position();
 			showPage();
-			opened.metaPromise = Promise.resolve().then(() => adapter.loadMeta?.(candidate, gallery.id, current.signal, gallery.context)).then((data) => {
+			opened.metaPromise = Promise.resolve().then(() => adapter.loadMeta?.(candidate, gallery.id, opened.metaController.signal, gallery.context)).then((data) => {
+				opened.meta = opened.meta?.favorite ? {
+					...data,
+					favorite: opened.meta.favorite
+				} : data;
 				if (!current.signal.aborted && session === opened) {
-					opened.meta = data && opened.favorite ? {
-						...data,
-						favorite: opened.favorite
-					} : data;
 					updateMeta();
 					if (page && !page.signal.aborted) tryCustomMedia(opened, page.signal);
 				}
-				return data;
-			}).catch(() => null);
+			}).catch(() => void 0);
 		} catch {
-			if (!current.signal.aborted) dismiss();
+			if (!current.signal.aborted && target === candidate) dismiss();
 		}
 	}
 	function changeTarget(candidate) {
 		const id = candidate ? adapter.getTargetId(candidate) : null;
 		if (candidate === target && id === targetId) return;
+		if (candidate && id !== null && id === targetId && target && (!target.isConnected || candidate.parentElement !== null && candidate.parentElement === target.parentElement)) {
+			target = candidate;
+			if (!session && !panel.hidden && hover) open(candidate, hover);
+			return;
+		}
 		dismiss();
 		if (!candidate || id === null) return;
 		target = candidate;
@@ -3487,7 +3731,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		const current = hover = new AbortController();
 		adapter.onHoverTarget?.(candidate);
 		hoverTimer = win.setTimeout(() => {
-			open(candidate, current);
+			if (target) open(target, current);
 		}, options.settings().hoverDelay);
 	}
 	function setModifier(held) {
@@ -3526,6 +3770,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			url,
 			filename: item.filename ?? sources.find((source) => source.url === url)?.filename ?? new URL(url).pathname.split("/").pop(),
 			recordLink: item.recordLink,
+			...item.resolveDirectory ? { resolveDirectory: item.resolveDirectory } : {},
 			...alternates.length ? { alternates } : {}
 		};
 		win.clearTimeout(noticeTimer);
@@ -3582,7 +3827,13 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		if (pinned || modifier) return;
 		originX = pointerX;
 		originY = pointerY;
-		if (!event.composedPath().includes(panel)) changeTarget(adapter.findTarget(resolveEventTarget(event)));
+		if (!event.composedPath().includes(panel)) {
+			const resolved = resolveEventTarget(event);
+			if (resolved !== lastEventTarget || target !== null && (!target.isConnected || adapter.getTargetId(target) !== targetId)) {
+				changeTarget(adapter.findTarget(resolved));
+				lastEventTarget = resolved;
+			}
+		}
 		if (!panel.hidden) schedulePosition();
 	}, true);
 	doc.addEventListener("pointerout", (event) => {
@@ -3675,7 +3926,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	win.addEventListener("resize", () => {
 		viewportWidth = doc.documentElement.clientWidth;
 		viewportHeight = doc.documentElement.clientHeight;
-		if (!panel.hidden) position();
+		if (!panel.hidden) schedulePosition();
 	});
 	win.addEventListener("blur", () => {
 		resetHold();
@@ -3849,13 +4100,16 @@ function parseField(field, value, isUnlimited) {
 		ok: false,
 		error: "errOption"
 	};
-	if (field.kind === "text") return typeof value === "string" ? {
-		ok: true,
-		value
-	} : {
-		ok: false,
-		error: "errRequired"
-	};
+	if (field.kind === "text") {
+		if (typeof value !== "string") return {
+			ok: false,
+			error: "errRequired"
+		};
+		return field.parse ? field.parse(value) : {
+			ok: true,
+			value
+		};
+	}
 	if (field.kind === "select") {
 		const match = field.options.find((option) => option.value === value);
 		return match ? {
@@ -3947,13 +4201,23 @@ function composeSettingsSchema(fields, crossValidate, isUnlimited) {
 				return [field.key, parsedValue.ok ? parsedValue.value : field.defaultValue];
 			})));
 		},
-		validate(input) {
+		validate(input, previous) {
 			const parsedValues = {};
 			let errors = {};
 			for (const field of fields) {
 				const parsedValue = parseField(field, input[field.key], isUnlimited);
-				if (!parsedValue.ok) errors[field.key] = parsedValue.error;
-				else parsedValues[field.key] = parsedValue.value;
+				if (!parsedValue.ok) {
+					errors[field.key] = parsedValue.error;
+					continue;
+				}
+				if (field.kind === "boolean" && field.beforeEnable && parsedValue.value === true && previous?.[field.key] !== true) {
+					const guardError = field.beforeEnable();
+					if (guardError) {
+						errors[field.key] = guardError;
+						continue;
+					}
+				}
+				parsedValues[field.key] = parsedValue.value;
 			}
 			const values = parsedValues;
 			if (!Object.keys(errors).length && crossValidate) errors = crossValidate(values);
@@ -4026,10 +4290,11 @@ function createSettingsStore(namespace, schema) {
 			save() {
 				const patch = new Map(edits);
 				return navigator.locks.request(changed, () => {
+					const storedSnapshot = read();
 					const result = schema.validate({
-						...read(),
+						...storedSnapshot,
 						...Object.fromEntries(patch)
-					});
+					}, storedSnapshot);
 					if (!result.ok) return result;
 					if (patch.size) {
 						const stored = Object.fromEntries(Array.from(patch.keys(), (key) => [prefix + key, at(result.values, key)]));
@@ -4184,6 +4449,11 @@ function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit)
 			overflowColor: state.overflowColor
 		});
 	}
+	const emitColor = rafThrottle(emit, doc.defaultView, { leading: true });
+	function emitImmediate() {
+		emitColor.cancel();
+		emit();
+	}
 	function updateRowTranslations() {
 		const pickerLabel = i18n.t("favoriteColorPicker");
 		const thresholdLabel = i18n.t("favoriteColorThreshold");
@@ -4217,7 +4487,7 @@ function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit)
 		colorInput.setAttribute("aria-label", i18n.t("favoriteColorPicker"));
 		colorInput.addEventListener("input", () => {
 			tier.color = colorInput.value.toLowerCase();
-			emit();
+			emitColor();
 		});
 		const op = doc.createElement("span");
 		op.className = "pp-color-tier-op";
@@ -4231,7 +4501,7 @@ function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit)
 		maxInput.setAttribute("aria-label", i18n.t("favoriteColorThreshold"));
 		maxInput.addEventListener("input", () => {
 			tier.max = maxInput.value;
-			emit();
+			emitImmediate();
 		});
 		const removeButton = doc.createElement("button");
 		removeButton.type = "button";
@@ -4244,7 +4514,7 @@ function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit)
 			const index = state.tiers.indexOf(tier);
 			if (index !== -1) state.tiers.splice(index, 1);
 			tierRow.remove();
-			emit();
+			emitImmediate();
 		});
 		tierRow.append(colorInput, op, maxInput);
 		if (field.unit) {
@@ -4259,7 +4529,7 @@ function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit)
 	}
 	overflowColorInput.addEventListener("input", () => {
 		state.overflowColor = overflowColorInput.value.toLowerCase();
-		emit();
+		emitColor();
 	});
 	addButton.addEventListener("click", () => {
 		const last = state.tiers[state.tiers.length - 1];
@@ -4270,12 +4540,13 @@ function createColorTiersEditor(doc, field, registerTranslation, i18n, onCommit)
 		};
 		state.tiers.push(tier);
 		appendTierRow(tier, true);
-		emit();
+		emitImmediate();
 	});
 	registerTranslation(updateRowTranslations);
 	return {
 		element: container,
 		write(value) {
+			emitColor.cancel();
 			state = normalizeDraftColorTiers(value, field.defaultValue);
 			list.replaceChildren();
 			for (const tier of state.tiers) appendTierRow(tier);
@@ -4411,7 +4682,23 @@ function renderSettingFieldRow({ doc, root, field, i18n, translate, registerTran
 	if (field.kind !== "color-tiers") {
 		const scalarInput = input;
 		const onChange = () => {
-			getSession()?.set(field.key, readControlValue(field, scalarInput, i18n));
+			const nextValue = readControlValue(field, scalarInput, i18n);
+			if (field.kind === "boolean" && nextValue === true && field.beforeEnable) {
+				const guardError = field.beforeEnable();
+				if (guardError) {
+					writeControlValue(field, scalarInput, false);
+					getSession()?.set(field.key, false);
+					entry.errorCode = guardError;
+					error.textContent = formatFieldError(field, guardError, i18n);
+					error.hidden = false;
+					input.setAttribute("aria-invalid", "true");
+					input.setAttribute("aria-describedby", baseDescribedBy ? baseDescribedBy + " " + error.id : error.id);
+					onClearStatus();
+					syncRowState();
+					return;
+				}
+			}
+			getSession()?.set(field.key, nextValue);
 			clearError();
 			onClearStatus();
 			syncRowState();
@@ -5013,7 +5300,13 @@ var de_default = {
 	hideFavorited: "Gefällt-mir-Beiträge ausblenden",
 	showFavoriteCount: "Anzahl der Gefällt-mir-Angaben anzeigen",
 	tags: "Hashtags",
-	autoFavoriteOnDownload: "Beim Original-Download automatisch mit „Gefällt mir“ markieren"
+	autoFavoriteOnDownload: "Beim Original-Download automatisch mit „Gefällt mir“ markieren",
+	includePossiblySensitiveDownloads: "possibly_sensitive-Beiträge ebenfalls im sensiblen Ordner speichern",
+	includePossiblySensitiveDownloadsDesc: "Speichert auch Beiträge, die nur auf Beitragsebene als possibly_sensitive markiert sind (ohne medienbezogene Warnung), im Ordner für sensible Medien.",
+	badgeExtreme: "EXTREM",
+	badgeNsfw: "NSFW",
+	badgeSensitive: "SENSIBEL",
+	badgePotential: "POTENZIELL"
 };
 
 // src/i18n/en.ts
@@ -5022,7 +5315,13 @@ var en_default = {
 	hideFavorited: "Hide liked posts",
 	showFavoriteCount: "Show like count",
 	tags: "Hashtags",
-	autoFavoriteOnDownload: "Auto-like on original download"
+	autoFavoriteOnDownload: "Auto-like on original download",
+	includePossiblySensitiveDownloads: "Include possibly_sensitive posts in sensitive folder",
+	includePossiblySensitiveDownloadsDesc: "Also save posts flagged only with tweet-level possibly_sensitive (without per-media warnings) into the sensitive media folder.",
+	badgeExtreme: "EXTREME",
+	badgeNsfw: "NSFW",
+	badgeSensitive: "SENSITIVE",
+	badgePotential: "POTENTIAL"
 };
 
 // src/i18n/fr.ts
@@ -5031,7 +5330,13 @@ var fr_default = {
 	hideFavorited: "Masquer les posts aimés",
 	showFavoriteCount: "Afficher le nombre de J'aime",
 	tags: "Hashtags",
-	autoFavoriteOnDownload: "Aimer automatiquement lors du téléchargement de l'original"
+	autoFavoriteOnDownload: "Aimer automatiquement lors du téléchargement de l'original",
+	includePossiblySensitiveDownloads: "Inclure les posts possibly_sensitive dans le dossier sensible",
+	includePossiblySensitiveDownloadsDesc: "Enregistre également les images des posts marqués uniquement par possibly_sensitive (sans avertissement par média) dans le dossier des médias sensibles.",
+	badgeExtreme: "EXTRÊME",
+	badgeNsfw: "NSFW",
+	badgeSensitive: "SENSIBLE",
+	badgePotential: "POTENTIEL"
 };
 
 // src/i18n/ja.ts
@@ -5040,7 +5345,13 @@ var ja_default = {
 	hideFavorited: "いいね済みを非表示",
 	showFavoriteCount: "いいね数を表示",
 	tags: "ハッシュタグ",
-	autoFavoriteOnDownload: "オリジナル保存時に自動でいいね"
+	autoFavoriteOnDownload: "オリジナル保存時に自動でいいね",
+	includePossiblySensitiveDownloads: "possibly_sensitive ポストもセンシティブフォルダに保存",
+	includePossiblySensitiveDownloadsDesc: "メディア単位の警告がなくポスト単位の possibly_sensitive のみが付いた画像も、センシティブ保存先フォルダに振り分けます。",
+	badgeExtreme: "過激",
+	badgeNsfw: "成人向け",
+	badgeSensitive: "センシティブ",
+	badgePotential: "要注意"
 };
 
 // src/i18n/ko.ts
@@ -5049,7 +5360,13 @@ var ko_default = {
 	hideFavorited: "좋아요한 게시물 숨기기",
 	showFavoriteCount: "좋아요 수 표시",
 	tags: "해시태그",
-	autoFavoriteOnDownload: "원본 다운로드 시 자동 좋아요"
+	autoFavoriteOnDownload: "원본 다운로드 시 자동 좋아요",
+	includePossiblySensitiveDownloads: "possibly_sensitive 게시물도 민감한 미디어 폴더에 저장",
+	includePossiblySensitiveDownloadsDesc: "미디어별 경고 없이 게시물 수준의 possibly_sensitive만 표시된 이미지도 민감한 미디어 폴더에 저장합니다.",
+	badgeExtreme: "과격",
+	badgeNsfw: "성인",
+	badgeSensitive: "민감",
+	badgePotential: "민감 추정"
 };
 
 // src/i18n/ru.ts
@@ -5058,7 +5375,13 @@ var ru_default = {
 	hideFavorited: "Скрыть понравившиеся записи",
 	showFavoriteCount: "Показывать число отметок «Нравится»",
 	tags: "Хэштеги",
-	autoFavoriteOnDownload: "Автоматически ставить «Нравится» при скачивании оригинала"
+	autoFavoriteOnDownload: "Автоматически ставить «Нравится» при скачивании оригинала",
+	includePossiblySensitiveDownloads: "Включать посты possibly_sensitive в папку чувствительного контента",
+	includePossiblySensitiveDownloadsDesc: "Также сохранять в папку чувствительного контента изображения из постов, отмеченных только флагом possibly_sensitive (без предупреждений у отдельных медиа).",
+	badgeExtreme: "НАСИЛИЕ",
+	badgeNsfw: "NSFW",
+	badgeSensitive: "ДЕЛИКАТНО",
+	badgePotential: "ВОЗМОЖНО"
 };
 
 // src/i18n/zh-cn.ts
@@ -5067,7 +5390,13 @@ var zh_cn_default = {
 	hideFavorited: "过滤已爱心",
 	showFavoriteCount: "显示爱心数",
 	tags: "话题",
-	autoFavoriteOnDownload: "下载原图时自动喜欢"
+	autoFavoriteOnDownload: "下载原图时自动喜欢",
+	includePossiblySensitiveDownloads: "将 possibly_sensitive 推文归入敏感目录",
+	includePossiblySensitiveDownloadsDesc: "开启敏感内容分目录后，将仅带推文级 possibly_sensitive 标记（无媒体级分类警告）的推文图片也保存到敏感内容目录。",
+	badgeExtreme: "暴力血腥",
+	badgeNsfw: "成人",
+	badgeSensitive: "敏感",
+	badgePotential: "疑似敏感"
 };
 
 // src/i18n/zh-tw.ts
@@ -5076,7 +5405,13 @@ var zh_tw_default = {
 	hideFavorited: "過濾已愛心",
 	showFavoriteCount: "顯示愛心數",
 	tags: "話題",
-	autoFavoriteOnDownload: "下載原圖時自動喜歡"
+	autoFavoriteOnDownload: "下載原圖時自動喜歡",
+	includePossiblySensitiveDownloads: "將 possibly_sensitive 貼文歸入敏感資料夾",
+	includePossiblySensitiveDownloadsDesc: "開啟敏感內容分資料夾後，將僅帶貼文層級 possibly_sensitive 標記（無媒體分類警告）的圖片也儲存至敏感內容資料夾。",
+	badgeExtreme: "暴力血腥",
+	badgeNsfw: "成人",
+	badgeSensitive: "敏感",
+	badgePotential: "疑似敏感"
 };
 
 // src/i18n/index.ts
@@ -5096,8 +5431,39 @@ const subscribersByPage = /* @__PURE__ */ new WeakMap();
 function jsonType(contentType) {
 	return /[/+]json$/i.test(contentType?.split(";")[0].trim() ?? "");
 }
+function parseJsonText(text, isJsonContentType) {
+	const trimmed = text.trimStart();
+	if (!isJsonContentType && !trimmed.startsWith("{") && !trimmed.startsWith("[")) return;
+	return JSON.parse(text);
+}
+function requestFields(body) {
+	if (typeof body === "string") {
+		if (body.trimStart().startsWith("{")) return JSON.parse(body);
+		return Object.fromEntries(new URLSearchParams(body));
+	}
+	if (body && "get" in body && "forEach" in body) {
+		const fields = Object.create(null);
+		body.forEach((value, key) => {
+			fields[key] = value;
+		});
+		return fields;
+	}
+	return {};
+}
+function matchingBody(subscribers, body) {
+	let fields;
+	return subscribers.filter(({ matchesBody }) => {
+		try {
+			if (!matchesBody) return true;
+			fields ??= requestFields(body);
+			return matchesBody(fields);
+		} catch {
+			return false;
+		}
+	});
+}
 function matching(subscribers, url) {
-	return Array.from(subscribers).filter(({ matches }) => {
+	return subscribers.filter(({ matches }) => {
 		try {
 			return matches(url);
 		} catch {
@@ -5111,44 +5477,62 @@ async function dispatch(subscribers, data, url) {
 function install(page, subscribers) {
 	const fetch = page.fetch;
 	page.fetch = function(...args) {
+		let listeners = Array.from(subscribers);
+		const [input, init] = args;
+		const request = input && typeof input === "object" && "url" in input ? input : void 0;
+		const requestUrl = request?.url ?? String(input);
+		let body;
+		try {
+			if (init?.body == null && request?.body && listeners.some((s) => s.matchesBody && s.matches(requestUrl))) {
+				const copy = request.clone();
+				body = (copy.headers.get("content-type")?.startsWith("multipart/form-data") ? copy.formData() : copy.text()).catch(() => void 0);
+			}
+		} catch {}
+		if (!body) listeners = matchingBody(listeners, init?.body);
 		const result = Reflect.apply(fetch, this, args);
 		result.then(async (response) => {
-			if (!jsonType(response.headers.get("content-type"))) return;
-			const input = args[0];
-			const url = response.url || (typeof input === "object" && "url" in input ? input.url : String(input));
-			const receivers = matching(subscribers, url);
-			if (receivers.length) await dispatch(receivers, await response.clone().json(), url);
+			const url = response.url || requestUrl;
+			const receivers = matching(listeners, url);
+			if (!receivers.length) return;
+			const clone = response.clone();
+			const targets = body ? matchingBody(receivers, await body) : receivers;
+			if (!targets.length) return;
+			const parsed = jsonType(response.headers.get("content-type")) ? await clone.json() : parseJsonText(await clone.text(), false);
+			if (parsed !== void 0) await dispatch(targets, parsed, url);
 		}).catch(() => {});
 		return result;
 	};
 	const prototype = page.XMLHttpRequest.prototype;
 	const send = prototype.send;
-	const observed = /* @__PURE__ */ new WeakSet();
+	const observed = /* @__PURE__ */ new WeakMap();
 	prototype.send = function(body) {
-		if (!observed.has(this)) {
-			this.addEventListener("load", () => {
-				try {
-					const url = this.responseURL;
-					if (!jsonType(this.getResponseHeader("content-type"))) return;
-					const receivers = matching(subscribers, url);
-					if (!receivers.length) return;
-					const kind = this.responseType;
-					const response = kind === "" || kind === "text" ? this.responseText : this.response;
-					Promise.resolve().then(async () => {
-						if (kind === "json") await dispatch(receivers, structuredClone(response), url);
-						else {
-							const text = response instanceof Blob ? await response.text() : response instanceof ArrayBuffer ? new TextDecoder().decode(response) : response;
-							if (typeof text === "string") await dispatch(receivers, JSON.parse(text), url);
+		if (!observed.has(this)) this.addEventListener("load", () => {
+			try {
+				const url = this.responseURL;
+				const receivers = matching(observed.get(this) ?? [], url);
+				observed.set(this, []);
+				if (!receivers.length) return;
+				const isJson = jsonType(this.getResponseHeader("content-type"));
+				const kind = this.responseType;
+				const response = kind === "" || kind === "text" ? this.responseText : this.response;
+				Promise.resolve().then(async () => {
+					if (kind === "json") {
+						if (response !== null && response !== void 0) await dispatch(receivers, structuredClone(response), url);
+					} else {
+						const text = response instanceof Blob ? await response.text() : response instanceof ArrayBuffer ? new TextDecoder().decode(response) : response;
+						if (typeof text === "string") {
+							const parsed = parseJsonText(text, isJson);
+							if (parsed !== void 0) await dispatch(receivers, parsed, url);
 						}
-					}).catch(() => {});
-				} catch {}
-			});
-			observed.add(this);
-		}
+					}
+				}).catch(() => {});
+			} catch {}
+		});
+		observed.set(this, matchingBody(Array.from(subscribers), body));
 		return send.call(this, body);
 	};
 }
-function interceptNetwork(page, matches, consume) {
+function interceptNetwork(page, matches, consume, matchesBody) {
 	let subscribers = subscribersByPage.get(page);
 	if (!subscribers) {
 		subscribers = /* @__PURE__ */ new Set();
@@ -5157,7 +5541,8 @@ function interceptNetwork(page, matches, consume) {
 	}
 	const subscription = {
 		matches,
-		consume
+		consume,
+		matchesBody
 	};
 	subscribers.add(subscription);
 	return () => {
@@ -5264,7 +5649,7 @@ async function clickNativeFavoriteButton(options) {
 				observer = void 0;
 			}
 		}
-		const unsubscribe = interceptNetwork(page, matchesUrl, (payload, url) => {
+		const onResponse = (payload, url) => {
 			if (settled) return;
 			let result;
 			try {
@@ -5289,7 +5674,8 @@ async function clickNativeFavoriteButton(options) {
 				checkDomState();
 				if (!settled) finishResolve(result);
 			}, settleDelayMs);
-		});
+		};
+		const unsubscribe = interceptNetwork(page, matchesUrl, onResponse, options.matchesBody);
 		const timeoutTimer = setTimeout(() => {
 			finishReject(/* @__PURE__ */ new Error(`${label} timed out.`));
 		}, timeoutMs);
@@ -5416,7 +5802,7 @@ function resolveNativeLikeButton(target, tweetId, expectedFavorited) {
 		readState: readButtonFavorited
 	});
 }
-async function clickNativeLikeButton(button, favorited, signal, options = {}) {
+async function clickNativeLikeButton(button, favorited, signal, options) {
 	const operation = favorited ? operations.favorite : operations.unfavorite;
 	const article = button.closest("article");
 	return clickNativeFavoriteButton({
@@ -5429,6 +5815,7 @@ async function clickNativeLikeButton(button, favorited, signal, options = {}) {
 			requireCsrfToken();
 		},
 		matchesUrl: (url) => isLikeMutationUrl(url, operation.name),
+		matchesBody: ({ variables }) => variables?.tweet_id === options.tweetId,
 		confirmPayload: (payload) => {
 			assertLikePayload(payload, operation);
 		},
@@ -5475,6 +5862,13 @@ async function setTweetLike(tweetId, favorited, signal) {
 }
 
 // src/native-dock.ts
+const floatingDrawerSelector = [
+	"[data-testid=\"GrokDrawer\"]",
+	"[data-testid=\"GrokDrawerHeader\"]",
+	"[data-testid=\"chat-drawer-root\"]",
+	"[data-testid=\"chat-drawer-main\"]",
+	"[data-testid=\"DMDrawer\"]"
+].join(", ");
 const floatingButtonSelector = [
 	"[data-testid=\"GrokDrawer\"] button",
 	"[data-testid=\"GrokDrawerHeader\"]",
@@ -5516,24 +5910,35 @@ function hoverBackground(background) {
 	const mix = (value) => Math.round(light ? value * .94 : value + (255 - value) * .1);
 	return `rgb(${channels.map(mix).join(", ")})`;
 }
-function findFloatingButton(doc, page) {
+function findFloatingButton(buttons, doc, page) {
 	const viewportHeight = doc.documentElement.clientHeight;
 	let anchor;
-	for (const button of doc.querySelectorAll(floatingButtonSelector)) {
+	for (const button of buttons) {
 		const rect = button.getBoundingClientRect();
 		if (rect.width === 0 || rect.height === 0) continue;
 		if (rect.bottom <= 0 || rect.top >= viewportHeight) continue;
-		if (page.getComputedStyle(button).visibility === "hidden") continue;
+		const style = page.getComputedStyle(button);
+		if (style.visibility === "hidden") continue;
 		if (!anchor || rect.top < anchor.rect.top) anchor = {
 			button,
-			rect
+			rect,
+			style
 		};
 	}
 	return anchor;
 }
+function containsFloatingDrawer(nodes) {
+	for (const node of nodes) {
+		if (node.nodeType !== 1) continue;
+		const element = node;
+		if (element.matches(floatingDrawerSelector) || element.querySelector(floatingDrawerSelector) !== null) return true;
+	}
+	return false;
+}
 function setVar(element, name, value) {
-	if (value === void 0) element.style.removeProperty(name);
-	else if (element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value);
+	if (value === void 0) {
+		if (element.style.getPropertyValue(name) !== "") element.style.removeProperty(name);
+	} else if (element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value);
 }
 /**
 * 宽屏把 Dock 放到 X 右下角浮动按钮（Grok、聊天、私信）上方并沿用其样式；
@@ -5544,10 +5949,51 @@ function mountNativeDock(host, page = window) {
 	const root = host.root.host;
 	addShadowStyle(host.dockRoot, nativeDockStyle);
 	let timer;
+	let observedAnchor = null;
+	let watchedDrawers = /* @__PURE__ */ new Set();
+	let drawerObserver;
+	let watchedButtons = /* @__PURE__ */ new Set();
+	let buttonResizeObserver;
+	const sameElements = (a, b) => a.size === b.size && Array.from(a).every((element) => b.has(element));
+	const watchFloatingNodes = (buttons) => {
+		const nextDrawers = new Set(doc.querySelectorAll(floatingDrawerSelector));
+		if (!sameElements(watchedDrawers, nextDrawers)) {
+			drawerObserver?.disconnect();
+			drawerObserver = void 0;
+			watchedDrawers = nextDrawers;
+			if (nextDrawers.size > 0) {
+				drawerObserver = new MutationObserver(schedule);
+				for (const drawer of nextDrawers) drawerObserver.observe(drawer, {
+					attributes: true,
+					subtree: true,
+					attributeFilter: [
+						"class",
+						"style",
+						"hidden"
+					]
+				});
+			}
+		}
+		const ResizeObserverCtor = page.ResizeObserver ?? globalThis.ResizeObserver;
+		if (typeof ResizeObserverCtor !== "function") return;
+		const nextButtons = new Set(buttons);
+		if (!sameElements(watchedButtons, nextButtons)) {
+			buttonResizeObserver?.disconnect();
+			buttonResizeObserver = void 0;
+			watchedButtons = nextButtons;
+			if (nextButtons.size > 0) {
+				buttonResizeObserver = new ResizeObserverCtor(schedule);
+				for (const button of nextButtons) buttonResizeObserver.observe(button);
+			}
+		}
+	};
 	const sync = () => {
-		const anchor = findFloatingButton(doc, page);
+		const buttons = Array.from(doc.querySelectorAll(floatingButtonSelector));
+		const anchor = findFloatingButton(buttons, doc, page);
+		observedAnchor = anchor?.button ?? null;
+		watchFloatingNodes(buttons);
 		if (!anchor) {
-			root.dataset.dockPlacement = "default";
+			if (root.dataset.dockPlacement !== "default") root.dataset.dockPlacement = "default";
 			for (const name of [
 				"--dock-size",
 				"--dock-radius",
@@ -5560,12 +6006,11 @@ function mountNativeDock(host, page = window) {
 			setVar(root, "--dock-bottom", "48px");
 			return;
 		}
-		const { button, rect } = anchor;
-		const style = page.getComputedStyle(button);
+		const { rect, style } = anchor;
 		const background = transparentBackground.test(style.backgroundColor) ? fallbackBackground : style.backgroundColor;
 		const viewportWidth = doc.documentElement.clientWidth;
 		const viewportHeight = doc.documentElement.clientHeight;
-		root.dataset.dockPlacement = "native";
+		if (root.dataset.dockPlacement !== "native") root.dataset.dockPlacement = "native";
 		setVar(root, "--dock-right", Math.max(0, viewportWidth - rect.right) + "px");
 		setVar(root, "--dock-bottom", Math.max(0, viewportHeight - rect.top + dockGap) + "px");
 		setVar(root, "--dock-size", Math.round(rect.width) + "px");
@@ -5583,19 +6028,15 @@ function mountNativeDock(host, page = window) {
 		}, 200);
 	};
 	const isOurs = (target) => target === root || root.contains(target);
+	const affectsFloatingDrawer = (records) => records.some((record) => record.target.nodeType === 1 && Boolean(record.target.closest(floatingDrawerSelector)) || containsFloatingDrawer(record.addedNodes) || containsFloatingDrawer(record.removedNodes));
 	const observer = new MutationObserver((records) => {
 		if (records.every(({ target }) => isOurs(target))) return;
+		if (!(observedAnchor !== null && !observedAnchor.isConnected) && !affectsFloatingDrawer(records)) return;
 		schedule();
 	});
 	observer.observe(doc.body, {
 		childList: true,
-		subtree: true,
-		attributes: true,
-		attributeFilter: [
-			"class",
-			"style",
-			"hidden"
-		]
+		subtree: true
 	});
 	const stopUrlChange = onUrlChange(sync, page);
 	page.addEventListener("resize", schedule);
@@ -5604,6 +6045,8 @@ function mountNativeDock(host, page = window) {
 		sync,
 		disconnect() {
 			observer.disconnect();
+			drawerObserver?.disconnect();
+			buttonResizeObserver?.disconnect();
 			stopUrlChange();
 			page.removeEventListener("resize", schedule);
 			page.clearTimeout(timer);
@@ -5616,6 +6059,70 @@ const photoLinkSelector = "a[href*=\"/status/\"][href*=\"/photo/\"]";
 const photoPath = /^\/(?:\w+|i\/web)\/status\/(\d+)\/photo\/([1-9]\d*)\/?$/;
 const mediaPrefix = "https://pbs.twimg.com/media/";
 const mediaPath = /^\/media\/([\w-]+)(?:\.([a-z]+))?(?::[\w-]+)?$/i;
+function normalizeWarningToken(raw) {
+	return raw.toLowerCase().replace(/[\s_-]+/g, "");
+}
+function applyWarningToken(warning, raw) {
+	const token = normalizeWarningToken(raw);
+	if (token === "adultcontent" || token === "nudity") warning.adultContent = true;
+	else if (token === "graphicviolence" || token === "violence") warning.graphicViolence = true;
+	else if (token === "other" || token === "sensitive") warning.other = true;
+}
+function parseSensitiveMediaWarning(raw) {
+	if (!raw) return void 0;
+	const warning = {};
+	if (typeof raw === "string") applyWarningToken(warning, raw);
+	else if (Array.isArray(raw)) {
+		for (const item of raw) if (typeof item === "string") applyWarningToken(warning, item);
+	} else if (typeof raw === "object") {
+		for (const [key, value] of Object.entries(raw)) if (value === true || value === "true" || value === 1) applyWarningToken(warning, key);
+	}
+	return warning.adultContent || warning.graphicViolence || warning.other ? warning : void 0;
+}
+function mergeWarnings(a, b) {
+	if (!a) return b;
+	if (!b) return a;
+	return {
+		...a.adultContent || b.adultContent ? { adultContent: true } : {},
+		...a.graphicViolence || b.graphicViolence ? { graphicViolence: true } : {},
+		...a.other || b.other ? { other: true } : {}
+	};
+}
+function asObject(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+}
+function extractSensitiveMediaWarning(entity) {
+	const item = asObject(entity);
+	if (!item) return void 0;
+	const ext = asObject(item.ext);
+	const extR = asObject(asObject(ext?.sensitive_media_warning)?.r);
+	const mediaResults = asObject(item.media_results);
+	const mediaResult = asObject(mediaResults?.result) ?? mediaResults;
+	const candidates = [
+		item.sensitive_media_warning,
+		item.ext_sensitive_media_warning,
+		extR?.ok,
+		ext?.sensitive_media_warning,
+		mediaResult?.sensitive_media_warning,
+		mediaResult?.ext_sensitive_media_warning
+	];
+	let merged;
+	for (const candidate of candidates) merged = mergeWarnings(merged, parseSensitiveMediaWarning(candidate));
+	return merged;
+}
+function mergePhotoWarnings(primary, secondary) {
+	if (!primary?.length) return secondary ? [...secondary] : void 0;
+	if (!secondary?.length) return [...primary];
+	const byAsset = new Map(secondary.map((photo) => [photo.asset, photo]));
+	return primary.map((photo) => {
+		const extra = byAsset.get(photo.asset);
+		const warning = mergeWarnings(photo.sensitiveWarning, extra?.sensitiveWarning);
+		return warning ? {
+			...photo,
+			sensitiveWarning: warning
+		} : photo;
+	});
+}
 function photoLink(anchor) {
 	if (anchor.origin !== location.origin) return;
 	const match = photoPath.exec(anchor.pathname);
@@ -5666,7 +6173,13 @@ function readPostTweet(anchor, status) {
 function readPostPhotos(anchor, status) {
 	return (readPostTweet(anchor, status)?.extended_entities?.media ?? []).flatMap((item) => {
 		const photo = item.type === "photo" && readPhoto(item.media_url_https, item.ext_alt_text ?? "");
-		return photo ? [withDimensions(photo, item.original_info?.width, item.original_info?.height)] : [];
+		if (!photo) return [];
+		const sensitiveWarning = extractSensitiveMediaWarning(item);
+		const sized = withDimensions(photo, item.original_info?.width, item.original_info?.height);
+		return [sensitiveWarning ? {
+			...sized,
+			sensitiveWarning
+		} : sized];
 	});
 }
 function readGallery(anchor, indexed) {
@@ -5689,7 +6202,12 @@ function readGallery(anchor, indexed) {
 		return {
 			photos: postPhotos.map((photo) => {
 				const renderedPhoto = byAsset.get(photo.asset);
-				return renderedPhoto ? withDimensions(renderedPhoto, photo.width ?? renderedPhoto.width, photo.height ?? renderedPhoto.height) : photo;
+				if (!renderedPhoto) return photo;
+				const sized = withDimensions(renderedPhoto, photo.width ?? renderedPhoto.width, photo.height ?? renderedPhoto.height);
+				return photo.sensitiveWarning ? {
+					...sized,
+					sensitiveWarning: photo.sensitiveWarning
+				} : sized;
 			}),
 			start,
 			rendered
@@ -5744,6 +6262,39 @@ async function loadOriginalPhoto(photo, signal) {
 		signal.removeEventListener("abort", abort);
 	}
 }
+function photoSensitivity(photo, options) {
+	if (photo.sensitiveWarning?.graphicViolence) return "extreme";
+	if (photo.sensitiveWarning?.adultContent || photo.sensitiveWarning?.other) return "sensitive";
+	if (options?.includePossiblySensitive && options?.possiblySensitive) return "sensitive";
+	return "none";
+}
+function buildSensitiveBadges(photos, possiblySensitive) {
+	let hasExtreme = false;
+	let hasNsfw = false;
+	let hasSensitive = false;
+	for (const photo of photos ?? []) {
+		if (photo.sensitiveWarning?.graphicViolence) hasExtreme = true;
+		if (photo.sensitiveWarning?.adultContent) hasNsfw = true;
+		if (photo.sensitiveWarning?.other) hasSensitive = true;
+	}
+	if (hasExtreme) return [{
+		text: "badgeExtreme",
+		background: "rgb(185, 28, 28)"
+	}];
+	if (hasNsfw) return [{
+		text: "badgeNsfw",
+		background: "rgb(255, 64, 96)"
+	}];
+	if (hasSensitive) return [{
+		text: "badgeSensitive",
+		background: "rgb(180, 83, 9)"
+	}];
+	if (possiblySensitive) return [{
+		text: "badgePotential",
+		background: "rgb(161, 98, 7)"
+	}];
+	return [];
+}
 
 // src/scroll-top.ts
 const enableAfter = 400;
@@ -5752,8 +6303,10 @@ function createBackToTop(host, i18n, page = window) {
 	const reduceMotion = page.matchMedia("(prefers-reduced-motion: reduce)");
 	button.disabled = true;
 	const refresh = () => {
-		button.disabled = page.scrollY < enableAfter;
+		const disabled = page.scrollY < enableAfter;
+		if (button.disabled !== disabled) button.disabled = disabled;
 	};
+	const scheduleRefresh = rafThrottle(refresh, page);
 	button.addEventListener("click", () => {
 		page.scrollTo({
 			top: 0,
@@ -5761,9 +6314,30 @@ function createBackToTop(host, i18n, page = window) {
 		});
 	});
 	i18n.subscribe(() => labelButton(button, i18n.t("backToTop")));
-	page.addEventListener("scroll", refresh, { passive: true });
+	page.addEventListener("scroll", scheduleRefresh, { passive: true });
 	refresh();
 }
+
+// src/settings.ts
+const xSettingsSchema = composeSettingsSchema([
+	{
+		key: "language",
+		kind: "select",
+		defaultValue: "auto",
+		options: languageOptions
+	},
+	...previewSettings,
+	...sensitiveDownloadSettings,
+	{
+		key: "includePossiblySensitiveDownloads",
+		kind: "boolean",
+		group: "downloads",
+		section: "common",
+		label: "includePossiblySensitiveDownloads",
+		description: "includePossiblySensitiveDownloadsDesc",
+		defaultValue: true
+	}
+]);
 
 // src/tweets.ts
 const watchedOperations = /* @__PURE__ */ new Set([
@@ -5804,13 +6378,19 @@ function parse(node) {
 	const tweet = { id };
 	if (typeof favoriteCount === "number") tweet.favoriteCount = favoriteCount;
 	if (typeof favorited === "boolean") tweet.favorited = favorited;
+	if (typeof legacy.possibly_sensitive === "boolean") tweet.possiblySensitive = legacy.possibly_sensitive;
 	if (Array.isArray(media)) tweet.photos = media.flatMap((entity) => {
 		const item = object(entity);
 		if (item?.type !== "photo" || typeof item.media_url_https !== "string") return [];
 		const photo = readPhoto(item.media_url_https, typeof item.ext_alt_text === "string" ? item.ext_alt_text : "");
 		if (!photo) return [];
 		const originalInfo = object(item.original_info);
-		return [withDimensions(photo, typeof originalInfo?.width === "number" ? originalInfo.width : void 0, typeof originalInfo?.height === "number" ? originalInfo.height : void 0)];
+		const sensitiveWarning = extractSensitiveMediaWarning(item);
+		const sized = withDimensions(photo, typeof originalInfo?.width === "number" ? originalInfo.width : void 0, typeof originalInfo?.height === "number" ? originalInfo.height : void 0);
+		return [sensitiveWarning ? {
+			...sized,
+			sensitiveWarning
+		} : sized];
 	});
 	return tweet;
 }
@@ -5866,7 +6446,8 @@ function createTweetIndex(capacity = 1e3) {
 					const existing = index.get(tweet.id);
 					const record = {
 						...existing,
-						...tweet
+						...tweet,
+						...tweet.photos || existing?.photos ? { photos: mergePhotoWarnings(tweet.photos, existing?.photos) } : {}
 					};
 					if (existing?.likeOverride) {
 						if (tweet.favorited !== void 0 && tweet.favorited !== existing.likeBase) {
@@ -5898,13 +6479,8 @@ const badgeBaselineStyle = `
   .preview-header .preview-badge { padding: 2px 8px 0; }
   .preview-header .preview-badge > svg { transform: translateY(-1px); }
 `;
-const schema = composeSettingsSchema([{
-	key: "language",
-	kind: "select",
-	defaultValue: "auto",
-	options: languageOptions
-}, ...previewSettings]);
-function item(photo, status) {
+let getActiveSettings = () => xSettingsSchema.defaults;
+function item(photo, status, possiblySensitive) {
 	const sources = originalSources(photo);
 	return {
 		originalUrl: sources[0].url,
@@ -5912,6 +6488,14 @@ function item(photo, status) {
 		width: photo.width,
 		height: photo.height,
 		recordLink: status ? location.origin + "/i/web/status/" + status : void 0,
+		resolveDirectory: status ? () => {
+			const active = getActiveSettings();
+			const level = photoSensitivity(photo, {
+				possiblySensitive,
+				includePossiblySensitive: active.includePossiblySensitiveDownloads
+			});
+			return resolveSensitiveDownloadDirectory(active, level);
+		} : void 0,
 		loadImage: (signal) => loadOriginalPhoto(photo, signal)
 	};
 }
@@ -5946,10 +6530,13 @@ const preview = {
 		}
 		const link = photoLink(target);
 		if (!link) return null;
-		const gallery = readGallery(target, tweets?.get(link.status)?.photos);
+		const captured = tweets?.get(link.status);
+		const mergedPhotos = mergePhotoWarnings(captured?.photos, readPostPhotos(target, link.status));
+		const possiblySensitive = readPostTweet(target, link.status)?.possibly_sensitive ?? captured?.possiblySensitive;
+		const gallery = readGallery(target, mergedPhotos);
 		return gallery ? {
 			id: link.status,
-			items: gallery.photos.map((photo) => item(photo, link.status)),
+			items: gallery.photos.map((photo) => item(photo, link.status, possiblySensitive)),
 			initialIndex: gallery.start,
 			context: { target }
 		} : null;
@@ -5957,17 +6544,28 @@ const preview = {
 	async loadMeta(target, id) {
 		if (!(target instanceof HTMLAnchorElement)) return null;
 		const { count, favorited } = readLikeState(target, id);
-		return count !== void 0 && favorited !== void 0 ? { favorite: {
+		const captured = tweets?.get(id);
+		const photos = mergePhotoWarnings(captured?.photos, readPostPhotos(target, id));
+		const possiblySensitive = readPostTweet(target, id)?.possibly_sensitive ?? captured?.possiblySensitive;
+		const badges = buildSensitiveBadges(photos, possiblySensitive);
+		const favorite = count !== void 0 && favorited !== void 0 ? {
 			count,
 			favorited
-		} } : null;
+		} : void 0;
+		return favorite || badges.length ? {
+			...favorite ? { favorite } : {},
+			...badges.length ? { badges } : {}
+		} : null;
 	},
 	async toggleFavorite({ gallery, context, favorite, signal }) {
 		if (!tweets) return null;
 		const favorited = !favorite.favorited;
 		const nativeMatch = resolveNativeLikeButton(context?.target, gallery.id, favorite.favorited);
 		if (nativeMatch?.status === "ready") {
-			await clickNativeLikeButton(nativeMatch.button, favorited, signal, { page: unsafeWindow });
+			await clickNativeLikeButton(nativeMatch.button, favorited, signal, {
+				tweetId: gallery.id,
+				page: unsafeWindow
+			});
 			const current = context?.target ? readPostTweet(context.target, gallery.id) : void 0;
 			const count = current?.favorited === favorited && typeof current.favorite_count === "number" ? current.favorite_count : Math.max(0, favorite.count + (favorited ? 1 : -1));
 			tweets.syncNative(gallery.id, favorited, count);
@@ -6008,7 +6606,8 @@ function downloadImages(record) {
 	} : void 0;
 }
 onDomReady(() => {
-	const settings = createSettingsStore("xpreviewer", schema);
+	const settings = createSettingsStore("xpreviewer", xSettingsSchema);
+	getActiveSettings = () => settings.value;
 	const i18n = createI18n(settings.value.language, messages);
 	settings.subscribe(() => i18n.setLanguage(settings.value.language));
 	new MutationObserver(i18n.refresh).observe(document.documentElement, {

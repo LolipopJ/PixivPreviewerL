@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [2026.1214.0] - 2026-12-14
+
 ### Added
 
 - Support Weibo search pages (`s.weibo.com`): recognize `.media-piclist` / `.media-pic` photos, `.card-comment` retweets, and `.card-review` comment photos; fetch full status details (including Live photos and like counts) via `GM_xmlhttpRequest`; proxy-click native search like buttons (confirming legacy search endpoints and `code: "100000"`) with cross-origin `setStatusLike` fallback using `weibo.com` `XSRF-TOKEN` headers; and keep the downloads dock button accessible above `#pl_common_scrollToTop .m-gotop` (including when `.m-gotop` is hidden at the top of the page).
@@ -68,7 +70,8 @@
 
 - Open previews for animated GIF and Live tiles whose visible image is a custom poster instead of a static thumbnail, including GIFs that Weibo plays as a `gif_mp4` video, and keep a GIF's animated variant when the status payload provides one.
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1209.0...master
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1214.0...master
+[2026.1214.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1211.0...v2026.1214.0
 [2026.1209.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1207.0...v2026.1209.0
 [2026.1207.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1206.0...v2026.1207.0
 [2026.1206.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1204.0...v2026.1206.0
