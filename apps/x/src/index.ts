@@ -18,6 +18,7 @@ import {
   mountSettingsPanel,
 } from "@previewer/core/settings";
 
+import { csrfToken } from "./api";
 import { messages } from "./i18n";
 import {
   clickNativeLikeButton,
@@ -39,6 +40,7 @@ import {
   readPhoto,
   readPostPhotos,
   readPostTweet,
+  readRelayProvidedVariables,
   withDimensions,
 } from "./photos";
 import { createBackToTop } from "./scroll-top";
@@ -76,7 +78,8 @@ function item(
       ? () => {
           const active = getActiveSettings();
           const level = photoSensitivity(photo, {
-            possiblySensitive,
+            possiblySensitive:
+              possiblySensitive ?? tweets?.get(status)?.possiblySensitive,
             includePossiblySensitive: active.includePossiblySensitiveDownloads,
           });
           return resolveSensitiveDownloadDirectory(active, level);
@@ -158,9 +161,26 @@ const preview: PreviewAdapter<
         }
       : null;
   },
-  async loadMeta(target, id) {
+  async loadMeta(target, id, signal) {
     if (!(target instanceof HTMLAnchorElement)) return null;
-    const { count, favorited } = readLikeState(target, id);
+    let { count, favorited } = readLikeState(target, id);
+    if (tweets && (count === undefined || favorited === undefined)) {
+      if (csrfToken()) {
+        try {
+          await tweets.fetchTweet(
+            id,
+            signal,
+            readRelayProvidedVariables(target)
+          );
+        } catch {
+          // Keep any partial metadata already available from Relay/DOM.
+        }
+        if (signal.aborted) return null;
+        ({ count, favorited } = readLikeState(target, id));
+      } else if (count !== undefined && favorited === undefined) {
+        favorited = false;
+      }
+    }
     const captured = tweets?.get(id);
     const photos = mergePhotoWarnings(
       captured?.photos,
@@ -220,7 +240,7 @@ function hideLikedTiles() {
     if (!post) continue;
     const { favorited } = readLikeState(anchor, post.status);
     if (favorited !== true) continue;
-    const tile = anchor.closest<HTMLElement>("article") ?? anchor;
+    const tile = anchor.closest<HTMLElement>('[role="listitem"]') ?? anchor;
     tile.hidden = true;
     tile.style.setProperty("display", "none", "important");
     tile.dataset.previewerHidden = post.status;

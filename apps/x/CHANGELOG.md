@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Update X DOM, Relay store, `api.x.com` GraphQL, like button/mutation, `xds-dock`, and `/media` grid (`[role="listitem"]`) bindings for X's upgraded `x-web` frontend, and fetch `TweetResultByRestId` on demand when `/media` (`UserPhotoTimeline`) omits viewer like state and `possibly_sensitive`.
+
 ## [2026.1214.0] - 2026-12-14
 
 ### Added

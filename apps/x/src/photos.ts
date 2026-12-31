@@ -132,29 +132,164 @@ interface Gallery {
   rendered: ReadonlySet<Photo>;
 }
 
-interface MediaEntity {
-  type: string;
-  media_url_https?: string;
-  ext_alt_text?: string;
-  original_info?: { width?: number; height?: number };
-  sensitive_media_warning?: unknown;
-  ext_sensitive_media_warning?: unknown;
+interface RelayRecord {
+  __typename?: string;
+  [key: string]: unknown;
 }
 
-interface Tweet {
+interface RelayRecordSource {
+  get(id: string): RelayRecord | null | undefined;
+}
+
+interface RelayEnvironment {
+  getStore(): { getSource(): RelayRecordSource };
+}
+
+interface FiberContextDependency {
+  memoizedValue?: unknown;
+  context?: { _currentValue?: unknown };
+  next?: FiberContextDependency;
+}
+
+const relayProvidedVariablePrefix = "__relay_internal__pv__";
+const relayFragmentPropKeys = [
+  "media",
+  "tweet",
+  "tweetResults",
+  "timelineTweet",
+] as const;
+
+interface Fiber {
+  memoizedProps?: Record<string, unknown> & {
+    environment?: RelayEnvironment;
+    value?: { environment?: RelayEnvironment };
+  };
+  dependencies?: { firstContext?: FiberContextDependency };
+  return?: Fiber;
+}
+
+export interface PostTweet {
   favorited?: boolean;
   favorite_count?: number;
   possibly_sensitive?: boolean;
-  extended_entities?: { media?: MediaEntity[] };
+  media?: Record<string, unknown>[];
 }
 
-interface Store {
-  getState(): { entities?: { tweets?: { entities?: Record<string, Tweet> } } };
+function derefRecord(
+  source: RelayRecordSource,
+  value: unknown
+): Record<string, unknown> | undefined {
+  const obj = asObject(value);
+  if (!obj) return undefined;
+  return typeof obj.__ref === "string"
+    ? (asObject(source.get(obj.__ref)) ?? undefined)
+    : obj;
 }
 
-interface Fiber {
-  memoizedProps?: { store?: Store; value?: { store?: Store } };
-  return?: Fiber;
+function derefRecordList(
+  source: RelayRecordSource,
+  value: unknown
+): Record<string, unknown>[] {
+  if (Array.isArray(value)) {
+    return value.flatMap((entry) => {
+      const record = derefRecord(source, entry);
+      return record ? [record] : [];
+    });
+  }
+  const refs = asObject(value)?.__refs;
+  if (!Array.isArray(refs)) return [];
+  return refs.flatMap((ref) => {
+    if (typeof ref !== "string") return [];
+    const record = asObject(source.get(ref));
+    return record ? [record] : [];
+  });
+}
+
+function asRelayEnvironment(value: unknown): RelayEnvironment | undefined {
+  const candidate = asObject(value);
+  if (!candidate) return undefined;
+  const direct = candidate as unknown as Partial<RelayEnvironment>;
+  if (typeof direct.getStore === "function") return direct as RelayEnvironment;
+  const nested = asObject(candidate.environment) as
+    Partial<RelayEnvironment> | undefined;
+  if (typeof nested?.getStore === "function") return nested as RelayEnvironment;
+  return undefined;
+}
+
+function findRelayEnvironment(
+  anchor: HTMLAnchorElement
+): RelayEnvironment | undefined {
+  const key = Object.keys(anchor).find((name) =>
+    name.startsWith("__reactFiber$")
+  );
+  const fibers = anchor as unknown as Record<string, Fiber | undefined>;
+  for (let fiber = key ? fibers[key] : undefined; fiber; fiber = fiber.return) {
+    for (let dep = fiber.dependencies?.firstContext; dep; dep = dep.next) {
+      const env =
+        asRelayEnvironment(dep.memoizedValue) ??
+        asRelayEnvironment(dep.context?._currentValue);
+      if (env) return env;
+    }
+    const propEnv =
+      asRelayEnvironment(fiber.memoizedProps?.value) ??
+      asRelayEnvironment(fiber.memoizedProps);
+    if (propEnv) return propEnv;
+  }
+  return undefined;
+}
+
+export function readRelayProvidedVariables(
+  anchor: HTMLAnchorElement
+): Record<string, unknown> | undefined {
+  const key = Object.keys(anchor).find((name) =>
+    name.startsWith("__reactFiber$")
+  );
+  const fibers = anchor as unknown as Record<string, Fiber | undefined>;
+  for (let fiber = key ? fibers[key] : undefined; fiber; fiber = fiber.return) {
+    const props = fiber.memoizedProps;
+    if (!props) continue;
+    for (const propKey of relayFragmentPropKeys) {
+      const owner = asObject(asObject(props[propKey])?.__fragmentOwner);
+      const variables = asObject(owner?.variables);
+      if (!variables) continue;
+      const provided: Record<string, unknown> = {};
+      let found = false;
+      for (const [varKey, varValue] of Object.entries(variables)) {
+        if (varKey.startsWith(relayProvidedVariablePrefix)) {
+          provided[varKey] = varValue;
+          found = true;
+        }
+      }
+      if (found) return provided;
+    }
+  }
+  return undefined;
+}
+
+export function hasSensitiveMediaFlag(media: readonly unknown[]): boolean {
+  return media.some((entry) => asObject(entry)?.possibly_sensitive === true);
+}
+
+export function parseMediaPhotos(media: readonly unknown[]): Photo[] {
+  return media.flatMap((entry) => {
+    const item = asObject(entry);
+    if (item?.type !== "photo" || typeof item.media_url_https !== "string") {
+      return [];
+    }
+    const photo = readPhoto(
+      item.media_url_https,
+      typeof item.ext_alt_text === "string" ? item.ext_alt_text : ""
+    );
+    if (!photo) return [];
+    const originalInfo = asObject(item.original_info);
+    const sensitiveWarning = extractSensitiveMediaWarning(item);
+    const sized = withDimensions(
+      photo,
+      typeof originalInfo?.width === "number" ? originalInfo.width : undefined,
+      typeof originalInfo?.height === "number" ? originalInfo.height : undefined
+    );
+    return [sensitiveWarning ? { ...sized, sensitiveWarning } : sized];
+  });
 }
 
 export function photoLink(anchor: HTMLAnchorElement) {
@@ -200,49 +335,98 @@ export function withDimensions(
     : photo;
 }
 
-function readThumbnail(anchor: HTMLAnchorElement) {
-  for (const image of anchor.querySelectorAll("img")) {
+function readDimension(image: HTMLImageElement, name: "width" | "height") {
+  const natural = name === "width" ? image.naturalWidth : image.naturalHeight;
+  if (natural) return natural;
+  if (typeof image.getAttribute !== "function") return undefined;
+  const raw = Number(image.getAttribute(name));
+  return raw > 0 && Number.isFinite(raw) ? raw : undefined;
+}
+
+function readThumbnailFrom(root: ParentNode) {
+  for (const image of root.querySelectorAll("img")) {
     const photo =
       readPhoto(image.src, image.alt) ?? readPhoto(image.currentSrc, image.alt);
-    if (photo)
+    if (photo) {
       return withDimensions(
         photo,
-        image.naturalWidth || undefined,
-        image.naturalHeight || undefined
+        readDimension(image, "width"),
+        readDimension(image, "height")
       );
+    }
   }
 }
 
-export function readPostTweet(anchor: HTMLAnchorElement, status: string) {
-  // The media grid renders a cover, while X's Redux state holds the full post.
-  const key = Object.keys(anchor).find((name) =>
-    name.startsWith("__reactFiber$")
-  );
-  const fibers = anchor as unknown as Record<string, Fiber | undefined>;
-  for (let fiber = key ? fibers[key] : undefined; fiber; fiber = fiber.return) {
-    const props = fiber.memoizedProps;
-    const store = props?.store ?? props?.value?.store;
-    if (typeof store?.getState !== "function") continue;
-    const tweet = store.getState().entities?.tweets?.entities?.[status];
-    if (tweet) return tweet;
+function readThumbnail(anchor: HTMLAnchorElement) {
+  const direct = readThumbnailFrom(anchor);
+  if (direct) return direct;
+  // Logged-out x-web places the empty overlay <a> beside the image wrapper.
+  const parent = anchor.parentElement;
+  if (parent && parent.querySelectorAll(photoLinkSelector).length === 1) {
+    return readThumbnailFrom(parent);
   }
+}
+
+export function readPostTweet(
+  anchor: HTMLAnchorElement,
+  status: string
+): PostTweet | undefined {
+  // The media grid renders a cover, while X's Relay store holds the full post.
+  const env = findRelayEnvironment(anchor);
+  const source = env?.getStore()?.getSource?.();
+  if (typeof source?.get !== "function") return undefined;
+  const record = asObject(source.get(btoa("Tweet:" + status)));
+  if (!record) return undefined;
+
+  const counts = derefRecord(source, record.counts);
+  const perspective = derefRecord(source, record.perspective);
+  const legacy = derefRecord(source, record.legacy);
+  const media = derefRecordList(source, record.media_entities2).map((item) => {
+    const originalInfo = derefRecord(source, item.original_info);
+    const sensitiveWarning = derefRecord(source, item.sensitive_media_warning);
+    const extSensitiveWarning = derefRecord(
+      source,
+      item.ext_sensitive_media_warning
+    );
+    return {
+      ...item,
+      ...(originalInfo ? { original_info: originalInfo } : {}),
+      ...(sensitiveWarning
+        ? { sensitive_media_warning: sensitiveWarning }
+        : {}),
+      ...(extSensitiveWarning
+        ? { ext_sensitive_media_warning: extSensitiveWarning }
+        : {}),
+    };
+  });
+
+  const favorited =
+    typeof perspective?.favorited === "boolean"
+      ? perspective.favorited
+      : undefined;
+  const favoriteCount =
+    typeof counts?.favorite_count === "number"
+      ? counts.favorite_count
+      : undefined;
+  const possiblySensitive =
+    typeof legacy?.possibly_sensitive === "boolean"
+      ? legacy.possibly_sensitive
+      : hasSensitiveMediaFlag(media)
+        ? true
+        : undefined;
+
+  return {
+    ...(favorited !== undefined ? { favorited } : {}),
+    ...(favoriteCount !== undefined ? { favorite_count: favoriteCount } : {}),
+    ...(possiblySensitive !== undefined
+      ? { possibly_sensitive: possiblySensitive }
+      : {}),
+    media,
+  };
 }
 
 export function readPostPhotos(anchor: HTMLAnchorElement, status: string) {
-  const media = readPostTweet(anchor, status)?.extended_entities?.media ?? [];
-  return media.flatMap((item) => {
-    const photo =
-      item.type === "photo" &&
-      readPhoto(item.media_url_https, item.ext_alt_text ?? "");
-    if (!photo) return [];
-    const sensitiveWarning = extractSensitiveMediaWarning(item);
-    const sized = withDimensions(
-      photo,
-      item.original_info?.width,
-      item.original_info?.height
-    );
-    return [sensitiveWarning ? { ...sized, sensitiveWarning } : sized];
-  });
+  return parseMediaPhotos(readPostTweet(anchor, status)?.media ?? []);
 }
 export function readGallery(
   anchor: HTMLAnchorElement,

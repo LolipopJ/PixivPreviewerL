@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { mountNativeDock } from "../src/native-dock.ts";
 
-test("mountNativeDock ignores unrelated mutations but resyncs when a higher floating drawer mounts", () => {
+test("mountNativeDock ignores unrelated mutations, tracks xds-dock windows, and keeps compact launcher sizing", () => {
   const origMutationObserver = globalThis.MutationObserver;
   const origCSSStyleSheet = globalThis.CSSStyleSheet;
   const observers = [];
@@ -63,33 +63,48 @@ test("mountNativeDock ignores unrelated mutations but resyncs when a higher floa
     };
   };
 
-  const makeDrawerButton = (testId, top) => ({
+  const dockNode = {
     nodeType: 1,
     isConnected: true,
+    matches: (selector) => selector.includes("xds-dock"),
+    closest: (selector) => (selector.includes("xds-dock") ? dockNode : null),
+    querySelector: () => null,
+  };
+
+  const makeDockWindow = ({ top, width = 52, height = 52, closed = true }) => ({
+    nodeType: 1,
+    isConnected: true,
+    closed,
+    hasAttribute(name) {
+      return name === "data-closed" ? this.closed : false;
+    },
     matches(selector) {
-      return selector.includes(testId);
+      return selector.includes("xds-dock-window");
     },
     closest(selector) {
-      return selector.includes(testId) ? this : null;
+      return selector.includes("xds-dock-window") ? this : null;
     },
     querySelector() {
       return null;
     },
     getBoundingClientRect() {
       return {
-        top,
-        bottom: top + 48,
-        left: 900,
-        right: 948,
-        width: 48,
-        height: 48,
+        top: this.top,
+        bottom: this.top + this.height,
+        left: 980 - this.width,
+        right: 980,
+        width: this.width,
+        height: this.height,
       };
     },
+    top,
+    width,
+    height,
   });
 
-  const dmButton = makeDrawerButton("DMDrawer", 700);
-  const grokButton = makeDrawerButton("GrokDrawer", 580);
-  const activeButtons = [dmButton];
+  const chatWindow = makeDockWindow({ top: 700, closed: true });
+  const grokWindow = makeDockWindow({ top: 580, closed: true });
+  const activeWindows = [chatWindow];
 
   const rootStyle = makeStyle();
   const root = {
@@ -106,8 +121,12 @@ test("mountNativeDock ignores unrelated mutations but resyncs when a higher floa
     createElement() {
       return { textContent: "" };
     },
-    querySelectorAll() {
-      return activeButtons;
+    querySelectorAll(selector) {
+      if (selector === '[data-slot="xds-dock"]') return [dockNode];
+      if (selector === '[data-slot="xds-dock"] [data-slot="xds-dock-window"]') {
+        return activeWindows;
+      }
+      return [];
     },
   };
 
@@ -120,13 +139,13 @@ test("mountNativeDock ignores unrelated mutations but resyncs when a higher floa
       replaceState() {},
     },
     ResizeObserver: FakeResizeObserver,
-    getComputedStyle() {
+    getComputedStyle(el) {
       return {
         visibility: "visible",
-        backgroundColor: "rgb(15, 20, 25)",
-        borderRadius: "9999px",
+        backgroundColor: el.closed ? "rgb(20, 20, 20)" : "rgb(0, 0, 0)",
+        borderRadius: el.closed ? "26px" : "16px",
         color: "rgb(255, 255, 255)",
-        boxShadow: "none",
+        boxShadow: "rgba(0, 0, 0, 0.4) 0px 4px 20px 0px",
       };
     },
     setTimeout(cb) {
@@ -144,12 +163,16 @@ test("mountNativeDock ignores unrelated mutations but resyncs when a higher floa
   try {
     const dock = mountNativeDock(host, page);
     assert.equal(root.dataset.dockPlacement, "native");
+    assert.equal(rootStyle.getPropertyValue("--dock-right"), "20px");
     assert.equal(rootStyle.getPropertyValue("--dock-bottom"), "112px");
+    assert.equal(rootStyle.getPropertyValue("--dock-size"), "52px");
+    assert.equal(rootStyle.getPropertyValue("--dock-radius"), "26px");
+    assert.equal(rootStyle.getPropertyValue("--dock-bg"), "rgb(20, 20, 20)");
 
     const bodyObserver = observers.find((o) => o.target === doc.body);
     assert.ok(bodyObserver);
 
-    // Unrelated timeline mutation should be ignored while dmButton is connected
+    // Unrelated timeline mutation should be ignored while chatWindow is connected
     const tweetNode = {
       nodeType: 1,
       matches: () => false,
@@ -161,24 +184,43 @@ test("mountNativeDock ignores unrelated mutations but resyncs when a higher floa
     ]);
     assert.equal(timers.length, 0);
 
-    // Mounting a higher GrokDrawer must schedule a resync even though dmButton is still connected
-    activeButtons.push(grokButton);
+    // Mounting a higher Grok window must schedule a resync even though chatWindow is still connected
+    activeWindows.push(grokWindow);
     bodyObserver.cb([
-      { target: tweetNode, addedNodes: [grokButton], removedNodes: [] },
+      { target: tweetNode, addedNodes: [grokWindow], removedNodes: [] },
     ]);
     assert.equal(timers.length, 1);
     timers.shift()();
     assert.equal(rootStyle.getPropertyValue("--dock-bottom"), "232px");
 
-    // ResizeObserver on the active anchor triggers resync
+    // Expanding Grok moves the dock above it while keeping compact size/radius from closed chatWindow
+    grokWindow.closed = false;
+    grokWindow.top = 300;
+    grokWindow.width = 400;
+    grokWindow.height = 500;
+    dock.sync();
+    assert.equal(rootStyle.getPropertyValue("--dock-bottom"), "512px");
+    assert.equal(rootStyle.getPropertyValue("--dock-size"), "52px");
+    assert.equal(rootStyle.getPropertyValue("--dock-radius"), "26px");
+    assert.equal(rootStyle.getPropertyValue("--dock-bg"), "rgb(20, 20, 20)");
+
+    // When all windows are expanded, clear --dock-size/--dock-radius back to CSS defaults
+    chatWindow.closed = false;
+    chatWindow.width = 360;
+    chatWindow.height = 480;
+    dock.sync();
+    assert.equal(rootStyle.getPropertyValue("--dock-size"), "");
+    assert.equal(rootStyle.getPropertyValue("--dock-radius"), "");
+
+    // ResizeObserver on the active window triggers resync
     const activeResizeObserver = resizeObservers.at(-1);
-    assert.equal(activeResizeObserver.target, grokButton);
+    assert.equal(activeResizeObserver.target, grokWindow);
     activeResizeObserver.cb();
     assert.equal(timers.length, 1);
     timers.shift()();
 
     // Missing anchor removes properties once without redundant writes on repeated syncs
-    activeButtons.length = 0;
+    activeWindows.length = 0;
     dock.sync();
     const removesAfterFirst = rootStyle.removeCalls;
     assert.equal(root.dataset.dockPlacement, "default");
@@ -197,7 +239,7 @@ test("mountNativeDock ignores unrelated mutations but resyncs when a higher floa
   }
 });
 
-test("mountNativeDock re-attaches to the same floating node when hidden and shown via attributes", () => {
+test("mountNativeDock re-attaches to the same xds-dock window when hidden and shown via attributes", () => {
   const origMutationObserver = globalThis.MutationObserver;
   const origCSSStyleSheet = globalThis.CSSStyleSheet;
   const observers = [];
@@ -259,27 +301,30 @@ test("mountNativeDock re-attaches to the same floating node when hidden and show
   };
 
   let visible = true;
-  const grokDrawer = {
+  const dockNode = {
     nodeType: 1,
     isConnected: true,
-    matches(selector) {
-      return selector.includes("GrokDrawer");
-    },
-    closest(selector) {
-      return selector.includes("GrokDrawer") ? this : null;
-    },
-    querySelector() {
-      return null;
-    },
+    matches: (selector) => selector.includes("xds-dock"),
+    closest: (selector) => (selector.includes("xds-dock") ? dockNode : null),
+    querySelector: () => null,
+  };
+  const grokWindow = {
+    nodeType: 1,
+    isConnected: true,
+    hasAttribute: (name) => name === "data-closed",
+    matches: (selector) => selector.includes("xds-dock-window"),
+    closest: (selector) =>
+      selector.includes("xds-dock-window") ? grokWindow : null,
+    querySelector: () => null,
     getBoundingClientRect() {
       return visible
         ? {
             top: 620,
-            bottom: 668,
+            bottom: 672,
             left: 900,
-            right: 948,
-            width: 48,
-            height: 48,
+            right: 952,
+            width: 52,
+            height: 52,
           }
         : { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 };
     },
@@ -291,8 +336,12 @@ test("mountNativeDock re-attaches to the same floating node when hidden and show
     createElement() {
       return { textContent: "" };
     },
-    querySelectorAll() {
-      return [grokDrawer];
+    querySelectorAll(selector) {
+      if (selector === '[data-slot="xds-dock"]') return [dockNode];
+      if (selector === '[data-slot="xds-dock"] [data-slot="xds-dock-window"]') {
+        return [grokWindow];
+      }
+      return [];
     },
   };
 
@@ -305,8 +354,8 @@ test("mountNativeDock re-attaches to the same floating node when hidden and show
     getComputedStyle() {
       return {
         visibility: visible ? "visible" : "hidden",
-        backgroundColor: "rgb(15, 20, 25)",
-        borderRadius: "9999px",
+        backgroundColor: "rgb(20, 20, 20)",
+        borderRadius: "26px",
         color: "rgb(255, 255, 255)",
         boxShadow: "none",
       };
@@ -329,22 +378,22 @@ test("mountNativeDock re-attaches to the same floating node when hidden and show
     assert.equal(rootStyleMap.get("--dock-bottom"), "192px");
 
     const bodyObserver = observers.find((o) => o.targets.includes(doc.body));
-    const drawerObserver = observers.find((o) =>
-      o.targets.includes(grokDrawer)
-    );
+    const dockObserver = observers.find((o) => o.targets.includes(dockNode));
     assert.ok(bodyObserver);
-    assert.ok(drawerObserver);
+    assert.ok(dockObserver);
+    assert.ok(dockObserver.options.attributeFilter.includes("data-closed"));
+    assert.ok(dockObserver.options.attributeFilter.includes("aria-expanded"));
 
-    // Hide the same floating node via style/hidden without removing it from DOM
+    // Hide the same floating window via style/hidden without removing it from DOM
     visible = false;
-    drawerObserver.cb([{ type: "attributes", target: grokDrawer }]);
+    dockObserver.cb([{ type: "attributes", target: grokWindow }]);
     assert.equal(timers.length, 1);
     timers.shift()();
     assert.equal(root.dataset.dockPlacement, "default");
     assert.equal(rootStyleMap.get("--dock-bottom"), "48px");
-    assert.equal(drawerObserver.disconnected, false);
+    assert.equal(dockObserver.disconnected, false);
 
-    // Unrelated timeline mutations remain ignored while the floating node is hidden
+    // Unrelated timeline mutations remain ignored while the floating window is hidden
     const tweetNode = {
       nodeType: 1,
       matches: () => false,
@@ -356,9 +405,9 @@ test("mountNativeDock re-attaches to the same floating node when hidden and show
     ]);
     assert.equal(timers.length, 0);
 
-    // Show the exact same node again via attribute change (no DOM insertion)
+    // Show the exact same window again via attribute change (no DOM insertion)
     visible = true;
-    drawerObserver.cb([{ type: "attributes", target: grokDrawer }]);
+    dockObserver.cb([{ type: "attributes", target: grokWindow }]);
     assert.equal(timers.length, 1);
     timers.shift()();
     assert.equal(root.dataset.dockPlacement, "native");
@@ -366,7 +415,7 @@ test("mountNativeDock re-attaches to the same floating node when hidden and show
 
     dock.disconnect();
     assert.equal(bodyObserver.disconnected, true);
-    assert.equal(drawerObserver.disconnected, true);
+    assert.equal(dockObserver.disconnected, true);
     assert.equal(
       resizeObservers.every((o) => o.disconnected),
       true

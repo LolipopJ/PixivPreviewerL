@@ -68,18 +68,17 @@ class FakeElement {
     return selector.split(",").some((raw) => {
       const part = raw.trim();
       if (part === "article") return this.tagName === "ARTICLE";
-      if (part === "time") return this.tagName === "TIME";
       if (part === 'a[href*="/status/"]') {
         return (
           this.tagName === "A" &&
           (this.getAttribute("href") ?? "").includes("/status/")
         );
       }
-      if (part === '[data-testid="like"]') {
-        return this.getAttribute("data-testid") === "like";
-      }
-      if (part === '[data-testid="unlike"]') {
-        return this.getAttribute("data-testid") === "unlike";
+      if (part === '[data-engagement-action="like"] button') {
+        return (
+          this.tagName === "BUTTON" &&
+          this.parentElement?.getAttribute("data-engagement-action") === "like"
+        );
       }
       return false;
     });
@@ -116,46 +115,81 @@ function setSubtreeConnected(node, connected) {
 
 function createTweetArticle({
   tweetId = "100",
-  likeTestId = "like",
+  pressed = "false",
   includeButton = true,
   extraButtons = 0,
   quotedTweetId,
+  focal = false,
 } = {}) {
-  const article = new FakeElement("article");
-  const timeLink = article.append(
-    new FakeElement("a", { href: `/alice/status/${tweetId}` }, [
-      new FakeElement("time"),
-    ])
-  );
-  void timeLink;
+  const article = new FakeElement("article", focal ? {} : { role: "none" });
+  const root = focal
+    ? article
+    : new FakeElement("div", {
+        role: "article",
+        "data-href": `/alice/status/${tweetId}`,
+      });
+  if (!focal) {
+    root.append(article);
+    article.append(
+      new FakeElement("a", {
+        href: `/alice/status/${tweetId}`,
+        id: "_r_1_-time",
+      })
+    );
+  } else {
+    article.append(
+      new FakeElement("a", {
+        href: `/alice/status/${tweetId}`,
+        "aria-current": "page",
+      })
+    );
+  }
   const photoAnchor = article.append(
     new FakeElement("a", { href: `/alice/status/${tweetId}/photo/1` })
   );
 
   let quotedPhotoAnchor = null;
   if (quotedTweetId) {
-    const quoteCard = article.append(new FakeElement("div", { role: "link" }));
-    quoteCard.append(
-      new FakeElement("a", { href: `/bob/status/${quotedTweetId}` }, [
-        new FakeElement("time"),
-      ])
+    const quoteCard = article.append(
+      new FakeElement("div", {
+        role: "link",
+        "data-slot": "embedded-tweet-frame",
+        "data-href": `/bob/status/${quotedTweetId}`,
+      })
     );
-    quotedPhotoAnchor = quoteCard.append(
+    const quoteArticle = quoteCard.append(new FakeElement("article"));
+    quoteArticle.append(
+      new FakeElement("a", {
+        href: `/bob/status/${quotedTweetId}`,
+      })
+    );
+    quotedPhotoAnchor = quoteArticle.append(
       new FakeElement("a", { href: `/bob/status/${quotedTweetId}/photo/1` })
     );
-    quoteCard.append(new FakeElement("button", { "data-testid": "like" }));
+    quoteArticle.append(
+      new FakeElement("div", { "data-engagement-action": "like" }, [
+        new FakeElement("button", { "aria-pressed": "false" }),
+      ])
+    );
   }
 
   let button = null;
   if (includeButton) {
-    button = article.append(
-      new FakeElement("button", { "data-testid": likeTestId })
+    const actionWrap = article.append(
+      new FakeElement("div", { "data-engagement-action": "like" })
+    );
+    button = actionWrap.append(
+      new FakeElement("button", { "aria-pressed": pressed })
     );
   }
   for (let i = 0; i < extraButtons; i += 1) {
-    article.append(new FakeElement("button", { "data-testid": likeTestId }));
+    article.append(
+      new FakeElement("div", { "data-engagement-action": "like" }, [
+        new FakeElement("button", { "aria-pressed": pressed }),
+      ])
+    );
   }
-  return { article, photoAnchor, quotedPhotoAnchor, button };
+  return { root, article, photoAnchor, quotedPhotoAnchor, button };
 }
 
 function createFakePage(fetchImpl) {
@@ -194,16 +228,17 @@ test("likes and unlikes use the matching GraphQL operation", async () => {
 
   assert.equal(
     calls[0].url,
-    "https://x.com/i/api/graphql/lI07N6Otwv1PhnEgXILM7A/FavoriteTweet"
+    "https://api.x.com/graphql/gWHQmsY1Atd_XuOoMR2v5A/FavoriteTweet"
   );
   assert.equal(
     calls[1].url,
-    "https://x.com/i/api/graphql/ZYKSe-w7KEslx3JhSIk5LA/UnfavoriteTweet"
+    "https://api.x.com/graphql/jd_5MSDRzKH4MJ3c4BmrqQ/likeButtonControlUnfavoriteMutation"
   );
   assert.deepEqual(JSON.parse(calls[0].options.body), {
-    variables: { tweet_id: "123" },
-    queryId: "lI07N6Otwv1PhnEgXILM7A",
+    variables: { tweetId: "123" },
+    queryId: "gWHQmsY1Atd_XuOoMR2v5A",
   });
+  assert.equal(calls[0].options.credentials, "include");
   assert.equal(calls[0].options.headers["x-csrf-token"], "csrf-token");
   assert.equal(calls[0].options.signal, signal);
 });
@@ -259,10 +294,10 @@ test("rejects unreadable, unconfirmed, or error GraphQL responses", async () => 
   }
 });
 
-test("resolveNativeLikeButton matches regular tweet and excludes quoted tweets", () => {
+test("resolveNativeLikeButton matches regular and focal tweets and excludes quoted tweets", () => {
   const { photoAnchor, quotedPhotoAnchor, button } = createTweetArticle({
     tweetId: "100",
-    likeTestId: "like",
+    pressed: "false",
     quotedTweetId: "200",
   });
 
@@ -271,10 +306,21 @@ test("resolveNativeLikeButton matches regular tweet and excludes quoted tweets",
     button,
     favorited: false,
   });
-  // Quoted tweet photo must never resolve to the outer tweet's like button.
+  // Quoted tweet photo must never resolve to the quoted or outer tweet's like button.
   assert.equal(resolveNativeLikeButton(quotedPhotoAnchor, "200", false), null);
   // Mismatched tweet ID must also be rejected.
   assert.equal(resolveNativeLikeButton(photoAnchor, "999", false), null);
+
+  const focal = createTweetArticle({
+    tweetId: "110",
+    pressed: "false",
+    focal: true,
+  });
+  assert.deepEqual(resolveNativeLikeButton(focal.photoAnchor, "110", false), {
+    status: "ready",
+    button: focal.button,
+    favorited: false,
+  });
 });
 
 test("resolveNativeLikeButton returns null when unavailable, disconnected, ambiguous, or disabled", () => {
@@ -320,7 +366,7 @@ test("resolveNativeLikeButton returns null when unavailable, disconnected, ambig
 test("resolveNativeLikeButton detects state conflict without hiding the mismatch", () => {
   const { photoAnchor, button } = createTweetArticle({
     tweetId: "107",
-    likeTestId: "unlike",
+    pressed: "true",
   });
 
   assert.deepEqual(resolveNativeLikeButton(photoAnchor, "107", false), {
@@ -336,7 +382,7 @@ test("resolveNativeLikeButton detects state conflict without hiding the mismatch
 });
 
 test("clickNativeLikeButton resolves when button flips and GraphQL confirms Done", async () => {
-  const { button } = createTweetArticle({ tweetId: "201", likeTestId: "like" });
+  const { button } = createTweetArticle({ tweetId: "201", pressed: "false" });
   const page = createFakePage(async (url) => ({
     ...createJsonResponse({ data: { favorite_tweet: "Done" } }),
     url,
@@ -345,10 +391,10 @@ test("clickNativeLikeButton resolves when button flips and GraphQL confirms Done
   let clicked = 0;
   button.onClick = () => {
     clicked += 1;
-    button.setAttribute("data-testid", "unlike");
-    void page.fetch("https://x.com/i/api/graphql/hash/FavoriteTweet", {
+    button.setAttribute("aria-pressed", "true");
+    void page.fetch("https://api.x.com/graphql/hash/FavoriteTweet", {
       method: "POST",
-      body: JSON.stringify({ variables: { tweet_id: "201" } }),
+      body: JSON.stringify({ variables: { tweetId: "201" } }),
     });
   };
 
@@ -359,34 +405,37 @@ test("clickNativeLikeButton resolves when button flips and GraphQL confirms Done
     flipTimeoutMs: 100,
   });
   assert.equal(clicked, 1);
-  assert.equal(button.getAttribute("data-testid"), "unlike");
+  assert.equal(button.getAttribute("aria-pressed"), "true");
 });
 
 test("clickNativeLikeButton rejects on GraphQL error or non-Done confirmation", async () => {
   for (const [payload, pattern] of [
     [
       { errors: [{ message: "rate limited" }] },
-      /UnfavoriteTweet returned an error\./,
+      /likeButtonControlUnfavoriteMutation returned an error\./,
     ],
     [
       { data: { unfavorite_tweet: "Pending" } },
-      /UnfavoriteTweet did not confirm the update\./,
+      /likeButtonControlUnfavoriteMutation did not confirm the update\./,
     ],
   ]) {
     const { button } = createTweetArticle({
       tweetId: "202",
-      likeTestId: "unlike",
+      pressed: "true",
     });
     const page = createFakePage(async (url) => ({
       ...createJsonResponse(payload),
       url,
     }));
     button.onClick = () => {
-      button.setAttribute("data-testid", "like");
-      void page.fetch("https://x.com/i/api/graphql/hash/UnfavoriteTweet", {
-        method: "POST",
-        body: JSON.stringify({ variables: { tweet_id: "202" } }),
-      });
+      button.setAttribute("aria-pressed", "false");
+      void page.fetch(
+        "https://api.x.com/graphql/hash/likeButtonControlUnfavoriteMutation",
+        {
+          method: "POST",
+          body: JSON.stringify({ variables: { tweetId: "202" } }),
+        }
+      );
     };
 
     await assert.rejects(
@@ -419,7 +468,7 @@ test("clickNativeLikeButton rejects when button does not flip or rolls back", as
   };
 
   try {
-    const noFlip = createTweetArticle({ tweetId: "203", likeTestId: "like" });
+    const noFlip = createTweetArticle({ tweetId: "203", pressed: "false" });
     const pageNoFlip = createFakePage(async () => createJsonResponse({}));
     noFlip.button.onClick = () => {};
     await assert.rejects(
@@ -438,12 +487,12 @@ test("clickNativeLikeButton rejects when button does not flip or rolls back", as
       /FavoriteTweet native button did not respond\./
     );
 
-    const rollback = createTweetArticle({ tweetId: "204", likeTestId: "like" });
+    const rollback = createTweetArticle({ tweetId: "204", pressed: "false" });
     const pageRollback = createFakePage(async () => createJsonResponse({}));
     rollback.button.onClick = () => {
-      rollback.button.setAttribute("data-testid", "unlike");
+      rollback.button.setAttribute("aria-pressed", "true");
       setTimeout(() => {
-        rollback.button.setAttribute("data-testid", "like");
+        rollback.button.setAttribute("aria-pressed", "false");
       }, 15);
     };
     await assert.rejects(
@@ -467,11 +516,11 @@ test("clickNativeLikeButton rejects when button does not flip or rolls back", as
 });
 
 test("clickNativeLikeButton rejects on abort or timeout", async () => {
-  const aborted = createTweetArticle({ tweetId: "205", likeTestId: "like" });
+  const aborted = createTweetArticle({ tweetId: "205", pressed: "false" });
   const page = createFakePage(async () => createJsonResponse({}));
   const controller = new AbortController();
   aborted.button.onClick = () => {
-    aborted.button.setAttribute("data-testid", "unlike");
+    aborted.button.setAttribute("aria-pressed", "true");
     setTimeout(() => controller.abort(new Error("cancelled by preview")), 15);
   };
   await assert.rejects(
@@ -485,12 +534,12 @@ test("clickNativeLikeButton rejects on abort or timeout", async () => {
     /cancelled by preview/
   );
 
-  const timedOut = createTweetArticle({ tweetId: "206", likeTestId: "like" });
+  const timedOut = createTweetArticle({ tweetId: "206", pressed: "false" });
   timedOut.button.onClick = () => {
-    timedOut.button.setAttribute("data-testid", "unlike");
-    void page.fetch("https://x.com/i/api/graphql/hash/FavoriteTweet", {
+    timedOut.button.setAttribute("aria-pressed", "true");
+    void page.fetch("https://api.x.com/graphql/hash/FavoriteTweet", {
       method: "POST",
-      body: JSON.stringify({ variables: { tweet_id: "205" } }),
+      body: JSON.stringify({ variables: { tweetId: "205" } }),
     });
   };
   await assert.rejects(

@@ -9,6 +9,8 @@ import {
   parseSensitiveMediaWarning,
   photoSensitivity,
   readGallery,
+  readPostTweet,
+  readRelayProvidedVariables,
 } from "../src/photos.ts";
 
 const origin = "https://x.com";
@@ -29,52 +31,67 @@ function thumbnail(page, asset) {
   };
 }
 
-test("a profile media tile includes photos absent from the DOM", () => {
+test("a profile media tile includes photos and metadata from the Relay store", () => {
   const tile = thumbnail(1, "cover");
   tile.closest = () => ({ querySelectorAll: () => [tile] });
+  const records = new Map([
+    [
+      btoa("Tweet:" + status),
+      {
+        __typename: "Tweet",
+        rest_id: status,
+        counts: { __ref: "counts:1" },
+        perspective: { __ref: "perspective:1" },
+        legacy: { __ref: "legacy:1" },
+        media_entities2: { __refs: ["m:0", "m:1", "m:2", "m:3"] },
+      },
+    ],
+    ["counts:1", { favorite_count: 42 }],
+    ["perspective:1", { favorited: true }],
+    ["legacy:1", { possibly_sensitive: false }],
+    ["m:0", { type: "photo", media_url_https: media + "first.jpg" }],
+    ["m:1", { type: "video", media_url_https: media + "video.jpg" }],
+    [
+      "m:2",
+      {
+        type: "photo",
+        media_url_https: media + "cover.jpg",
+        original_info: { __ref: "orig:2" },
+        sensitive_media_warning: { __ref: "warn:2" },
+      },
+    ],
+    ["orig:2", { width: 1600, height: 900 }],
+    ["warn:2", { other: true }],
+    [
+      "m:3",
+      {
+        type: "photo",
+        media_url_https: media + "last.png",
+        ext_alt_text: "Last photo",
+        original_info: { __ref: "orig:3" },
+      },
+    ],
+    ["orig:3", { width: 800, height: 600 }],
+  ]);
   tile.__reactFiber$test = {
     return: {
-      memoizedProps: {
-        value: {
-          store: {
-            getState: () => ({
-              entities: {
-                tweets: {
-                  entities: {
-                    [status]: {
-                      extended_entities: {
-                        media: [
-                          {
-                            type: "photo",
-                            media_url_https: media + "first.jpg",
-                          },
-                          {
-                            type: "video",
-                            media_url_https: media + "video.jpg",
-                          },
-                          {
-                            type: "photo",
-                            media_url_https: media + "cover.jpg",
-                            original_info: { width: 1600, height: 900 },
-                          },
-                          {
-                            type: "photo",
-                            media_url_https: media + "last.png",
-                            ext_alt_text: "Last photo",
-                            original_info: { width: 800, height: 600 },
-                          },
-                        ],
-                      },
-                    },
-                  },
-                },
-              },
-            }),
+      dependencies: {
+        firstContext: {
+          memoizedValue: {
+            environment: {
+              getStore: () => ({
+                getSource: () => ({ get: (id) => records.get(id) }),
+              }),
+            },
           },
         },
       },
     },
   };
+
+  assert.deepEqual(readPostTweet(tile, status)?.favorited, true);
+  assert.equal(readPostTweet(tile, status)?.favorite_count, 42);
+  assert.equal(readPostTweet(tile, status)?.possibly_sensitive, false);
 
   const gallery = readGallery(tile);
   assert.deepEqual(
@@ -85,9 +102,70 @@ test("a profile media tile includes photos absent from the DOM", () => {
   assert.equal(gallery.photos[1].alt, "cover");
   assert.equal(gallery.photos[1].width, 1600);
   assert.equal(gallery.photos[1].height, 900);
+  assert.deepEqual(gallery.photos[1].sensitiveWarning, { other: true });
   assert.equal(gallery.photos[2].alt, "Last photo");
   assert.equal(gallery.photos[2].width, 800);
   assert.equal(gallery.photos[2].height, 600);
+});
+
+test("an empty overlay photo anchor reads the sibling image wrapper", () => {
+  const overlayAnchor = {
+    origin,
+    pathname: `/author/status/${status}/photo/1`,
+    querySelectorAll: () => [],
+    parentElement: {
+      querySelectorAll(selector) {
+        if (selector === 'a[href*="/status/"][href*="/photo/"]') {
+          return [overlayAnchor];
+        }
+        if (selector === "img") {
+          return [
+            {
+              src: `${media}sibling?format=jpg`,
+              alt: "Sibling photo",
+              naturalWidth: 0,
+              naturalHeight: 0,
+              getAttribute: (name) =>
+                name === "width" ? "1200" : name === "height" ? "900" : null,
+            },
+          ];
+        }
+        return [];
+      },
+    },
+  };
+  overlayAnchor.closest = () => ({ querySelectorAll: () => [overlayAnchor] });
+  const gallery = readGallery(overlayAnchor);
+  assert.equal(gallery.photos.length, 1);
+  assert.equal(gallery.photos[0].asset, "sibling");
+  assert.equal(gallery.photos[0].width, 1200);
+  assert.equal(gallery.photos[0].height, 900);
+});
+
+test("readRelayProvidedVariables extracts only __relay_internal__pv__ keys", () => {
+  const anchor = {
+    __reactFiber$test: {
+      return: {
+        memoizedProps: {
+          media: {
+            __fragmentOwner: {
+              variables: {
+                screenName: "alice",
+                count: 20,
+                cursor: "abc",
+                __relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider: true,
+                __relay_internal__pv__brandpartnerlabelenabledrelayprovider: false,
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+  assert.deepEqual(readRelayProvidedVariables(anchor), {
+    __relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider: true,
+    __relay_internal__pv__brandpartnerlabelenabledrelayprovider: false,
+  });
 });
 
 test("a regular post still uses its ordered photo links", () => {

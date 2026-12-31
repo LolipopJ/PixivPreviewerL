@@ -2,21 +2,10 @@ import type { UiHost } from "@previewer/core/host";
 import { addShadowStyle } from "@previewer/core/infra/dom";
 import { onUrlChange } from "@previewer/core/infra/navigation";
 
-const floatingDrawerSelector = [
-  '[data-testid="GrokDrawer"]',
-  '[data-testid="GrokDrawerHeader"]',
-  '[data-testid="chat-drawer-root"]',
-  '[data-testid="chat-drawer-main"]',
-  '[data-testid="DMDrawer"]',
-].join(", ");
-
-const floatingButtonSelector = [
-  '[data-testid="GrokDrawer"] button',
-  '[data-testid="GrokDrawerHeader"]',
-  '[data-testid="chat-drawer-root"] button',
-  '[data-testid="chat-drawer-main"]',
-  '[data-testid="DMDrawer"] button',
-].join(", ");
+const floatingDockSelector = '[data-slot="xds-dock"]';
+const floatingWindowSelector =
+  '[data-slot="xds-dock"] [data-slot="xds-dock-window"]';
+const floatingNodeSelector = `${floatingDockSelector}, [data-slot="xds-dock-window"]`;
 
 const dockRight = 28;
 const dockBottom = 48;
@@ -56,33 +45,51 @@ function hoverBackground(background: string) {
   return `rgb(${channels.map(mix).join(", ")})`;
 }
 
-function findFloatingButton(
-  buttons: Iterable<HTMLElement>,
+function isCompactWindow(windowEl: HTMLElement, rect: DOMRect) {
+  return (
+    windowEl.hasAttribute("data-closed") ||
+    (rect.width <= 80 && Math.abs(rect.width - rect.height) <= 4)
+  );
+}
+
+function findFloatingDock(
+  windows: Iterable<HTMLElement>,
   doc: Document,
   page: Window
 ) {
   const viewportHeight = doc.documentElement.clientHeight;
-  let anchor:
-    | { button: HTMLElement; rect: DOMRect; style: CSSStyleDeclaration }
+  let position:
+    | { element: HTMLElement; rect: DOMRect; style: CSSStyleDeclaration }
     | undefined;
-  for (const button of buttons) {
-    const rect = button.getBoundingClientRect();
+  let launcher:
+    | { element: HTMLElement; rect: DOMRect; style: CSSStyleDeclaration }
+    | undefined;
+  for (const windowEl of windows) {
+    const rect = windowEl.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) continue;
     if (rect.bottom <= 0 || rect.top >= viewportHeight) continue;
-    const style = page.getComputedStyle(button);
+    const style = page.getComputedStyle(windowEl);
     if (style.visibility === "hidden") continue;
-    if (!anchor || rect.top < anchor.rect.top) anchor = { button, rect, style };
+    if (!position || rect.top < position.rect.top) {
+      position = { element: windowEl, rect, style };
+    }
+    if (
+      isCompactWindow(windowEl, rect) &&
+      (!launcher || rect.top < launcher.rect.top)
+    ) {
+      launcher = { element: windowEl, rect, style };
+    }
   }
-  return anchor;
+  return position ? { position, launcher } : undefined;
 }
 
-function containsFloatingDrawer(nodes: Iterable<Node>) {
+function containsFloatingDock(nodes: Iterable<Node>) {
   for (const node of nodes) {
     if (node.nodeType !== 1) continue;
     const element = node as Element;
     if (
-      element.matches(floatingDrawerSelector) ||
-      element.querySelector(floatingDrawerSelector) !== null
+      element.matches(floatingNodeSelector) ||
+      element.querySelector(floatingNodeSelector) !== null
     ) {
       return true;
     }
@@ -101,8 +108,8 @@ function setVar(element: HTMLElement, name: string, value: string | undefined) {
 }
 
 /**
- * 宽屏把 Dock 放到 X 右下角浮动按钮（Grok、聊天、私信）上方并沿用其样式；
- * 找不到这些按钮时退回右下角的固定位置。
+ * 宽屏把 Dock 放到 X 右下角 `xds-dock` 浮动窗口（Grok、聊天）上方并沿用其样式；
+ * 找不到这些窗口时退回右下角的固定位置。
  */
 export function mountNativeDock(host: UiHost, page: Window = window) {
   const doc = host.root.ownerDocument;
@@ -110,29 +117,35 @@ export function mountNativeDock(host: UiHost, page: Window = window) {
   addShadowStyle(host.dockRoot, nativeDockStyle);
   let timer: number | undefined;
   let observedAnchor: HTMLElement | null = null;
-  let watchedDrawers = new Set<Element>();
-  let drawerObserver: MutationObserver | undefined;
-  let watchedButtons = new Set<HTMLElement>();
-  let buttonResizeObserver: ResizeObserver | undefined;
+  let watchedDocks = new Set<Element>();
+  let dockObserver: MutationObserver | undefined;
+  let watchedWindows = new Set<HTMLElement>();
+  let windowResizeObserver: ResizeObserver | undefined;
 
   const sameElements = <T extends Element>(a: Set<T>, b: Set<T>) =>
     a.size === b.size && Array.from(a).every((element) => b.has(element));
 
-  const watchFloatingNodes = (buttons: readonly HTMLElement[]) => {
-    const nextDrawers = new Set<Element>(
-      doc.querySelectorAll(floatingDrawerSelector)
+  const watchFloatingNodes = (windows: readonly HTMLElement[]) => {
+    const nextDocks = new Set<Element>(
+      doc.querySelectorAll(floatingDockSelector)
     );
-    if (!sameElements(watchedDrawers, nextDrawers)) {
-      drawerObserver?.disconnect();
-      drawerObserver = undefined;
-      watchedDrawers = nextDrawers;
-      if (nextDrawers.size > 0) {
-        drawerObserver = new MutationObserver(schedule);
-        for (const drawer of nextDrawers) {
-          drawerObserver.observe(drawer, {
+    if (!sameElements(watchedDocks, nextDocks)) {
+      dockObserver?.disconnect();
+      dockObserver = undefined;
+      watchedDocks = nextDocks;
+      if (nextDocks.size > 0) {
+        dockObserver = new MutationObserver(schedule);
+        for (const dock of nextDocks) {
+          dockObserver.observe(dock, {
             attributes: true,
             subtree: true,
-            attributeFilter: ["class", "style", "hidden"],
+            attributeFilter: [
+              "class",
+              "style",
+              "hidden",
+              "data-closed",
+              "aria-expanded",
+            ],
           });
         }
       }
@@ -142,28 +155,28 @@ export function mountNativeDock(host: UiHost, page: Window = window) {
       (page as Window & { ResizeObserver?: typeof ResizeObserver })
         .ResizeObserver ?? globalThis.ResizeObserver;
     if (typeof ResizeObserverCtor !== "function") return;
-    const nextButtons = new Set<HTMLElement>(buttons);
-    if (!sameElements(watchedButtons, nextButtons)) {
-      buttonResizeObserver?.disconnect();
-      buttonResizeObserver = undefined;
-      watchedButtons = nextButtons;
-      if (nextButtons.size > 0) {
-        buttonResizeObserver = new ResizeObserverCtor(schedule);
-        for (const button of nextButtons) {
-          buttonResizeObserver.observe(button);
+    const nextWindows = new Set<HTMLElement>(windows);
+    if (!sameElements(watchedWindows, nextWindows)) {
+      windowResizeObserver?.disconnect();
+      windowResizeObserver = undefined;
+      watchedWindows = nextWindows;
+      if (nextWindows.size > 0) {
+        windowResizeObserver = new ResizeObserverCtor(schedule);
+        for (const windowEl of nextWindows) {
+          windowResizeObserver.observe(windowEl);
         }
       }
     }
   };
 
   const sync = () => {
-    const buttons = Array.from(
-      doc.querySelectorAll<HTMLElement>(floatingButtonSelector)
+    const windows = Array.from(
+      doc.querySelectorAll<HTMLElement>(floatingWindowSelector)
     );
-    const anchor = findFloatingButton(buttons, doc, page);
-    observedAnchor = anchor?.button ?? null;
-    watchFloatingNodes(buttons);
-    if (!anchor) {
+    const match = findFloatingDock(windows, doc, page);
+    observedAnchor = match?.position.element ?? null;
+    watchFloatingNodes(windows);
+    if (!match) {
       if (root.dataset.dockPlacement !== "default") {
         root.dataset.dockPlacement = "default";
       }
@@ -181,10 +194,13 @@ export function mountNativeDock(host: UiHost, page: Window = window) {
       return;
     }
 
-    const { rect, style } = anchor;
-    const background = transparentBackground.test(style.backgroundColor)
+    const { position, launcher } = match;
+    const appearance = launcher ?? position;
+    const background = transparentBackground.test(
+      appearance.style.backgroundColor
+    )
       ? fallbackBackground
-      : style.backgroundColor;
+      : appearance.style.backgroundColor;
     const viewportWidth = doc.documentElement.clientWidth;
     const viewportHeight = doc.documentElement.clientHeight;
     if (root.dataset.dockPlacement !== "native") {
@@ -193,22 +209,33 @@ export function mountNativeDock(host: UiHost, page: Window = window) {
     setVar(
       root,
       "--dock-right",
-      Math.max(0, viewportWidth - rect.right) + "px"
+      Math.max(0, viewportWidth - position.rect.right) + "px"
     );
     setVar(
       root,
       "--dock-bottom",
-      Math.max(0, viewportHeight - rect.top + dockGap) + "px"
+      Math.max(0, viewportHeight - position.rect.top + dockGap) + "px"
     );
-    setVar(root, "--dock-size", Math.round(rect.width) + "px");
-    setVar(root, "--dock-radius", style.borderRadius);
+    // Avoid stretching dock buttons when all xds-dock windows are expanded.
+    setVar(
+      root,
+      "--dock-size",
+      launcher ? Math.round(launcher.rect.width) + "px" : undefined
+    );
+    setVar(
+      root,
+      "--dock-radius",
+      launcher ? launcher.style.borderRadius : undefined
+    );
     setVar(root, "--dock-bg", background);
     setVar(root, "--dock-hover-bg", hoverBackground(background));
-    setVar(root, "--dock-color", style.color);
+    setVar(root, "--dock-color", appearance.style.color);
     setVar(
       root,
       "--dock-shadow",
-      style.boxShadow === "none" ? undefined : style.boxShadow
+      appearance.style.boxShadow === "none"
+        ? undefined
+        : appearance.style.boxShadow
     );
   };
 
@@ -221,21 +248,19 @@ export function mountNativeDock(host: UiHost, page: Window = window) {
   };
 
   const isOurs = (target: Node) => target === root || root.contains(target);
-  const affectsFloatingDrawer = (records: MutationRecord[]) =>
+  const affectsFloatingDock = (records: MutationRecord[]) =>
     records.some(
       (record) =>
         (record.target.nodeType === 1 &&
-          Boolean(
-            (record.target as Element).closest(floatingDrawerSelector)
-          )) ||
-        containsFloatingDrawer(record.addedNodes) ||
-        containsFloatingDrawer(record.removedNodes)
+          Boolean((record.target as Element).closest(floatingNodeSelector))) ||
+        containsFloatingDock(record.addedNodes) ||
+        containsFloatingDock(record.removedNodes)
     );
   const observer = new MutationObserver((records) => {
     if (records.every(({ target }) => isOurs(target))) return;
     const anchorDetached =
       observedAnchor !== null && !observedAnchor.isConnected;
-    if (!anchorDetached && !affectsFloatingDrawer(records)) return;
+    if (!anchorDetached && !affectsFloatingDock(records)) return;
     schedule();
   });
   observer.observe(doc.body, {
@@ -250,8 +275,8 @@ export function mountNativeDock(host: UiHost, page: Window = window) {
     sync,
     disconnect() {
       observer.disconnect();
-      drawerObserver?.disconnect();
-      buttonResizeObserver?.disconnect();
+      dockObserver?.disconnect();
+      windowResizeObserver?.disconnect();
       stopUrlChange();
       page.removeEventListener("resize", schedule);
       page.clearTimeout(timer);

@@ -5,24 +5,26 @@ import {
   resolveNativeFavoriteButton,
 } from "@previewer/core/infra/native-favorite";
 
-// X's public web-client bearer is embedded in every x.com page, not a user credential.
-const bearer =
-  "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA";
+import {
+  apiOrigin,
+  parseGraphqlOperation,
+  requireCsrfToken,
+  xApiHeaders,
+} from "#api";
 
 const operations = {
   favorite: {
     name: "FavoriteTweet",
-    queryId: "lI07N6Otwv1PhnEgXILM7A",
+    queryId: "gWHQmsY1Atd_XuOoMR2v5A",
     resultKey: "favorite_tweet",
   },
   unfavorite: {
-    name: "UnfavoriteTweet",
-    queryId: "ZYKSe-w7KEslx3JhSIk5LA",
+    name: "likeButtonControlUnfavoriteMutation",
+    queryId: "jd_5MSDRzKH4MJ3c4BmrqQ",
     resultKey: "unfavorite_tweet",
   },
 } as const;
 
-const xHosts = new Set(["x.com", "twitter.com", "mobile.twitter.com"]);
 const statusPath = /^\/(?:\w+|i\/web)\/status\/(\d+)(?:\/|$)/;
 const mediaStatusPath =
   /^\/(?:\w+|i\/web)\/status\/\d+\/(?:photo|video)(?:\/|$)/;
@@ -36,19 +38,6 @@ export interface NativeLikeClickOptions {
   page?: NativeFavoritePage;
   timeoutMs?: number;
   flipTimeoutMs?: number;
-}
-
-function csrfToken() {
-  return document.cookie
-    .split("; ")
-    .find((entry) => entry.startsWith("ct0="))
-    ?.slice(4);
-}
-
-function requireCsrfToken() {
-  const token = csrfToken();
-  if (!token) throw new Error("X likes require a signed-in session.");
-  return token;
 }
 
 function assertLikePayload(
@@ -70,24 +59,37 @@ function assertLikePayload(
   }
 }
 
+function isQuotedElement(element: Element) {
+  return (
+    element.tagName === "ARTICLE" ||
+    element.getAttribute("role") === "link" ||
+    element.getAttribute("data-slot") === "embedded-tweet-frame"
+  );
+}
+
 function isInsideQuotedContainer(node: Element, article: Element) {
   for (
     let current = node.parentElement;
     current && current !== article;
     current = current.parentElement
   ) {
-    if (
-      current.tagName === "ARTICLE" ||
-      current.getAttribute("role") === "link"
-    ) {
-      return true;
-    }
+    if (isQuotedElement(current)) return true;
   }
   return false;
 }
 
-function extractStatusLink(anchor: Element) {
-  const rawHref = anchor.getAttribute("href");
+function isQuotedArticle(article: Element) {
+  for (
+    let current = article.parentElement;
+    current;
+    current = current.parentElement
+  ) {
+    if (isQuotedElement(current)) return true;
+  }
+  return false;
+}
+
+function extractStatusHref(rawHref: string | null) {
   if (!rawHref) return;
   let url: URL;
   try {
@@ -102,36 +104,45 @@ function extractStatusLink(anchor: Element) {
 }
 
 function resolveArticleTweetId(article: Element) {
-  const timeIds = new Set<string>();
+  const wrapper = article.parentElement;
+  if (wrapper?.getAttribute("role") === "article") {
+    const parsed = extractStatusHref(wrapper.getAttribute("data-href"));
+    if (parsed && !parsed.isMedia) return parsed.id;
+  }
+  const permalinkIds = new Set<string>();
   const nonMediaIds = new Set<string>();
   for (const anchor of article.querySelectorAll('a[href*="/status/"]')) {
     if (anchor.closest("article") !== article) continue;
     if (isInsideQuotedContainer(anchor, article)) continue;
-    const parsed = extractStatusLink(anchor);
+    const parsed = extractStatusHref(anchor.getAttribute("href"));
     if (!parsed) continue;
-    if (anchor.querySelector("time")) {
-      timeIds.add(parsed.id);
+    const idAttr = anchor.getAttribute("id") ?? "";
+    if (
+      idAttr.endsWith("-time") ||
+      anchor.getAttribute("aria-current") === "page"
+    ) {
+      permalinkIds.add(parsed.id);
     } else if (!parsed.isMedia) {
       nonMediaIds.add(parsed.id);
     }
   }
-  if (timeIds.size === 1) return Array.from(timeIds)[0];
-  if (timeIds.size > 1) return undefined;
+  if (permalinkIds.size === 1) return Array.from(permalinkIds)[0];
+  if (permalinkIds.size > 1) return undefined;
   if (nonMediaIds.size === 1) return Array.from(nonMediaIds)[0];
   return undefined;
 }
 
 function readButtonFavorited(button: Element): boolean | undefined {
-  const testId = button.getAttribute("data-testid");
-  if (testId === "like") return false;
-  if (testId === "unlike") return true;
+  const pressed = button.getAttribute("aria-pressed");
+  if (pressed === "false") return false;
+  if (pressed === "true") return true;
   return undefined;
 }
 
 function findArticleLikeButtons(article: Element) {
   const candidates: HTMLElement[] = [];
   for (const button of article.querySelectorAll(
-    '[data-testid="like"], [data-testid="unlike"]'
+    '[data-engagement-action="like"] button'
   )) {
     if (button.closest("article") !== article) continue;
     if (isInsideQuotedContainer(button, article)) continue;
@@ -146,15 +157,9 @@ function findUniqueArticleLikeButton(article: Element) {
 }
 
 export function isLikeMutationUrl(input: string, operationName: string) {
-  try {
-    const url = new URL(input, location.origin);
-    const operation = /^\/i\/api\/graphql\/[^/]+\/([\w]+)\/?$/.exec(
-      url.pathname
-    )?.[1];
-    return xHosts.has(url.hostname) && operation === operationName;
-  } catch {
-    return false;
-  }
+  return (
+    parseGraphqlOperation(input, location.origin)?.operation === operationName
+  );
 }
 
 export function resolveNativeLikeButton(
@@ -166,7 +171,8 @@ export function resolveNativeLikeButton(
     target,
     expectedFavorited,
     findScope: (node) => node.closest("article"),
-    isExcludedTarget: (node, article) => isInsideQuotedContainer(node, article),
+    isExcludedTarget: (node, article) =>
+      isQuotedArticle(article) || isInsideQuotedContainer(node, article),
     verifyScope: (article) => resolveArticleTweetId(article) === tweetId,
     findButtons: findArticleLikeButtons,
     readState: readButtonFavorited,
@@ -192,7 +198,7 @@ export async function clickNativeLikeButton(
     },
     matchesUrl: (url) => isLikeMutationUrl(url, operation.name),
     matchesBody: ({ variables }) =>
-      (variables as { tweet_id?: string } | undefined)?.tweet_id ===
+      (variables as { tweetId?: string } | undefined)?.tweetId ===
       options.tweetId,
     confirmPayload: (payload) => {
       assertLikePayload(payload, operation);
@@ -203,7 +209,7 @@ export async function clickNativeLikeButton(
     observeTarget: article ?? button,
     observeOptions: {
       attributes: true,
-      attributeFilter: ["data-testid"],
+      attributeFilter: ["aria-pressed"],
       subtree: Boolean(article),
       childList: Boolean(article),
     },
@@ -220,20 +226,14 @@ export async function setTweetLike(
   const token = requireCsrfToken();
   const operation = favorited ? operations.favorite : operations.unfavorite;
   const response = await fetch(
-    `${location.origin}/i/api/graphql/${operation.queryId}/${operation.name}`,
+    `${apiOrigin}/graphql/${operation.queryId}/${operation.name}`,
     {
       method: "POST",
-      credentials: "same-origin",
+      credentials: "include",
       signal,
-      headers: {
-        authorization: "Bearer " + bearer,
-        "content-type": "application/json",
-        "x-csrf-token": token,
-        "x-twitter-active-user": "yes",
-        "x-twitter-auth-type": "OAuth2Session",
-      },
+      headers: xApiHeaders(token, "application/json"),
       body: JSON.stringify({
-        variables: { tweet_id: tweetId },
+        variables: { tweetId },
         queryId: operation.queryId,
       }),
     }

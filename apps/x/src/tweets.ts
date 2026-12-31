@@ -1,12 +1,12 @@
 import { createLru } from "@previewer/core/infra/lru";
 import { interceptNetwork } from "@previewer/core/infra/network-interceptor";
 
+import { apiOrigin, csrfToken, parseGraphqlOperation, xApiHeaders } from "#api";
 import type { Photo } from "#photos";
 import {
-  extractSensitiveMediaWarning,
+  hasSensitiveMediaFlag,
   mergePhotoWarnings,
-  readPhoto,
-  withDimensions,
+  parseMediaPhotos,
 } from "#photos";
 
 interface TweetRecord {
@@ -20,30 +20,31 @@ interface TweetRecord {
   photos?: Photo[];
 }
 
-const watchedOperations = new Set([
-  "Bookmarks",
-  "HomeLatestTimeline",
-  "HomeTimeline",
-  "Likes",
-  "SearchTimeline",
-  "TweetDetail",
-  "TweetResultByRestId",
-  "TweetResultsByRestIds",
-  "UserLikes",
-  "UserMedia",
-  "UserTweets",
-  "UserTweetsAndReplies",
-]);
-const xHosts = new Set(["x.com", "twitter.com", "mobile.twitter.com"]);
+const watchedOperation =
+  /(?:Timeline|TweetDetail|TweetResult|UserTweets|UserMedia|UserLikes|Bookmarks|^Likes$)/;
+const defaultTweetResultQueryId = "Dcsg8fPogoUo2LCJjSOr7g";
+const relayProvidedVariablePrefix = "__relay_internal__pv__";
+const defaultProvidedVariables: Record<string, boolean> = {
+  __relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider: true,
+  __relay_internal__pv__xclientsfeaturestweetcomponentssupplementaryframeenabledrelayprovider: false,
+  __relay_internal__pv__xclientsfeaturestranslationgroktranslatedpostenabledrelayprovider: true,
+  __relay_internal__pv__replydownvoteenabledrelayprovider: false,
+  __relay_internal__pv__xclientsfeaturestweetcomponentspostctapostctafetchenabledrelayprovider: false,
+  __relay_internal__pv__xclientsfeaturestweetcomponentsgrokanalyzepostrelayprovider: false,
+  __relay_internal__pv__xclientsfeaturestranslationnoteautotranslationenabledrelayprovider: false,
+  __relay_internal__pv__brandpartnerlabelenabledrelayprovider: false,
+  __relay_internal__pv__brandpartnerreviewenabledrelayprovider: false,
+  __relay_internal__pv__xclientsfeaturestweetcomponentsmediavideochaptersfetchenabledrelayprovider: false,
+  __relay_internal__pv__brandpartnertaggingenabledrelayprovider: false,
+  __relay_internal__pv__composerv2enabledrelayprovider: false,
+  __relay_internal__pv__xclientsfeaturestweetliveeventpostcontextliveeventpostcontextenabledrelayprovider: false,
+  __relay_internal__pv__xclientsfeaturestweetsportspostcontextenabledrelayprovider: false,
+  __relay_internal__pv__timelineuserbioautotranslationrelayprovider: false,
+};
 
 export function isGraphqlTimeline(input: string) {
-  const url = new URL(input);
-  const operation = /^\/i\/api\/graphql\/[^/]+\/([\w]+)\/?$/.exec(
-    url.pathname
-  )?.[1];
-  return (
-    xHosts.has(url.hostname) && !!operation && watchedOperations.has(operation)
-  );
+  const parsed = parseGraphqlOperation(input);
+  return Boolean(parsed && watchedOperation.test(parsed.operation));
 }
 
 function object(value: unknown): Record<string, unknown> | undefined {
@@ -52,52 +53,79 @@ function object(value: unknown): Record<string, unknown> | undefined {
   }
 }
 
+function extractProvidedVariables(raw: unknown): Record<string, unknown> {
+  const obj = object(raw);
+  if (!obj) return {};
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (key.startsWith(relayProvidedVariablePrefix)) {
+      result[key] = value;
+    }
+  }
+  return result;
+}
+
+export async function fetchTweetResult(
+  tweetId: string,
+  signal: AbortSignal,
+  options?: {
+    queryId?: string;
+    providedVariables?: Record<string, unknown>;
+  }
+): Promise<unknown> {
+  const token = csrfToken();
+  if (!token) return undefined;
+  const queryId = options?.queryId ?? defaultTweetResultQueryId;
+  const variables = {
+    ...defaultProvidedVariables,
+    ...extractProvidedVariables(options?.providedVariables),
+    restId: tweetId,
+    withFocalTweet: false,
+  };
+  const response = await fetch(
+    `${apiOrigin}/graphql/${queryId}/TweetResultByRestId?variables=${encodeURIComponent(
+      JSON.stringify(variables)
+    )}`,
+    {
+      credentials: "include",
+      signal,
+      headers: xApiHeaders(token),
+    }
+  );
+  if (!response.ok) return undefined;
+  return response.json();
+}
+
 function parse(node: Record<string, unknown>): TweetRecord | undefined {
-  const legacy = object(node.legacy);
   const id = node.rest_id;
-  if (typeof id !== "string" || !/^\d+$/.test(id) || !legacy) return;
-  const favoriteCount = legacy.favorite_count;
-  const favorited = legacy.favorited;
-  const media = object(legacy.extended_entities)?.media;
+  if (typeof id !== "string" || !/^\d+$/.test(id)) return;
+  const counts = object(node.counts);
+  const perspective = object(node.perspective);
+  const legacy = object(node.legacy);
+  const details = object(node.details);
+  const media = Array.isArray(node.media_entities2)
+    ? node.media_entities2
+    : undefined;
+  const favoriteCount = counts?.favorite_count;
+  const favorited = perspective?.favorited;
   if (
     node.__typename !== "Tweet" &&
     typeof favoriteCount !== "number" &&
     typeof favorited !== "boolean" &&
-    !Array.isArray(media) &&
-    typeof legacy.full_text !== "string"
+    !media &&
+    typeof details?.full_text !== "string"
   )
     return;
 
   const tweet: TweetRecord = { id };
   if (typeof favoriteCount === "number") tweet.favoriteCount = favoriteCount;
   if (typeof favorited === "boolean") tweet.favorited = favorited;
-  if (typeof legacy.possibly_sensitive === "boolean") {
+  if (typeof legacy?.possibly_sensitive === "boolean") {
     tweet.possiblySensitive = legacy.possibly_sensitive;
+  } else if (media && hasSensitiveMediaFlag(media)) {
+    tweet.possiblySensitive = true;
   }
-  if (Array.isArray(media)) {
-    tweet.photos = media.flatMap((entity) => {
-      const item = object(entity);
-      if (item?.type !== "photo" || typeof item.media_url_https !== "string")
-        return [];
-      const photo = readPhoto(
-        item.media_url_https,
-        typeof item.ext_alt_text === "string" ? item.ext_alt_text : ""
-      );
-      if (!photo) return [];
-      const originalInfo = object(item.original_info);
-      const sensitiveWarning = extractSensitiveMediaWarning(item);
-      const sized = withDimensions(
-        photo,
-        typeof originalInfo?.width === "number"
-          ? originalInfo.width
-          : undefined,
-        typeof originalInfo?.height === "number"
-          ? originalInfo.height
-          : undefined
-      );
-      return [sensitiveWarning ? { ...sized, sensitiveWarning } : sized];
-    });
-  }
+  if (media) tweet.photos = parseMediaPhotos(media);
   return tweet;
 }
 
@@ -199,6 +227,48 @@ export function createTweetIndex(capacity = 1_000) {
 
 export function captureTweets(page: Parameters<typeof interceptNetwork>[0]) {
   const index = createTweetIndex();
-  interceptNetwork(page, isGraphqlTimeline, index.add);
-  return index;
+  let tweetResultQueryId = defaultTweetResultQueryId;
+  const observedProvidedVariables: Record<string, unknown> = {};
+
+  const observeRequestUrl = (input: string) => {
+    const parsed = parseGraphqlOperation(input);
+    if (!parsed) return;
+    if (parsed.operation === "TweetResultByRestId") {
+      tweetResultQueryId = parsed.queryId;
+    }
+    const rawVariables = parsed.url.searchParams.get("variables");
+    if (!rawVariables) return;
+    try {
+      Object.assign(
+        observedProvidedVariables,
+        extractProvidedVariables(JSON.parse(rawVariables))
+      );
+    } catch {
+      // Ignore malformed or non-JSON variables.
+    }
+  };
+
+  interceptNetwork(page, isGraphqlTimeline, (payload, url) => {
+    observeRequestUrl(url);
+    index.add(payload);
+  });
+
+  return {
+    ...index,
+    async fetchTweet(
+      id: string,
+      signal: AbortSignal,
+      providedVariables?: Record<string, unknown>
+    ) {
+      const payload = await fetchTweetResult(id, signal, {
+        queryId: tweetResultQueryId,
+        providedVariables: {
+          ...observedProvidedVariables,
+          ...providedVariables,
+        },
+      });
+      if (payload !== undefined) index.add(payload);
+      return index.get(id);
+    },
+  };
 }

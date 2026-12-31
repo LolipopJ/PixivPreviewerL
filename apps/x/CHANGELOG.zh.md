@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 修复
+
+- 适配 X 新版 `x-web` 前端，更新 DOM 绑定、Relay 状态读取、`api.x.com` GraphQL 拦截与解析、点赞按钮及变更接口、`xds-dock` 浮动窗口定位以及 `/media` 网格（`[role="listitem"]`）过滤，并在 `/media`（`UserPhotoTimeline`）缺少本人点赞状态和 `possibly_sensitive` 时按需请求 `TweetResultByRestId` 补齐。
+
 ## [2026.1214.0] - 2026-12-14
 
 ### 新增
