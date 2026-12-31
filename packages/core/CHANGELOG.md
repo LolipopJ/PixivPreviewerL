@@ -6,6 +6,11 @@ This file records notable changes to `@previewer/core`, the shared foundation us
 
 ## [Unreleased]
 
+### Added
+
+- Add inertia-filtered edge page turning for vertical long images in `createPreviewEngine`: reaching the top or bottom absorbs trailing scroll inertia (detecting gesture gaps or re-acceleration after decay) and flips immediately on the next scroll gesture, with post-turn inertia filtering across page turns.
+- Remember the last viewed vertical scroll position per gallery image in `createPreviewEngine` across page turns, fullscreen toggles, and reopened previews.
+
 ## [2026.1214.0] - 2026-12-14
 
 ### Added

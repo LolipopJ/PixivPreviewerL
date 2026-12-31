@@ -10,6 +10,7 @@
     "#network-interceptor": "./src/infra/network-interceptor.ts",
     "#preview-favorite-color": "./src/preview/favorite-color.ts",
     "#preview-layout": "./src/preview/layout.ts",
+    "#preview-long-image-scroll": "./src/preview/long-image-scroll.ts",
     "#preview-styles": "./src/preview/styles.ts",
     "#settings-controls": "./src/settings/controls.ts",
     "#settings-store": "./src/settings/store.ts",

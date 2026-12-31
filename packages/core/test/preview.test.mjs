@@ -12,12 +12,14 @@ import {
   calculateLoadingPosition,
   calculatePosition,
   calculatePreviewLayout,
+  createLongImageEdgeTurn,
   createPreviewEngine,
   createPreviewSettings,
   DEFAULT_FAVORITE_COLOR_CONFIG,
   getDecodedCacheCapacity,
   getFavoriteBadgeColor,
   isLongImage,
+  LONG_IMAGE_GESTURE_GAP_MS,
 } from "../src/preview/index.ts";
 
 function createPreviewEnv() {
@@ -3021,6 +3023,311 @@ test("pointermove caches repeated target hits and keeps session across same-id n
     await new Promise((r) => setTimeout(r, 15));
     assert.equal(resolveGalleryCalls, 1);
   } finally {
+    restore();
+  }
+});
+
+test("createLongImageEdgeTurn strips edge/turn inertia and turns on next gesture", () => {
+  const controller = createLongImageEdgeTurn();
+  let now = 1_000;
+
+  // Scrolling onto bottom edge starts edge inertia blocking without turning
+  let res = controller.stepWheel({
+    deltaY: 400,
+    scrollTop: 2_900,
+    maxScroll: 3_200,
+    canTurn: true,
+    now,
+  });
+  assert.deepEqual(res, { scrollDelta: 400, turn: 0 });
+
+  // Long decaying trackpad inertia tail (< 150ms apart) is absorbed without turning
+  for (const dy of [120, 90, 60, 40, 25, 15, 8, 4]) {
+    now += 40;
+    res = controller.stepWheel({
+      deltaY: dy,
+      scrollTop: 3_200,
+      maxScroll: 3_200,
+      canTurn: true,
+      now,
+    });
+    assert.deepEqual(res, { scrollDelta: 0, turn: 0 });
+  }
+
+  // Next scroll after gesture gap immediately turns and starts turn inertia filter
+  now += LONG_IMAGE_GESTURE_GAP_MS;
+  res = controller.stepWheel({
+    deltaY: 30,
+    scrollTop: 3_200,
+    maxScroll: 3_200,
+    canTurn: true,
+    now,
+  });
+  assert.deepEqual(res, { scrollDelta: 0, turn: 1 });
+
+  // Trailing events in same direction are consumed
+  now += 30;
+  assert.equal(controller.consumeTurnInertia(20, now), true);
+  now += 30;
+  assert.equal(controller.consumeTurnInertia(8, now), true);
+
+  // Opposite direction immediately releases turn inertia filter
+  now += 20;
+  assert.equal(controller.consumeTurnInertia(-10, now), false);
+
+  // After turn inertia gap, new same-direction scroll is also released
+  res = controller.stepWheel({
+    deltaY: 50,
+    scrollTop: 3_200,
+    maxScroll: 3_200,
+    canTurn: true,
+    now,
+  });
+  assert.deepEqual(res, { scrollDelta: 0, turn: 1 });
+  now += LONG_IMAGE_GESTURE_GAP_MS;
+  assert.equal(controller.consumeTurnInertia(50, now), false);
+
+  // Re-acceleration after inertia decay triggers turn immediately without waiting for gap
+  res = controller.stepWheel({
+    deltaY: 40,
+    scrollTop: 3_000,
+    maxScroll: 3_200,
+    canTurn: true,
+    now,
+  });
+  assert.deepEqual(res, { scrollDelta: 40, turn: 0 });
+  // Reach bottom edge
+  now += 20;
+  res = controller.stepWheel({
+    deltaY: 200,
+    scrollTop: 3_040,
+    maxScroll: 3_200,
+    canTurn: true,
+    now,
+  });
+  assert.deepEqual(res, { scrollDelta: 200, turn: 0 });
+  // Decay tail down to 2
+  for (const dy of [80, 30, 8, 2]) {
+    now += 20;
+    res = controller.stepWheel({
+      deltaY: dy,
+      scrollTop: 3_200,
+      maxScroll: 3_200,
+      canTurn: true,
+      now,
+    });
+    assert.deepEqual(res, { scrollDelta: 0, turn: 0 });
+  }
+  // Sharp jump back up to 25 triggers immediate turn
+  now += 20;
+  res = controller.stepWheel({
+    deltaY: 25,
+    scrollTop: 3_200,
+    maxScroll: 3_200,
+    canTurn: true,
+    now,
+  });
+  assert.deepEqual(res, { scrollDelta: 0, turn: 1 });
+
+  // Opposite scroll at edge cancels block and scrolls back immediately
+  now += LONG_IMAGE_GESTURE_GAP_MS;
+  res = controller.stepWheel({
+    deltaY: -100,
+    scrollTop: 3_200,
+    maxScroll: 3_200,
+    canTurn: true,
+    now,
+  });
+  assert.deepEqual(res, { scrollDelta: -100, turn: 0 });
+
+  // canTurn: false never turns at edge
+  res = controller.stepWheel({
+    deltaY: 100,
+    scrollTop: 3_200,
+    maxScroll: 3_200,
+    canTurn: false,
+    now,
+  });
+  assert.deepEqual(res, { scrollDelta: 0, turn: 0 });
+});
+
+test("long image preview turns on next gesture after edge inertia and remembers scroll position", async () => {
+  const originalNow = Date.now;
+  let now = 10_000;
+  Date.now = () => now;
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (node) => (node === target ? target : null),
+        getTargetId: () => "long-mem",
+        resolveGallery: async () => ({
+          id: "long-mem",
+          items: [
+            {
+              originalUrl: "https://example.com/long-0.jpg",
+              loadImage: async () =>
+                Object.assign(new FakeElement("img"), {
+                  naturalWidth: 800,
+                  naturalHeight: 4000,
+                }),
+            },
+            {
+              originalUrl: "https://example.com/normal-1.jpg",
+              loadImage: async () =>
+                Object.assign(new FakeElement("img"), {
+                  naturalWidth: 800,
+                  naturalHeight: 600,
+                }),
+            },
+          ],
+        }),
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          holdDelay: 300,
+          overlayDelay: 150,
+          downloadNoticeMs: 1000,
+          showFavoriteCount: false,
+          longImageAspectRatio: 3,
+        }),
+        subscribeSettings: () => () => {},
+      }
+    );
+
+    const panel = host.root.children[0];
+    const stage = panel.children[0];
+    const header = panel.children[3];
+    const counter = header.children[2];
+    const pageNumber = counter.children[0];
+    assert.equal(panel.children.length, 5);
+    stage.scrollTop = 0;
+    stage.scrollHeight = 4000;
+    stage.clientHeight = 800;
+
+    const hoverOpen = async () => {
+      const move = Object.assign(new Event("pointermove"), {
+        pointerType: "mouse",
+        clientX: 200,
+        clientY: 700,
+        ctrlKey: false,
+        metaKey: false,
+      });
+      Object.defineProperty(move, "target", { value: target });
+      doc.dispatchEvent(move);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    };
+
+    const wheel = (deltaY) => {
+      doc.dispatchEvent(
+        Object.assign(new Event("wheel", { cancelable: true }), {
+          deltaY,
+          deltaMode: 0,
+          ctrlKey: true,
+        })
+      );
+    };
+
+    await hoverOpen();
+    assert.equal(pageNumber.textContent, "1/2");
+
+    // Scroll to mid-position, turn to page 2 and back -> restores scrollTop
+    wheel(1200);
+    assert.equal(stage.scrollTop, 1200);
+
+    doc.dispatchEvent(
+      Object.assign(new Event("keydown", { cancelable: true }), {
+        key: "ArrowRight",
+        ctrlKey: true,
+      })
+    );
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(pageNumber.textContent, "2/2");
+    assert.equal(stage.scrollTop, 0);
+
+    doc.dispatchEvent(
+      Object.assign(new Event("keydown", { cancelable: true }), {
+        key: "ArrowLeft",
+        ctrlKey: true,
+      })
+    );
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(pageNumber.textContent, "1/2");
+    assert.equal(stage.scrollTop, 1200);
+
+    // Fullscreen toggle preserves scrollTop
+    doc.dispatchEvent(
+      Object.assign(new Event("keydown", { cancelable: true }), {
+        key: "Shift",
+        ctrlKey: true,
+        repeat: false,
+      })
+    );
+    assert.equal(panel.classList.classes.has("fullscreen"), true);
+    assert.equal(stage.scrollTop, 1200);
+
+    // Dismiss and reopen restores last viewed scrollTop
+    doc.dispatchEvent(
+      Object.assign(new Event("keydown", { cancelable: true }), {
+        key: "Escape",
+      })
+    );
+    assert.equal(panel.hidden, true);
+    await hoverOpen();
+    assert.equal(pageNumber.textContent, "1/2");
+    assert.equal(stage.scrollTop, 1200);
+
+    // Scroll to bottom -> immediate inertia events are absorbed without turning
+    wheel(2000);
+    assert.equal(stage.scrollTop, 3200);
+    assert.equal(pageNumber.textContent, "1/2");
+    for (const dy of [150, 80, 30, 10]) {
+      now += 40;
+      wheel(dy);
+      assert.equal(pageNumber.textContent, "1/2");
+    }
+
+    // Single scroll after gesture gap immediately switches to page 2
+    now += LONG_IMAGE_GESTURE_GAP_MS;
+    wheel(40);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(pageNumber.textContent, "2/2");
+
+    // Post-turn inertia absorbs trailing events even on normal page 2
+    now += 40;
+    wheel(30);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(pageNumber.textContent, "2/2");
+
+    // Return to page 1 (restores bottom 3200), jump to top, wait gap, turn back on single scroll
+    now += LONG_IMAGE_GESTURE_GAP_MS;
+    wheel(-100);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(pageNumber.textContent, "1/2");
+    assert.equal(stage.scrollTop, 3200);
+
+    doc.dispatchEvent(
+      Object.assign(new Event("keydown", { cancelable: true }), {
+        key: "Home",
+        ctrlKey: true,
+      })
+    );
+    assert.equal(stage.scrollTop, 0);
+    now += 40;
+    wheel(-80);
+    assert.equal(pageNumber.textContent, "1/2");
+
+    now += LONG_IMAGE_GESTURE_GAP_MS;
+    wheel(-40);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(pageNumber.textContent, "2/2");
+  } finally {
+    Date.now = originalNow;
     restore();
   }
 });

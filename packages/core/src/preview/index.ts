@@ -37,6 +37,14 @@ import {
   MIN_LONG_IMAGE_ASPECT_RATIO,
   readTargetImageSize,
 } from "#preview-layout";
+import {
+  createLongImageEdgeTurn,
+  LONG_IMAGE_DECAY_MAX_DELTA,
+  LONG_IMAGE_EDGE_EPSILON,
+  LONG_IMAGE_GESTURE_GAP_MS,
+  LONG_IMAGE_REACCEL_MIN_DELTA,
+  LONG_IMAGE_REACCEL_RATIO,
+} from "#preview-long-image-scroll";
 import { previewStyle } from "#preview-styles";
 
 export {
@@ -44,12 +52,18 @@ export {
   calculateLoadingPosition,
   calculatePosition,
   calculatePreviewLayout,
+  createLongImageEdgeTurn,
   DEFAULT_FAVORITE_COLOR_CONFIG,
   DEFAULT_LONG_IMAGE_ASPECT_RATIO,
   type FavoriteColorConfig,
   type FavoriteColorTier,
   getFavoriteBadgeColor,
   isLongImage,
+  LONG_IMAGE_DECAY_MAX_DELTA,
+  LONG_IMAGE_EDGE_EPSILON,
+  LONG_IMAGE_GESTURE_GAP_MS,
+  LONG_IMAGE_REACCEL_MIN_DELTA,
+  LONG_IMAGE_REACCEL_RATIO,
   MIN_LONG_IMAGE_ASPECT_RATIO,
 };
 
@@ -360,6 +374,8 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     getDecodedCacheCapacity(getPreloadCount())
   );
   const visitedPages = createLru<number>(300);
+  const longImageScrollPositions = createLru<number>(300);
+  const edgeTurn = createLongImageEdgeTurn();
   const autoFavoriteInFlight = new Map<string, AbortController>();
   const panel = doc.createElement("section");
   panel.className = "hover-preview";
@@ -446,6 +462,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   let longImage = false;
   let suppressClick = false;
   let displayed: HTMLImageElement | undefined;
+  let displayedScrollKey: string | null = null;
   let imageLoading = false;
   let downloadState = "download";
   let mediaActions: MediaActionState[] = [];
@@ -467,11 +484,43 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       : DEFAULT_LONG_IMAGE_ASPECT_RATIO;
   }
 
+  function canTurnPage() {
+    return Boolean(
+      session &&
+      session.gallery.items.length >= 2 &&
+      (custom.hidden || session.gallery.customMediaPaging === true)
+    );
+  }
+
+  function getLongImageScrollKey(galleryId: string, item: PreviewGalleryItem) {
+    return galleryId + "\0" + (item.previewUrl ?? item.originalUrl);
+  }
+
+  function saveLongImageScroll() {
+    if (!longImage || !displayedScrollKey) return;
+    const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
+    if (maxScroll <= 0) return;
+    const ratio = Math.max(0, Math.min(1, stage.scrollTop / maxScroll));
+    longImageScrollPositions.set(displayedScrollKey, ratio);
+  }
+
+  function restoreLongImageScroll(key: string | null) {
+    if (!longImage || !key) return;
+    const ratio = longImageScrollPositions.get(key);
+    if (ratio === undefined) return;
+    const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
+    if (maxScroll <= 0) return;
+    stage.scrollTop = Math.round(ratio * maxScroll);
+  }
+
   function setLongImage(next: boolean) {
     if (longImage === next) return;
     longImage = next;
     panel.dataset.longImage = String(next);
-    if (!next) stage.scrollTop = 0;
+    if (!next) {
+      edgeTurn.reset(true);
+      stage.scrollTop = 0;
+    }
     updateMeta();
   }
 
@@ -482,6 +531,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       0,
       Math.min(maxScroll, stage.scrollTop + deltaY)
     );
+    saveLongImageScroll();
   }
 
   function position() {
@@ -725,7 +775,10 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       positionFrame = undefined;
     }
     resetHold();
+    saveLongImageScroll();
     displayed = undefined;
+    displayedScrollKey = null;
+    edgeTurn.reset(false);
     // 下载已开始时，保留该次自动收藏所需的详情请求。
     if (
       session &&
@@ -770,16 +823,22 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
 
   function setFullscreen(next: boolean) {
     if (fullscreen === next) return;
+    saveLongImageScroll();
+    edgeTurn.reset(false);
     fullscreen = next;
     if (fullscreen) {
       resetHold();
       pinned = true;
     }
-    stage.scrollTop = 0;
     panel.classList.toggle("fullscreen", fullscreen);
     updateFullscreenButton();
     updateInteractive();
     position();
+    if (longImage && displayedScrollKey) {
+      restoreLongImageScroll(displayedScrollKey);
+    } else {
+      stage.scrollTop = 0;
+    }
   }
 
   function updateMediaControls() {
@@ -1039,6 +1098,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
 
   function showPage() {
     if (!session) return;
+    saveLongImageScroll();
     const loadingVisible = !loading.hidden || !progress.hidden;
     clearPage();
     const current = session;
@@ -1094,13 +1154,18 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         else if (!hasImage && !disposeMedia) dismiss();
         return;
       }
+      saveLongImageScroll();
       displayed = loaded;
+      displayedScrollKey = getLongImageScrollKey(current.gallery.id, item);
       stage.replaceChildren(loaded);
       stage.scrollTop = 0;
       header.hidden = false;
       loading.hidden = true;
       progress.hidden = true;
-      if (custom.hidden) fit(loaded.naturalWidth, loaded.naturalHeight);
+      if (custom.hidden) {
+        fit(loaded.naturalWidth, loaded.naturalHeight);
+        restoreLongImageScroll(displayedScrollKey);
+      }
       const end = Math.min(
         requestedIndex + getPreloadCount(),
         gallery.items.length
@@ -1116,6 +1181,8 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   function turn(direction: number) {
     if (!session || session.gallery.items.length < 2) return;
     if (!custom.hidden && !session.gallery.customMediaPaging) return;
+    saveLongImageScroll();
+    edgeTurn.reset(true);
     const length = session.gallery.items.length;
     session.requestedIndex =
       (session.requestedIndex + direction + length) % length;
@@ -1366,6 +1433,13 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     if (event.target === stage.firstElementChild) turn(1);
     else if (fullscreen && event.target === stage) dismiss();
   });
+  stage.addEventListener(
+    "scroll",
+    () => {
+      saveLongImageScroll();
+    },
+    { passive: true }
+  );
   custom.addEventListener("click", (event) => {
     if (fullscreen && event.target === custom) dismiss();
   });
@@ -1510,16 +1584,48 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     if (!pinned && !event.ctrlKey && !event.metaKey) return;
     if (longImage) {
       const step = Math.max(80, Math.round((stage.clientHeight || 400) * 0.2));
-      if (event.key === "ArrowUp") scrollLongImage(-step);
-      else if (event.key === "ArrowDown") scrollLongImage(step);
-      else if (event.key === "PageUp")
-        scrollLongImage(-Math.round((stage.clientHeight || 400) * 0.85));
-      else if (event.key === "PageDown")
-        scrollLongImage(Math.round((stage.clientHeight || 400) * 0.85));
-      else if (event.key === "Home") stage.scrollTop = 0;
-      else if (event.key === "End")
-        stage.scrollTop = Math.max(0, stage.scrollHeight - stage.clientHeight);
-      else if (event.key === "ArrowRight") turn(1);
+      const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
+      if (
+        event.key === "ArrowUp" ||
+        event.key === "ArrowDown" ||
+        event.key === "PageUp" ||
+        event.key === "PageDown"
+      ) {
+        const prev = stage.scrollTop;
+        const delta =
+          event.key === "ArrowUp"
+            ? -step
+            : event.key === "ArrowDown"
+              ? step
+              : event.key === "PageUp"
+                ? -Math.round((stage.clientHeight || 400) * 0.85)
+                : Math.round((stage.clientHeight || 400) * 0.85);
+        scrollLongImage(delta);
+        if (stage.scrollTop !== prev) {
+          if (delta < 0 && stage.scrollTop <= LONG_IMAGE_EDGE_EPSILON) {
+            edgeTurn.notifyEdgeReached(-1, Date.now());
+          } else if (
+            delta > 0 &&
+            stage.scrollTop >= maxScroll - LONG_IMAGE_EDGE_EPSILON
+          ) {
+            edgeTurn.notifyEdgeReached(1, Date.now());
+          }
+        }
+      } else if (event.key === "Home") {
+        const prev = stage.scrollTop;
+        stage.scrollTop = 0;
+        saveLongImageScroll();
+        if (stage.scrollTop !== prev) {
+          edgeTurn.notifyEdgeReached(-1, Date.now());
+        }
+      } else if (event.key === "End") {
+        const prev = stage.scrollTop;
+        stage.scrollTop = maxScroll;
+        saveLongImageScroll();
+        if (stage.scrollTop !== prev) {
+          edgeTurn.notifyEdgeReached(1, Date.now());
+        }
+      } else if (event.key === "ArrowRight") turn(1);
       else if (event.key === "ArrowLeft") turn(-1);
       else return;
       event.preventDefault();
@@ -1539,14 +1645,24 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     (event) => {
       if (panel.hidden || (!pinned && !event.ctrlKey && !event.metaKey)) return;
       event.preventDefault();
+      const delta =
+        event.deltaMode === 1
+          ? event.deltaY * 40
+          : event.deltaMode === 2
+            ? event.deltaY * (stage.clientHeight || 400)
+            : event.deltaY;
+      const now = Date.now();
+      if (edgeTurn.consumeTurnInertia(delta, now)) return;
       if (longImage) {
-        const delta =
-          event.deltaMode === 1
-            ? event.deltaY * 40
-            : event.deltaMode === 2
-              ? event.deltaY * (stage.clientHeight || 400)
-              : event.deltaY;
-        scrollLongImage(delta);
+        const result = edgeTurn.stepWheel({
+          deltaY: delta,
+          scrollTop: stage.scrollTop,
+          maxScroll: Math.max(0, stage.scrollHeight - stage.clientHeight),
+          canTurn: canTurnPage(),
+          now,
+        });
+        if (result.scrollDelta) scrollLongImage(result.scrollDelta);
+        if (result.turn !== 0) turn(result.turn);
         return;
       }
       if (event.deltaY) turn(Math.sign(event.deltaY));
