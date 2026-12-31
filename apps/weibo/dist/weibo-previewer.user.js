@@ -8,7 +8,7 @@
 // @name:de             Weibo Previewer
 // @name:fr             Weibo Previewer
 // @namespace           https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/weibo
-// @version             2026.1214.0
+// @version             2026.1231.0
 // @description         Hover to preview and download original photos on Weibo.
 // @description:zh-CN   悬浮预览并下载微博原图。
 // @description:zh-TW   懸浮預覽並下載微博原圖。
@@ -2649,6 +2649,108 @@ function calculateLoadingPosition(x, y, vw, vh, width = 1, height = 1) {
 	};
 }
 
+// ../../packages/core/src/preview/long-image-scroll.ts
+const LONG_IMAGE_EDGE_EPSILON = 1;
+const LONG_IMAGE_GESTURE_GAP_MS = 150;
+const LONG_IMAGE_REACCEL_RATIO = 2.5;
+const LONG_IMAGE_REACCEL_MIN_DELTA = 20;
+const LONG_IMAGE_DECAY_MAX_DELTA = 12;
+function createLongImageEdgeTurn() {
+	let blockReason = "none";
+	let blockDirection = 0;
+	let lastEventAt = 0;
+	let peakAbsDelta = 0;
+	let lastAbsDelta = 0;
+	let sawDecay = false;
+	function clearBlock() {
+		blockReason = "none";
+		blockDirection = 0;
+		lastEventAt = 0;
+		peakAbsDelta = 0;
+		lastAbsDelta = 0;
+		sawDecay = false;
+	}
+	function startBlock(reason, dir, absDelta, now) {
+		blockReason = reason;
+		blockDirection = dir;
+		lastEventAt = now;
+		peakAbsDelta = absDelta;
+		lastAbsDelta = absDelta;
+		sawDecay = false;
+	}
+	function isNewGesture(absDelta, now) {
+		if (now - lastEventAt >= 150) return true;
+		return sawDecay && absDelta >= 20 && absDelta >= lastAbsDelta * 2.5;
+	}
+	function recordInertiaEvent(absDelta, now) {
+		lastEventAt = now;
+		peakAbsDelta = Math.max(peakAbsDelta, absDelta);
+		if (absDelta <= 12 && absDelta <= peakAbsDelta * .4) sawDecay = true;
+		lastAbsDelta = absDelta;
+	}
+	return {
+		consumeTurnInertia(deltaY, now) {
+			if (blockReason !== "turn" || deltaY === 0) return false;
+			const dir = deltaY > 0 ? 1 : -1;
+			const absDelta = Math.abs(deltaY);
+			if (dir !== blockDirection || isNewGesture(absDelta, now)) {
+				clearBlock();
+				return false;
+			}
+			recordInertiaEvent(absDelta, now);
+			return true;
+		},
+		notifyEdgeReached(dir, now) {
+			startBlock("edge", dir, 0, now);
+		},
+		reset(keepTurnInertia = false) {
+			if (keepTurnInertia && blockReason === "turn") return;
+			clearBlock();
+		},
+		stepWheel(input) {
+			const { deltaY, scrollTop, maxScroll, canTurn, now } = input;
+			if (deltaY === 0) return {
+				scrollDelta: 0,
+				turn: 0
+			};
+			const dir = deltaY > 0 ? 1 : -1;
+			const absDelta = Math.abs(deltaY);
+			const atTop = scrollTop <= 1;
+			const atBottom = scrollTop >= maxScroll - 1;
+			if (!(dir === -1 && atTop || dir === 1 && atBottom)) {
+				const nextScrollTop = Math.max(0, Math.min(maxScroll, scrollTop + deltaY));
+				if (dir === 1 && nextScrollTop >= maxScroll - 1 || dir === -1 && nextScrollTop <= 1) startBlock("edge", dir, absDelta, now);
+				else clearBlock();
+				return {
+					scrollDelta: deltaY,
+					turn: 0
+				};
+			}
+			if (!canTurn) {
+				clearBlock();
+				return {
+					scrollDelta: 0,
+					turn: 0
+				};
+			}
+			if (blockReason === "edge" && blockDirection === dir) {
+				if (!isNewGesture(absDelta, now)) {
+					recordInertiaEvent(absDelta, now);
+					return {
+						scrollDelta: 0,
+						turn: 0
+					};
+				}
+			}
+			startBlock("turn", dir, absDelta, now);
+			return {
+				scrollDelta: 0,
+				turn: dir
+			};
+		}
+	};
+}
+
 // ../../packages/core/src/preview/styles.ts
 const previewStyle = `
   .hover-preview {
@@ -3025,6 +3127,8 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	const getPreloadCount = () => Math.max(1, Math.floor(options.preloadCount?.() ?? 2));
 	const decoded = createLru(getDecodedCacheCapacity(getPreloadCount()));
 	const visitedPages = createLru(300);
+	const longImageScrollPositions = createLru(300);
+	const edgeTurn = createLongImageEdgeTurn();
 	const autoFavoriteInFlight = /* @__PURE__ */ new Map();
 	const panel = doc.createElement("section");
 	panel.className = "hover-preview";
@@ -3108,6 +3212,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	let longImage = false;
 	let suppressClick = false;
 	let displayed;
+	let displayedScrollKey = null;
 	let imageLoading = false;
 	let downloadState = "download";
 	let mediaActions = [];
@@ -3129,17 +3234,42 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		const raw = options.settings().longImageAspectRatio;
 		return typeof raw === "number" && Number.isFinite(raw) ? Math.max(MIN_LONG_IMAGE_ASPECT_RATIO, raw) : 3;
 	}
+	function canTurnPage() {
+		return Boolean(session && session.gallery.items.length >= 2 && (custom.hidden || session.gallery.customMediaPaging === true));
+	}
+	function getLongImageScrollKey(galleryId, item) {
+		return galleryId + "\0" + (item.previewUrl ?? item.originalUrl);
+	}
+	function saveLongImageScroll() {
+		if (!longImage || !displayedScrollKey) return;
+		const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
+		if (maxScroll <= 0) return;
+		const ratio = Math.max(0, Math.min(1, stage.scrollTop / maxScroll));
+		longImageScrollPositions.set(displayedScrollKey, ratio);
+	}
+	function restoreLongImageScroll(key) {
+		if (!longImage || !key) return;
+		const ratio = longImageScrollPositions.get(key);
+		if (ratio === void 0) return;
+		const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
+		if (maxScroll <= 0) return;
+		stage.scrollTop = Math.round(ratio * maxScroll);
+	}
 	function setLongImage(next) {
 		if (longImage === next) return;
 		longImage = next;
 		panel.dataset.longImage = String(next);
-		if (!next) stage.scrollTop = 0;
+		if (!next) {
+			edgeTurn.reset(true);
+			stage.scrollTop = 0;
+		}
 		updateMeta();
 	}
 	function scrollLongImage(deltaY) {
 		if (!deltaY) return;
 		const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
 		stage.scrollTop = Math.max(0, Math.min(maxScroll, stage.scrollTop + deltaY));
+		saveLongImageScroll();
 	}
 	function position() {
 		const minAspectRatio = !disposeMedia && custom.hidden ? getLongImageAspectRatio() : Number.POSITIVE_INFINITY;
@@ -3320,7 +3450,10 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			positionFrame = void 0;
 		}
 		resetHold();
+		saveLongImageScroll();
 		displayed = void 0;
+		displayedScrollKey = null;
+		edgeTurn.reset(false);
 		if (session && autoFavoriteInFlight.get(session.gallery.id) !== session.metaController) session.metaController.abort();
 		session = void 0;
 		clearPage();
@@ -3353,16 +3486,19 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	}
 	function setFullscreen(next) {
 		if (fullscreen === next) return;
+		saveLongImageScroll();
+		edgeTurn.reset(false);
 		fullscreen = next;
 		if (fullscreen) {
 			resetHold();
 			pinned = true;
 		}
-		stage.scrollTop = 0;
 		panel.classList.toggle("fullscreen", fullscreen);
 		updateFullscreenButton();
 		updateInteractive();
 		position();
+		if (longImage && displayedScrollKey) restoreLongImageScroll(displayedScrollKey);
+		else stage.scrollTop = 0;
 	}
 	function updateMediaControls() {
 		const customVisible = !custom.hidden;
@@ -3565,6 +3701,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	}
 	function showPage() {
 		if (!session) return;
+		saveLongImageScroll();
 		const loadingVisible = !loading.hidden || !progress.hidden;
 		clearPage();
 		const current = session;
@@ -3600,13 +3737,18 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				else if (!hasImage && !disposeMedia) dismiss();
 				return;
 			}
+			saveLongImageScroll();
 			displayed = loaded;
+			displayedScrollKey = getLongImageScrollKey(current.gallery.id, item);
 			stage.replaceChildren(loaded);
 			stage.scrollTop = 0;
 			header.hidden = false;
 			loading.hidden = true;
 			progress.hidden = true;
-			if (custom.hidden) fit(loaded.naturalWidth, loaded.naturalHeight);
+			if (custom.hidden) {
+				fit(loaded.naturalWidth, loaded.naturalHeight);
+				restoreLongImageScroll(displayedScrollKey);
+			}
 			const end = Math.min(requestedIndex + getPreloadCount(), gallery.items.length);
 			for (let adjacent = requestedIndex + 1; adjacent < end; adjacent++) load(gallery.items[adjacent], current);
 		});
@@ -3615,6 +3757,8 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	function turn(direction) {
 		if (!session || session.gallery.items.length < 2) return;
 		if (!custom.hidden && !session.gallery.customMediaPaging) return;
+		saveLongImageScroll();
+		edgeTurn.reset(true);
 		const length = session.gallery.items.length;
 		session.requestedIndex = (session.requestedIndex + direction + length) % length;
 		showPage();
@@ -3778,6 +3922,9 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		if (event.target === stage.firstElementChild) turn(1);
 		else if (fullscreen && event.target === stage) dismiss();
 	});
+	stage.addEventListener("scroll", () => {
+		saveLongImageScroll();
+	}, { passive: true });
 	custom.addEventListener("click", (event) => {
 		if (fullscreen && event.target === custom) dismiss();
 	});
@@ -3861,13 +4008,26 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		if (!pinned && !event.ctrlKey && !event.metaKey) return;
 		if (longImage) {
 			const step = Math.max(80, Math.round((stage.clientHeight || 400) * .2));
-			if (event.key === "ArrowUp") scrollLongImage(-step);
-			else if (event.key === "ArrowDown") scrollLongImage(step);
-			else if (event.key === "PageUp") scrollLongImage(-Math.round((stage.clientHeight || 400) * .85));
-			else if (event.key === "PageDown") scrollLongImage(Math.round((stage.clientHeight || 400) * .85));
-			else if (event.key === "Home") stage.scrollTop = 0;
-			else if (event.key === "End") stage.scrollTop = Math.max(0, stage.scrollHeight - stage.clientHeight);
-			else if (event.key === "ArrowRight") turn(1);
+			const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
+			if (event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "PageUp" || event.key === "PageDown") {
+				const prev = stage.scrollTop;
+				const delta = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : event.key === "PageUp" ? -Math.round((stage.clientHeight || 400) * .85) : Math.round((stage.clientHeight || 400) * .85);
+				scrollLongImage(delta);
+				if (stage.scrollTop !== prev) {
+					if (delta < 0 && stage.scrollTop <= 1) edgeTurn.notifyEdgeReached(-1, Date.now());
+					else if (delta > 0 && stage.scrollTop >= maxScroll - 1) edgeTurn.notifyEdgeReached(1, Date.now());
+				}
+			} else if (event.key === "Home") {
+				const prev = stage.scrollTop;
+				stage.scrollTop = 0;
+				saveLongImageScroll();
+				if (stage.scrollTop !== prev) edgeTurn.notifyEdgeReached(-1, Date.now());
+			} else if (event.key === "End") {
+				const prev = stage.scrollTop;
+				stage.scrollTop = maxScroll;
+				saveLongImageScroll();
+				if (stage.scrollTop !== prev) edgeTurn.notifyEdgeReached(1, Date.now());
+			} else if (event.key === "ArrowRight") turn(1);
 			else if (event.key === "ArrowLeft") turn(-1);
 			else return;
 			event.preventDefault();
@@ -3884,8 +4044,19 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	doc.addEventListener("wheel", (event) => {
 		if (panel.hidden || !pinned && !event.ctrlKey && !event.metaKey) return;
 		event.preventDefault();
+		const delta = event.deltaMode === 1 ? event.deltaY * 40 : event.deltaMode === 2 ? event.deltaY * (stage.clientHeight || 400) : event.deltaY;
+		const now = Date.now();
+		if (edgeTurn.consumeTurnInertia(delta, now)) return;
 		if (longImage) {
-			scrollLongImage(event.deltaMode === 1 ? event.deltaY * 40 : event.deltaMode === 2 ? event.deltaY * (stage.clientHeight || 400) : event.deltaY);
+			const result = edgeTurn.stepWheel({
+				deltaY: delta,
+				scrollTop: stage.scrollTop,
+				maxScroll: Math.max(0, stage.scrollHeight - stage.clientHeight),
+				canTurn: canTurnPage(),
+				now
+			});
+			if (result.scrollDelta) scrollLongImage(result.scrollDelta);
+			if (result.turn !== 0) turn(result.turn);
 			return;
 		}
 		if (event.deltaY) turn(Math.sign(event.deltaY));

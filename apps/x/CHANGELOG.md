@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [2026.1231.0] - 2026-12-31
+
 ### Fixed
 
 - Update X DOM, Relay store, `api.x.com` GraphQL, like button/mutation, `xds-dock`, and `/media` grid (`[role="listitem"]`) bindings for X's upgraded `x-web` frontend, and fetch `TweetResultByRestId` on demand when `/media` (`UserPhotoTimeline`) omits viewer like state and `possibly_sensitive`.
@@ -98,7 +100,8 @@
 - Give X's native like state priority once it changes from the state observed before a like or unlike made from the preview, including changes seen without a new timeline response.
 - Download and retry the same original URL candidates used by the preview, keeping the filename of the URL that succeeds and moving on when a candidate succeeds with a non-image body.
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1214.0...master
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1231.0...master
+[2026.1231.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1214.0...v2026.1231.0
 [2026.1214.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1211.0...v2026.1214.0
 [2026.1211.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1209.0...v2026.1211.0
 [2026.1209.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1207.0...v2026.1209.0

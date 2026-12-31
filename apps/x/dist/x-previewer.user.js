@@ -8,7 +8,7 @@
 // @name:de             X Previewer
 // @name:fr             X Previewer
 // @namespace           https://github.com/LolipopJ/PixivPreviewerL/tree/master/apps/x
-// @version             2026.1214.0
+// @version             2026.1231.0
 // @description         Hover to preview and download original photos on X.
 // @description:zh-CN   悬浮预览并下载 X 推文原图。
 // @description:zh-TW   懸浮預覽並下載 X 推文原圖。
@@ -2679,6 +2679,108 @@ function calculateLoadingPosition(x, y, vw, vh, width = 1, height = 1) {
 	};
 }
 
+// ../../packages/core/src/preview/long-image-scroll.ts
+const LONG_IMAGE_EDGE_EPSILON = 1;
+const LONG_IMAGE_GESTURE_GAP_MS = 150;
+const LONG_IMAGE_REACCEL_RATIO = 2.5;
+const LONG_IMAGE_REACCEL_MIN_DELTA = 20;
+const LONG_IMAGE_DECAY_MAX_DELTA = 12;
+function createLongImageEdgeTurn() {
+	let blockReason = "none";
+	let blockDirection = 0;
+	let lastEventAt = 0;
+	let peakAbsDelta = 0;
+	let lastAbsDelta = 0;
+	let sawDecay = false;
+	function clearBlock() {
+		blockReason = "none";
+		blockDirection = 0;
+		lastEventAt = 0;
+		peakAbsDelta = 0;
+		lastAbsDelta = 0;
+		sawDecay = false;
+	}
+	function startBlock(reason, dir, absDelta, now) {
+		blockReason = reason;
+		blockDirection = dir;
+		lastEventAt = now;
+		peakAbsDelta = absDelta;
+		lastAbsDelta = absDelta;
+		sawDecay = false;
+	}
+	function isNewGesture(absDelta, now) {
+		if (now - lastEventAt >= 150) return true;
+		return sawDecay && absDelta >= 20 && absDelta >= lastAbsDelta * 2.5;
+	}
+	function recordInertiaEvent(absDelta, now) {
+		lastEventAt = now;
+		peakAbsDelta = Math.max(peakAbsDelta, absDelta);
+		if (absDelta <= 12 && absDelta <= peakAbsDelta * .4) sawDecay = true;
+		lastAbsDelta = absDelta;
+	}
+	return {
+		consumeTurnInertia(deltaY, now) {
+			if (blockReason !== "turn" || deltaY === 0) return false;
+			const dir = deltaY > 0 ? 1 : -1;
+			const absDelta = Math.abs(deltaY);
+			if (dir !== blockDirection || isNewGesture(absDelta, now)) {
+				clearBlock();
+				return false;
+			}
+			recordInertiaEvent(absDelta, now);
+			return true;
+		},
+		notifyEdgeReached(dir, now) {
+			startBlock("edge", dir, 0, now);
+		},
+		reset(keepTurnInertia = false) {
+			if (keepTurnInertia && blockReason === "turn") return;
+			clearBlock();
+		},
+		stepWheel(input) {
+			const { deltaY, scrollTop, maxScroll, canTurn, now } = input;
+			if (deltaY === 0) return {
+				scrollDelta: 0,
+				turn: 0
+			};
+			const dir = deltaY > 0 ? 1 : -1;
+			const absDelta = Math.abs(deltaY);
+			const atTop = scrollTop <= 1;
+			const atBottom = scrollTop >= maxScroll - 1;
+			if (!(dir === -1 && atTop || dir === 1 && atBottom)) {
+				const nextScrollTop = Math.max(0, Math.min(maxScroll, scrollTop + deltaY));
+				if (dir === 1 && nextScrollTop >= maxScroll - 1 || dir === -1 && nextScrollTop <= 1) startBlock("edge", dir, absDelta, now);
+				else clearBlock();
+				return {
+					scrollDelta: deltaY,
+					turn: 0
+				};
+			}
+			if (!canTurn) {
+				clearBlock();
+				return {
+					scrollDelta: 0,
+					turn: 0
+				};
+			}
+			if (blockReason === "edge" && blockDirection === dir) {
+				if (!isNewGesture(absDelta, now)) {
+					recordInertiaEvent(absDelta, now);
+					return {
+						scrollDelta: 0,
+						turn: 0
+					};
+				}
+			}
+			startBlock("turn", dir, absDelta, now);
+			return {
+				scrollDelta: 0,
+				turn: dir
+			};
+		}
+	};
+}
+
 // ../../packages/core/src/preview/styles.ts
 const previewStyle = `
   .hover-preview {
@@ -3055,6 +3157,8 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	const getPreloadCount = () => Math.max(1, Math.floor(options.preloadCount?.() ?? 2));
 	const decoded = createLru(getDecodedCacheCapacity(getPreloadCount()));
 	const visitedPages = createLru(300);
+	const longImageScrollPositions = createLru(300);
+	const edgeTurn = createLongImageEdgeTurn();
 	const autoFavoriteInFlight = /* @__PURE__ */ new Map();
 	const panel = doc.createElement("section");
 	panel.className = "hover-preview";
@@ -3138,6 +3242,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	let longImage = false;
 	let suppressClick = false;
 	let displayed;
+	let displayedScrollKey = null;
 	let imageLoading = false;
 	let downloadState = "download";
 	let mediaActions = [];
@@ -3159,17 +3264,42 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		const raw = options.settings().longImageAspectRatio;
 		return typeof raw === "number" && Number.isFinite(raw) ? Math.max(MIN_LONG_IMAGE_ASPECT_RATIO, raw) : 3;
 	}
+	function canTurnPage() {
+		return Boolean(session && session.gallery.items.length >= 2 && (custom.hidden || session.gallery.customMediaPaging === true));
+	}
+	function getLongImageScrollKey(galleryId, item) {
+		return galleryId + "\0" + (item.previewUrl ?? item.originalUrl);
+	}
+	function saveLongImageScroll() {
+		if (!longImage || !displayedScrollKey) return;
+		const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
+		if (maxScroll <= 0) return;
+		const ratio = Math.max(0, Math.min(1, stage.scrollTop / maxScroll));
+		longImageScrollPositions.set(displayedScrollKey, ratio);
+	}
+	function restoreLongImageScroll(key) {
+		if (!longImage || !key) return;
+		const ratio = longImageScrollPositions.get(key);
+		if (ratio === void 0) return;
+		const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
+		if (maxScroll <= 0) return;
+		stage.scrollTop = Math.round(ratio * maxScroll);
+	}
 	function setLongImage(next) {
 		if (longImage === next) return;
 		longImage = next;
 		panel.dataset.longImage = String(next);
-		if (!next) stage.scrollTop = 0;
+		if (!next) {
+			edgeTurn.reset(true);
+			stage.scrollTop = 0;
+		}
 		updateMeta();
 	}
 	function scrollLongImage(deltaY) {
 		if (!deltaY) return;
 		const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
 		stage.scrollTop = Math.max(0, Math.min(maxScroll, stage.scrollTop + deltaY));
+		saveLongImageScroll();
 	}
 	function position() {
 		const minAspectRatio = !disposeMedia && custom.hidden ? getLongImageAspectRatio() : Number.POSITIVE_INFINITY;
@@ -3350,7 +3480,10 @@ function createPreviewEngine(host, adapter, i18n, options) {
 			positionFrame = void 0;
 		}
 		resetHold();
+		saveLongImageScroll();
 		displayed = void 0;
+		displayedScrollKey = null;
+		edgeTurn.reset(false);
 		if (session && autoFavoriteInFlight.get(session.gallery.id) !== session.metaController) session.metaController.abort();
 		session = void 0;
 		clearPage();
@@ -3383,16 +3516,19 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	}
 	function setFullscreen(next) {
 		if (fullscreen === next) return;
+		saveLongImageScroll();
+		edgeTurn.reset(false);
 		fullscreen = next;
 		if (fullscreen) {
 			resetHold();
 			pinned = true;
 		}
-		stage.scrollTop = 0;
 		panel.classList.toggle("fullscreen", fullscreen);
 		updateFullscreenButton();
 		updateInteractive();
 		position();
+		if (longImage && displayedScrollKey) restoreLongImageScroll(displayedScrollKey);
+		else stage.scrollTop = 0;
 	}
 	function updateMediaControls() {
 		const customVisible = !custom.hidden;
@@ -3595,6 +3731,7 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	}
 	function showPage() {
 		if (!session) return;
+		saveLongImageScroll();
 		const loadingVisible = !loading.hidden || !progress.hidden;
 		clearPage();
 		const current = session;
@@ -3630,13 +3767,18 @@ function createPreviewEngine(host, adapter, i18n, options) {
 				else if (!hasImage && !disposeMedia) dismiss();
 				return;
 			}
+			saveLongImageScroll();
 			displayed = loaded;
+			displayedScrollKey = getLongImageScrollKey(current.gallery.id, item);
 			stage.replaceChildren(loaded);
 			stage.scrollTop = 0;
 			header.hidden = false;
 			loading.hidden = true;
 			progress.hidden = true;
-			if (custom.hidden) fit(loaded.naturalWidth, loaded.naturalHeight);
+			if (custom.hidden) {
+				fit(loaded.naturalWidth, loaded.naturalHeight);
+				restoreLongImageScroll(displayedScrollKey);
+			}
 			const end = Math.min(requestedIndex + getPreloadCount(), gallery.items.length);
 			for (let adjacent = requestedIndex + 1; adjacent < end; adjacent++) load(gallery.items[adjacent], current);
 		});
@@ -3645,6 +3787,8 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	function turn(direction) {
 		if (!session || session.gallery.items.length < 2) return;
 		if (!custom.hidden && !session.gallery.customMediaPaging) return;
+		saveLongImageScroll();
+		edgeTurn.reset(true);
 		const length = session.gallery.items.length;
 		session.requestedIndex = (session.requestedIndex + direction + length) % length;
 		showPage();
@@ -3808,6 +3952,9 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		if (event.target === stage.firstElementChild) turn(1);
 		else if (fullscreen && event.target === stage) dismiss();
 	});
+	stage.addEventListener("scroll", () => {
+		saveLongImageScroll();
+	}, { passive: true });
 	custom.addEventListener("click", (event) => {
 		if (fullscreen && event.target === custom) dismiss();
 	});
@@ -3891,13 +4038,26 @@ function createPreviewEngine(host, adapter, i18n, options) {
 		if (!pinned && !event.ctrlKey && !event.metaKey) return;
 		if (longImage) {
 			const step = Math.max(80, Math.round((stage.clientHeight || 400) * .2));
-			if (event.key === "ArrowUp") scrollLongImage(-step);
-			else if (event.key === "ArrowDown") scrollLongImage(step);
-			else if (event.key === "PageUp") scrollLongImage(-Math.round((stage.clientHeight || 400) * .85));
-			else if (event.key === "PageDown") scrollLongImage(Math.round((stage.clientHeight || 400) * .85));
-			else if (event.key === "Home") stage.scrollTop = 0;
-			else if (event.key === "End") stage.scrollTop = Math.max(0, stage.scrollHeight - stage.clientHeight);
-			else if (event.key === "ArrowRight") turn(1);
+			const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
+			if (event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "PageUp" || event.key === "PageDown") {
+				const prev = stage.scrollTop;
+				const delta = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : event.key === "PageUp" ? -Math.round((stage.clientHeight || 400) * .85) : Math.round((stage.clientHeight || 400) * .85);
+				scrollLongImage(delta);
+				if (stage.scrollTop !== prev) {
+					if (delta < 0 && stage.scrollTop <= 1) edgeTurn.notifyEdgeReached(-1, Date.now());
+					else if (delta > 0 && stage.scrollTop >= maxScroll - 1) edgeTurn.notifyEdgeReached(1, Date.now());
+				}
+			} else if (event.key === "Home") {
+				const prev = stage.scrollTop;
+				stage.scrollTop = 0;
+				saveLongImageScroll();
+				if (stage.scrollTop !== prev) edgeTurn.notifyEdgeReached(-1, Date.now());
+			} else if (event.key === "End") {
+				const prev = stage.scrollTop;
+				stage.scrollTop = maxScroll;
+				saveLongImageScroll();
+				if (stage.scrollTop !== prev) edgeTurn.notifyEdgeReached(1, Date.now());
+			} else if (event.key === "ArrowRight") turn(1);
 			else if (event.key === "ArrowLeft") turn(-1);
 			else return;
 			event.preventDefault();
@@ -3914,8 +4074,19 @@ function createPreviewEngine(host, adapter, i18n, options) {
 	doc.addEventListener("wheel", (event) => {
 		if (panel.hidden || !pinned && !event.ctrlKey && !event.metaKey) return;
 		event.preventDefault();
+		const delta = event.deltaMode === 1 ? event.deltaY * 40 : event.deltaMode === 2 ? event.deltaY * (stage.clientHeight || 400) : event.deltaY;
+		const now = Date.now();
+		if (edgeTurn.consumeTurnInertia(delta, now)) return;
 		if (longImage) {
-			scrollLongImage(event.deltaMode === 1 ? event.deltaY * 40 : event.deltaMode === 2 ? event.deltaY * (stage.clientHeight || 400) : event.deltaY);
+			const result = edgeTurn.stepWheel({
+				deltaY: delta,
+				scrollTop: stage.scrollTop,
+				maxScroll: Math.max(0, stage.scrollHeight - stage.clientHeight),
+				canTurn: canTurnPage(),
+				now
+			});
+			if (result.scrollDelta) scrollLongImage(result.scrollDelta);
+			if (result.turn !== 0) turn(result.turn);
 			return;
 		}
 		if (event.deltaY) turn(Math.sign(event.deltaY));
@@ -5294,6 +5465,44 @@ function mountSettingsPanel(host, store, i18n) {
 	};
 }
 
+// src/api.ts
+const apiHost = "api.x.com";
+const apiOrigin = `https://${apiHost}`;
+const graphqlPath = /^\/graphql\/([^/]+)\/([\w]+)\/?$/;
+function csrfToken() {
+	if (typeof document === "undefined") return void 0;
+	return document.cookie.split("; ").find((entry) => entry.startsWith("ct0="))?.slice(4);
+}
+function requireCsrfToken() {
+	const token = csrfToken();
+	if (!token) throw new Error("X likes require a signed-in session.");
+	return token;
+}
+function xApiHeaders(token, contentType) {
+	return {
+		authorization: "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA",
+		...contentType ? { "content-type": contentType } : {},
+		"x-csrf-token": token,
+		"x-twitter-active-user": "yes",
+		"x-twitter-auth-type": "OAuth2Session"
+	};
+}
+function parseGraphqlOperation(input, base) {
+	try {
+		const url = base ? new URL(input, base) : new URL(input);
+		if (url.hostname !== "api.x.com") return void 0;
+		const match = graphqlPath.exec(url.pathname);
+		if (!match) return void 0;
+		return {
+			queryId: match[1],
+			operation: match[2],
+			url
+		};
+	} catch {
+		return;
+	}
+}
+
 // src/i18n/de.ts
 var de_default = {
 	favorite: "Gefällt mir",
@@ -5697,43 +5906,36 @@ async function clickNativeFavoriteButton(options) {
 const operations = {
 	favorite: {
 		name: "FavoriteTweet",
-		queryId: "lI07N6Otwv1PhnEgXILM7A",
+		queryId: "gWHQmsY1Atd_XuOoMR2v5A",
 		resultKey: "favorite_tweet"
 	},
 	unfavorite: {
-		name: "UnfavoriteTweet",
-		queryId: "ZYKSe-w7KEslx3JhSIk5LA",
+		name: "likeButtonControlUnfavoriteMutation",
+		queryId: "jd_5MSDRzKH4MJ3c4BmrqQ",
 		resultKey: "unfavorite_tweet"
 	}
 };
-const xHosts$1 = /* @__PURE__ */ new Set([
-	"x.com",
-	"twitter.com",
-	"mobile.twitter.com"
-]);
 const statusPath = /^\/(?:\w+|i\/web)\/status\/(\d+)(?:\/|$)/;
 const mediaStatusPath = /^\/(?:\w+|i\/web)\/status\/\d+\/(?:photo|video)(?:\/|$)/;
 const defaultLikeTimeoutMs = 8e3;
 const defaultFlipTimeoutMs = 500;
-function csrfToken() {
-	return document.cookie.split("; ").find((entry) => entry.startsWith("ct0="))?.slice(4);
-}
-function requireCsrfToken() {
-	const token = csrfToken();
-	if (!token) throw new Error("X likes require a signed-in session.");
-	return token;
-}
 function assertLikePayload(payload, operation) {
 	const body = typeof payload === "object" && payload !== null && !Array.isArray(payload) ? payload : void 0;
 	if (Array.isArray(body?.errors) && body.errors.length) throw new Error(`${operation.name} returned an error.`);
 	if (body?.data?.[operation.resultKey] !== "Done") throw new Error(`${operation.name} did not confirm the update.`);
 }
+function isQuotedElement(element) {
+	return element.tagName === "ARTICLE" || element.getAttribute("role") === "link" || element.getAttribute("data-slot") === "embedded-tweet-frame";
+}
 function isInsideQuotedContainer(node, article) {
-	for (let current = node.parentElement; current && current !== article; current = current.parentElement) if (current.tagName === "ARTICLE" || current.getAttribute("role") === "link") return true;
+	for (let current = node.parentElement; current && current !== article; current = current.parentElement) if (isQuotedElement(current)) return true;
 	return false;
 }
-function extractStatusLink(anchor) {
-	const rawHref = anchor.getAttribute("href");
+function isQuotedArticle(article) {
+	for (let current = article.parentElement; current; current = current.parentElement) if (isQuotedElement(current)) return true;
+	return false;
+}
+function extractStatusHref(rawHref) {
 	if (!rawHref) return;
 	let url;
 	try {
@@ -5750,28 +5952,33 @@ function extractStatusLink(anchor) {
 	};
 }
 function resolveArticleTweetId(article) {
-	const timeIds = /* @__PURE__ */ new Set();
+	const wrapper = article.parentElement;
+	if (wrapper?.getAttribute("role") === "article") {
+		const parsed = extractStatusHref(wrapper.getAttribute("data-href"));
+		if (parsed && !parsed.isMedia) return parsed.id;
+	}
+	const permalinkIds = /* @__PURE__ */ new Set();
 	const nonMediaIds = /* @__PURE__ */ new Set();
 	for (const anchor of article.querySelectorAll("a[href*=\"/status/\"]")) {
 		if (anchor.closest("article") !== article) continue;
 		if (isInsideQuotedContainer(anchor, article)) continue;
-		const parsed = extractStatusLink(anchor);
+		const parsed = extractStatusHref(anchor.getAttribute("href"));
 		if (!parsed) continue;
-		if (anchor.querySelector("time")) timeIds.add(parsed.id);
+		if ((anchor.getAttribute("id") ?? "").endsWith("-time") || anchor.getAttribute("aria-current") === "page") permalinkIds.add(parsed.id);
 		else if (!parsed.isMedia) nonMediaIds.add(parsed.id);
 	}
-	if (timeIds.size === 1) return Array.from(timeIds)[0];
-	if (timeIds.size > 1) return void 0;
+	if (permalinkIds.size === 1) return Array.from(permalinkIds)[0];
+	if (permalinkIds.size > 1) return void 0;
 	if (nonMediaIds.size === 1) return Array.from(nonMediaIds)[0];
 }
 function readButtonFavorited(button) {
-	const testId = button.getAttribute("data-testid");
-	if (testId === "like") return false;
-	if (testId === "unlike") return true;
+	const pressed = button.getAttribute("aria-pressed");
+	if (pressed === "false") return false;
+	if (pressed === "true") return true;
 }
 function findArticleLikeButtons(article) {
 	const candidates = [];
-	for (const button of article.querySelectorAll("[data-testid=\"like\"], [data-testid=\"unlike\"]")) {
+	for (const button of article.querySelectorAll("[data-engagement-action=\"like\"] button")) {
 		if (button.closest("article") !== article) continue;
 		if (isInsideQuotedContainer(button, article)) continue;
 		candidates.push(button);
@@ -5783,20 +5990,14 @@ function findUniqueArticleLikeButton(article) {
 	return candidates.length === 1 ? candidates[0] : void 0;
 }
 function isLikeMutationUrl(input, operationName) {
-	try {
-		const url = new URL(input, location.origin);
-		const operation = /^\/i\/api\/graphql\/[^/]+\/([\w]+)\/?$/.exec(url.pathname)?.[1];
-		return xHosts$1.has(url.hostname) && operation === operationName;
-	} catch {
-		return false;
-	}
+	return parseGraphqlOperation(input, location.origin)?.operation === operationName;
 }
 function resolveNativeLikeButton(target, tweetId, expectedFavorited) {
 	return resolveNativeFavoriteButton({
 		target,
 		expectedFavorited,
 		findScope: (node) => node.closest("article"),
-		isExcludedTarget: (node, article) => isInsideQuotedContainer(node, article),
+		isExcludedTarget: (node, article) => isQuotedArticle(article) || isInsideQuotedContainer(node, article),
 		verifyScope: (article) => resolveArticleTweetId(article) === tweetId,
 		findButtons: findArticleLikeButtons,
 		readState: readButtonFavorited
@@ -5815,7 +6016,7 @@ async function clickNativeLikeButton(button, favorited, signal, options) {
 			requireCsrfToken();
 		},
 		matchesUrl: (url) => isLikeMutationUrl(url, operation.name),
-		matchesBody: ({ variables }) => variables?.tweet_id === options.tweetId,
+		matchesBody: ({ variables }) => variables?.tweetId === options.tweetId,
 		confirmPayload: (payload) => {
 			assertLikePayload(payload, operation);
 		},
@@ -5824,7 +6025,7 @@ async function clickNativeLikeButton(button, favorited, signal, options) {
 		observeTarget: article ?? button,
 		observeOptions: {
 			attributes: true,
-			attributeFilter: ["data-testid"],
+			attributeFilter: ["aria-pressed"],
 			subtree: Boolean(article),
 			childList: Boolean(article)
 		},
@@ -5835,19 +6036,13 @@ async function clickNativeLikeButton(button, favorited, signal, options) {
 async function setTweetLike(tweetId, favorited, signal) {
 	const token = requireCsrfToken();
 	const operation = favorited ? operations.favorite : operations.unfavorite;
-	const response = await fetch(`${location.origin}/i/api/graphql/${operation.queryId}/${operation.name}`, {
+	const response = await fetch(`${apiOrigin}/graphql/${operation.queryId}/${operation.name}`, {
 		method: "POST",
-		credentials: "same-origin",
+		credentials: "include",
 		signal,
-		headers: {
-			authorization: "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA",
-			"content-type": "application/json",
-			"x-csrf-token": token,
-			"x-twitter-active-user": "yes",
-			"x-twitter-auth-type": "OAuth2Session"
-		},
+		headers: xApiHeaders(token, "application/json"),
 		body: JSON.stringify({
-			variables: { tweet_id: tweetId },
+			variables: { tweetId },
 			queryId: operation.queryId
 		})
 	});
@@ -5862,20 +6057,9 @@ async function setTweetLike(tweetId, favorited, signal) {
 }
 
 // src/native-dock.ts
-const floatingDrawerSelector = [
-	"[data-testid=\"GrokDrawer\"]",
-	"[data-testid=\"GrokDrawerHeader\"]",
-	"[data-testid=\"chat-drawer-root\"]",
-	"[data-testid=\"chat-drawer-main\"]",
-	"[data-testid=\"DMDrawer\"]"
-].join(", ");
-const floatingButtonSelector = [
-	"[data-testid=\"GrokDrawer\"] button",
-	"[data-testid=\"GrokDrawerHeader\"]",
-	"[data-testid=\"chat-drawer-root\"] button",
-	"[data-testid=\"chat-drawer-main\"]",
-	"[data-testid=\"DMDrawer\"] button"
-].join(", ");
+const floatingDockSelector = "[data-slot=\"xds-dock\"]";
+const floatingWindowSelector = "[data-slot=\"xds-dock\"] [data-slot=\"xds-dock-window\"]";
+const floatingNodeSelector = `${floatingDockSelector}, [data-slot="xds-dock-window"]`;
 const dockGap = 12;
 const fallbackBackground = "rgba(0, 0, 0, .55)";
 const transparentBackground = /^(?:transparent|rgba\(\s*0,\s*0,\s*0,\s*0\s*\))$/;
@@ -5910,28 +6094,40 @@ function hoverBackground(background) {
 	const mix = (value) => Math.round(light ? value * .94 : value + (255 - value) * .1);
 	return `rgb(${channels.map(mix).join(", ")})`;
 }
-function findFloatingButton(buttons, doc, page) {
+function isCompactWindow(windowEl, rect) {
+	return windowEl.hasAttribute("data-closed") || rect.width <= 80 && Math.abs(rect.width - rect.height) <= 4;
+}
+function findFloatingDock(windows, doc, page) {
 	const viewportHeight = doc.documentElement.clientHeight;
-	let anchor;
-	for (const button of buttons) {
-		const rect = button.getBoundingClientRect();
+	let position;
+	let launcher;
+	for (const windowEl of windows) {
+		const rect = windowEl.getBoundingClientRect();
 		if (rect.width === 0 || rect.height === 0) continue;
 		if (rect.bottom <= 0 || rect.top >= viewportHeight) continue;
-		const style = page.getComputedStyle(button);
+		const style = page.getComputedStyle(windowEl);
 		if (style.visibility === "hidden") continue;
-		if (!anchor || rect.top < anchor.rect.top) anchor = {
-			button,
+		if (!position || rect.top < position.rect.top) position = {
+			element: windowEl,
+			rect,
+			style
+		};
+		if (isCompactWindow(windowEl, rect) && (!launcher || rect.top < launcher.rect.top)) launcher = {
+			element: windowEl,
 			rect,
 			style
 		};
 	}
-	return anchor;
+	return position ? {
+		position,
+		launcher
+	} : void 0;
 }
-function containsFloatingDrawer(nodes) {
+function containsFloatingDock(nodes) {
 	for (const node of nodes) {
 		if (node.nodeType !== 1) continue;
 		const element = node;
-		if (element.matches(floatingDrawerSelector) || element.querySelector(floatingDrawerSelector) !== null) return true;
+		if (element.matches(floatingNodeSelector) || element.querySelector(floatingNodeSelector) !== null) return true;
 	}
 	return false;
 }
@@ -5941,8 +6137,8 @@ function setVar(element, name, value) {
 	} else if (element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value);
 }
 /**
-* 宽屏把 Dock 放到 X 右下角浮动按钮（Grok、聊天、私信）上方并沿用其样式；
-* 找不到这些按钮时退回右下角的固定位置。
+* 宽屏把 Dock 放到 X 右下角 `xds-dock` 浮动窗口（Grok、聊天）上方并沿用其样式；
+* 找不到这些窗口时退回右下角的固定位置。
 */
 function mountNativeDock(host, page = window) {
 	const doc = host.root.ownerDocument;
@@ -5950,49 +6146,51 @@ function mountNativeDock(host, page = window) {
 	addShadowStyle(host.dockRoot, nativeDockStyle);
 	let timer;
 	let observedAnchor = null;
-	let watchedDrawers = /* @__PURE__ */ new Set();
-	let drawerObserver;
-	let watchedButtons = /* @__PURE__ */ new Set();
-	let buttonResizeObserver;
+	let watchedDocks = /* @__PURE__ */ new Set();
+	let dockObserver;
+	let watchedWindows = /* @__PURE__ */ new Set();
+	let windowResizeObserver;
 	const sameElements = (a, b) => a.size === b.size && Array.from(a).every((element) => b.has(element));
-	const watchFloatingNodes = (buttons) => {
-		const nextDrawers = new Set(doc.querySelectorAll(floatingDrawerSelector));
-		if (!sameElements(watchedDrawers, nextDrawers)) {
-			drawerObserver?.disconnect();
-			drawerObserver = void 0;
-			watchedDrawers = nextDrawers;
-			if (nextDrawers.size > 0) {
-				drawerObserver = new MutationObserver(schedule);
-				for (const drawer of nextDrawers) drawerObserver.observe(drawer, {
+	const watchFloatingNodes = (windows) => {
+		const nextDocks = new Set(doc.querySelectorAll(floatingDockSelector));
+		if (!sameElements(watchedDocks, nextDocks)) {
+			dockObserver?.disconnect();
+			dockObserver = void 0;
+			watchedDocks = nextDocks;
+			if (nextDocks.size > 0) {
+				dockObserver = new MutationObserver(schedule);
+				for (const dock of nextDocks) dockObserver.observe(dock, {
 					attributes: true,
 					subtree: true,
 					attributeFilter: [
 						"class",
 						"style",
-						"hidden"
+						"hidden",
+						"data-closed",
+						"aria-expanded"
 					]
 				});
 			}
 		}
 		const ResizeObserverCtor = page.ResizeObserver ?? globalThis.ResizeObserver;
 		if (typeof ResizeObserverCtor !== "function") return;
-		const nextButtons = new Set(buttons);
-		if (!sameElements(watchedButtons, nextButtons)) {
-			buttonResizeObserver?.disconnect();
-			buttonResizeObserver = void 0;
-			watchedButtons = nextButtons;
-			if (nextButtons.size > 0) {
-				buttonResizeObserver = new ResizeObserverCtor(schedule);
-				for (const button of nextButtons) buttonResizeObserver.observe(button);
+		const nextWindows = new Set(windows);
+		if (!sameElements(watchedWindows, nextWindows)) {
+			windowResizeObserver?.disconnect();
+			windowResizeObserver = void 0;
+			watchedWindows = nextWindows;
+			if (nextWindows.size > 0) {
+				windowResizeObserver = new ResizeObserverCtor(schedule);
+				for (const windowEl of nextWindows) windowResizeObserver.observe(windowEl);
 			}
 		}
 	};
 	const sync = () => {
-		const buttons = Array.from(doc.querySelectorAll(floatingButtonSelector));
-		const anchor = findFloatingButton(buttons, doc, page);
-		observedAnchor = anchor?.button ?? null;
-		watchFloatingNodes(buttons);
-		if (!anchor) {
+		const windows = Array.from(doc.querySelectorAll(floatingWindowSelector));
+		const match = findFloatingDock(windows, doc, page);
+		observedAnchor = match?.position.element ?? null;
+		watchFloatingNodes(windows);
+		if (!match) {
 			if (root.dataset.dockPlacement !== "default") root.dataset.dockPlacement = "default";
 			for (const name of [
 				"--dock-size",
@@ -6006,19 +6204,20 @@ function mountNativeDock(host, page = window) {
 			setVar(root, "--dock-bottom", "48px");
 			return;
 		}
-		const { rect, style } = anchor;
-		const background = transparentBackground.test(style.backgroundColor) ? fallbackBackground : style.backgroundColor;
+		const { position, launcher } = match;
+		const appearance = launcher ?? position;
+		const background = transparentBackground.test(appearance.style.backgroundColor) ? fallbackBackground : appearance.style.backgroundColor;
 		const viewportWidth = doc.documentElement.clientWidth;
 		const viewportHeight = doc.documentElement.clientHeight;
 		if (root.dataset.dockPlacement !== "native") root.dataset.dockPlacement = "native";
-		setVar(root, "--dock-right", Math.max(0, viewportWidth - rect.right) + "px");
-		setVar(root, "--dock-bottom", Math.max(0, viewportHeight - rect.top + dockGap) + "px");
-		setVar(root, "--dock-size", Math.round(rect.width) + "px");
-		setVar(root, "--dock-radius", style.borderRadius);
+		setVar(root, "--dock-right", Math.max(0, viewportWidth - position.rect.right) + "px");
+		setVar(root, "--dock-bottom", Math.max(0, viewportHeight - position.rect.top + dockGap) + "px");
+		setVar(root, "--dock-size", launcher ? Math.round(launcher.rect.width) + "px" : void 0);
+		setVar(root, "--dock-radius", launcher ? launcher.style.borderRadius : void 0);
 		setVar(root, "--dock-bg", background);
 		setVar(root, "--dock-hover-bg", hoverBackground(background));
-		setVar(root, "--dock-color", style.color);
-		setVar(root, "--dock-shadow", style.boxShadow === "none" ? void 0 : style.boxShadow);
+		setVar(root, "--dock-color", appearance.style.color);
+		setVar(root, "--dock-shadow", appearance.style.boxShadow === "none" ? void 0 : appearance.style.boxShadow);
 	};
 	const schedule = () => {
 		if (timer !== void 0) return;
@@ -6028,10 +6227,10 @@ function mountNativeDock(host, page = window) {
 		}, 200);
 	};
 	const isOurs = (target) => target === root || root.contains(target);
-	const affectsFloatingDrawer = (records) => records.some((record) => record.target.nodeType === 1 && Boolean(record.target.closest(floatingDrawerSelector)) || containsFloatingDrawer(record.addedNodes) || containsFloatingDrawer(record.removedNodes));
+	const affectsFloatingDock = (records) => records.some((record) => record.target.nodeType === 1 && Boolean(record.target.closest(floatingNodeSelector)) || containsFloatingDock(record.addedNodes) || containsFloatingDock(record.removedNodes));
 	const observer = new MutationObserver((records) => {
 		if (records.every(({ target }) => isOurs(target))) return;
-		if (!(observedAnchor !== null && !observedAnchor.isConnected) && !affectsFloatingDrawer(records)) return;
+		if (!(observedAnchor !== null && !observedAnchor.isConnected) && !affectsFloatingDock(records)) return;
 		schedule();
 	});
 	observer.observe(doc.body, {
@@ -6045,8 +6244,8 @@ function mountNativeDock(host, page = window) {
 		sync,
 		disconnect() {
 			observer.disconnect();
-			drawerObserver?.disconnect();
-			buttonResizeObserver?.disconnect();
+			dockObserver?.disconnect();
+			windowResizeObserver?.disconnect();
 			stopUrlChange();
 			page.removeEventListener("resize", schedule);
 			page.clearTimeout(timer);
@@ -6123,6 +6322,88 @@ function mergePhotoWarnings(primary, secondary) {
 		} : photo;
 	});
 }
+const relayProvidedVariablePrefix$1 = "__relay_internal__pv__";
+const relayFragmentPropKeys = [
+	"media",
+	"tweet",
+	"tweetResults",
+	"timelineTweet"
+];
+function derefRecord(source, value) {
+	const obj = asObject(value);
+	if (!obj) return void 0;
+	return typeof obj.__ref === "string" ? asObject(source.get(obj.__ref)) ?? void 0 : obj;
+}
+function derefRecordList(source, value) {
+	if (Array.isArray(value)) return value.flatMap((entry) => {
+		const record = derefRecord(source, entry);
+		return record ? [record] : [];
+	});
+	const refs = asObject(value)?.__refs;
+	if (!Array.isArray(refs)) return [];
+	return refs.flatMap((ref) => {
+		if (typeof ref !== "string") return [];
+		const record = asObject(source.get(ref));
+		return record ? [record] : [];
+	});
+}
+function asRelayEnvironment(value) {
+	const candidate = asObject(value);
+	if (!candidate) return void 0;
+	const direct = candidate;
+	if (typeof direct.getStore === "function") return direct;
+	const nested = asObject(candidate.environment);
+	if (typeof nested?.getStore === "function") return nested;
+}
+function findRelayEnvironment(anchor) {
+	const key = Object.keys(anchor).find((name) => name.startsWith("__reactFiber$"));
+	const fibers = anchor;
+	for (let fiber = key ? fibers[key] : void 0; fiber; fiber = fiber.return) {
+		for (let dep = fiber.dependencies?.firstContext; dep; dep = dep.next) {
+			const env = asRelayEnvironment(dep.memoizedValue) ?? asRelayEnvironment(dep.context?._currentValue);
+			if (env) return env;
+		}
+		const propEnv = asRelayEnvironment(fiber.memoizedProps?.value) ?? asRelayEnvironment(fiber.memoizedProps);
+		if (propEnv) return propEnv;
+	}
+}
+function readRelayProvidedVariables(anchor) {
+	const key = Object.keys(anchor).find((name) => name.startsWith("__reactFiber$"));
+	const fibers = anchor;
+	for (let fiber = key ? fibers[key] : void 0; fiber; fiber = fiber.return) {
+		const props = fiber.memoizedProps;
+		if (!props) continue;
+		for (const propKey of relayFragmentPropKeys) {
+			const variables = asObject(asObject(asObject(props[propKey])?.__fragmentOwner)?.variables);
+			if (!variables) continue;
+			const provided = {};
+			let found = false;
+			for (const [varKey, varValue] of Object.entries(variables)) if (varKey.startsWith(relayProvidedVariablePrefix$1)) {
+				provided[varKey] = varValue;
+				found = true;
+			}
+			if (found) return provided;
+		}
+	}
+}
+function hasSensitiveMediaFlag(media) {
+	return media.some((entry) => asObject(entry)?.possibly_sensitive === true);
+}
+function parseMediaPhotos(media) {
+	return media.flatMap((entry) => {
+		const item = asObject(entry);
+		if (item?.type !== "photo" || typeof item.media_url_https !== "string") return [];
+		const photo = readPhoto(item.media_url_https, typeof item.ext_alt_text === "string" ? item.ext_alt_text : "");
+		if (!photo) return [];
+		const originalInfo = asObject(item.original_info);
+		const sensitiveWarning = extractSensitiveMediaWarning(item);
+		const sized = withDimensions(photo, typeof originalInfo?.width === "number" ? originalInfo.width : void 0, typeof originalInfo?.height === "number" ? originalInfo.height : void 0);
+		return [sensitiveWarning ? {
+			...sized,
+			sensitiveWarning
+		} : sized];
+	});
+}
 function photoLink(anchor) {
 	if (anchor.origin !== location.origin) return;
 	const match = photoPath.exec(anchor.pathname);
@@ -6153,34 +6434,56 @@ function withDimensions(photo, width, height) {
 		height
 	} : photo;
 }
-function readThumbnail(anchor) {
-	for (const image of anchor.querySelectorAll("img")) {
+function readDimension(image, name) {
+	const natural = name === "width" ? image.naturalWidth : image.naturalHeight;
+	if (natural) return natural;
+	if (typeof image.getAttribute !== "function") return void 0;
+	const raw = Number(image.getAttribute(name));
+	return raw > 0 && Number.isFinite(raw) ? raw : void 0;
+}
+function readThumbnailFrom(root) {
+	for (const image of root.querySelectorAll("img")) {
 		const photo = readPhoto(image.src, image.alt) ?? readPhoto(image.currentSrc, image.alt);
-		if (photo) return withDimensions(photo, image.naturalWidth || void 0, image.naturalHeight || void 0);
+		if (photo) return withDimensions(photo, readDimension(image, "width"), readDimension(image, "height"));
 	}
+}
+function readThumbnail(anchor) {
+	const direct = readThumbnailFrom(anchor);
+	if (direct) return direct;
+	const parent = anchor.parentElement;
+	if (parent && parent.querySelectorAll(photoLinkSelector).length === 1) return readThumbnailFrom(parent);
 }
 function readPostTweet(anchor, status) {
-	const key = Object.keys(anchor).find((name) => name.startsWith("__reactFiber$"));
-	const fibers = anchor;
-	for (let fiber = key ? fibers[key] : void 0; fiber; fiber = fiber.return) {
-		const props = fiber.memoizedProps;
-		const store = props?.store ?? props?.value?.store;
-		if (typeof store?.getState !== "function") continue;
-		const tweet = store.getState().entities?.tweets?.entities?.[status];
-		if (tweet) return tweet;
-	}
+	const source = findRelayEnvironment(anchor)?.getStore()?.getSource?.();
+	if (typeof source?.get !== "function") return void 0;
+	const record = asObject(source.get(btoa("Tweet:" + status)));
+	if (!record) return void 0;
+	const counts = derefRecord(source, record.counts);
+	const perspective = derefRecord(source, record.perspective);
+	const legacy = derefRecord(source, record.legacy);
+	const media = derefRecordList(source, record.media_entities2).map((item) => {
+		const originalInfo = derefRecord(source, item.original_info);
+		const sensitiveWarning = derefRecord(source, item.sensitive_media_warning);
+		const extSensitiveWarning = derefRecord(source, item.ext_sensitive_media_warning);
+		return {
+			...item,
+			...originalInfo ? { original_info: originalInfo } : {},
+			...sensitiveWarning ? { sensitive_media_warning: sensitiveWarning } : {},
+			...extSensitiveWarning ? { ext_sensitive_media_warning: extSensitiveWarning } : {}
+		};
+	});
+	const favorited = typeof perspective?.favorited === "boolean" ? perspective.favorited : void 0;
+	const favoriteCount = typeof counts?.favorite_count === "number" ? counts.favorite_count : void 0;
+	const possiblySensitive = typeof legacy?.possibly_sensitive === "boolean" ? legacy.possibly_sensitive : hasSensitiveMediaFlag(media) ? true : void 0;
+	return {
+		...favorited !== void 0 ? { favorited } : {},
+		...favoriteCount !== void 0 ? { favorite_count: favoriteCount } : {},
+		...possiblySensitive !== void 0 ? { possibly_sensitive: possiblySensitive } : {},
+		media
+	};
 }
 function readPostPhotos(anchor, status) {
-	return (readPostTweet(anchor, status)?.extended_entities?.media ?? []).flatMap((item) => {
-		const photo = item.type === "photo" && readPhoto(item.media_url_https, item.ext_alt_text ?? "");
-		if (!photo) return [];
-		const sensitiveWarning = extractSensitiveMediaWarning(item);
-		const sized = withDimensions(photo, item.original_info?.width, item.original_info?.height);
-		return [sensitiveWarning ? {
-			...sized,
-			sensitiveWarning
-		} : sized];
-	});
+	return parseMediaPhotos(readPostTweet(anchor, status)?.media ?? []);
 }
 function readGallery(anchor, indexed) {
 	const target = photoLink(anchor);
@@ -6340,58 +6643,75 @@ const xSettingsSchema = composeSettingsSchema([
 ]);
 
 // src/tweets.ts
-const watchedOperations = /* @__PURE__ */ new Set([
-	"Bookmarks",
-	"HomeLatestTimeline",
-	"HomeTimeline",
-	"Likes",
-	"SearchTimeline",
-	"TweetDetail",
-	"TweetResultByRestId",
-	"TweetResultsByRestIds",
-	"UserLikes",
-	"UserMedia",
-	"UserTweets",
-	"UserTweetsAndReplies"
-]);
-const xHosts = /* @__PURE__ */ new Set([
-	"x.com",
-	"twitter.com",
-	"mobile.twitter.com"
-]);
+const watchedOperation = /(?:Timeline|TweetDetail|TweetResult|UserTweets|UserMedia|UserLikes|Bookmarks|^Likes$)/;
+const defaultTweetResultQueryId = "Dcsg8fPogoUo2LCJjSOr7g";
+const relayProvidedVariablePrefix = "__relay_internal__pv__";
+const defaultProvidedVariables = {
+	__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider: true,
+	__relay_internal__pv__xclientsfeaturestweetcomponentssupplementaryframeenabledrelayprovider: false,
+	__relay_internal__pv__xclientsfeaturestranslationgroktranslatedpostenabledrelayprovider: true,
+	__relay_internal__pv__replydownvoteenabledrelayprovider: false,
+	__relay_internal__pv__xclientsfeaturestweetcomponentspostctapostctafetchenabledrelayprovider: false,
+	__relay_internal__pv__xclientsfeaturestweetcomponentsgrokanalyzepostrelayprovider: false,
+	__relay_internal__pv__xclientsfeaturestranslationnoteautotranslationenabledrelayprovider: false,
+	__relay_internal__pv__brandpartnerlabelenabledrelayprovider: false,
+	__relay_internal__pv__brandpartnerreviewenabledrelayprovider: false,
+	__relay_internal__pv__xclientsfeaturestweetcomponentsmediavideochaptersfetchenabledrelayprovider: false,
+	__relay_internal__pv__brandpartnertaggingenabledrelayprovider: false,
+	__relay_internal__pv__composerv2enabledrelayprovider: false,
+	__relay_internal__pv__xclientsfeaturestweetliveeventpostcontextliveeventpostcontextenabledrelayprovider: false,
+	__relay_internal__pv__xclientsfeaturestweetsportspostcontextenabledrelayprovider: false,
+	__relay_internal__pv__timelineuserbioautotranslationrelayprovider: false
+};
 function isGraphqlTimeline(input) {
-	const url = new URL(input);
-	const operation = /^\/i\/api\/graphql\/[^/]+\/([\w]+)\/?$/.exec(url.pathname)?.[1];
-	return xHosts.has(url.hostname) && !!operation && watchedOperations.has(operation);
+	const parsed = parseGraphqlOperation(input);
+	return Boolean(parsed && watchedOperation.test(parsed.operation));
 }
 function object(value) {
 	if (typeof value === "object" && value !== null && !Array.isArray(value)) return value;
 }
+function extractProvidedVariables(raw) {
+	const obj = object(raw);
+	if (!obj) return {};
+	const result = {};
+	for (const [key, value] of Object.entries(obj)) if (key.startsWith(relayProvidedVariablePrefix)) result[key] = value;
+	return result;
+}
+async function fetchTweetResult(tweetId, signal, options) {
+	const token = csrfToken();
+	if (!token) return void 0;
+	const queryId = options?.queryId ?? defaultTweetResultQueryId;
+	const variables = {
+		...defaultProvidedVariables,
+		...extractProvidedVariables(options?.providedVariables),
+		restId: tweetId,
+		withFocalTweet: false
+	};
+	const response = await fetch(`${apiOrigin}/graphql/${queryId}/TweetResultByRestId?variables=${encodeURIComponent(JSON.stringify(variables))}`, {
+		credentials: "include",
+		signal,
+		headers: xApiHeaders(token)
+	});
+	if (!response.ok) return void 0;
+	return response.json();
+}
 function parse(node) {
-	const legacy = object(node.legacy);
 	const id = node.rest_id;
-	if (typeof id !== "string" || !/^\d+$/.test(id) || !legacy) return;
-	const favoriteCount = legacy.favorite_count;
-	const favorited = legacy.favorited;
-	const media = object(legacy.extended_entities)?.media;
-	if (node.__typename !== "Tweet" && typeof favoriteCount !== "number" && typeof favorited !== "boolean" && !Array.isArray(media) && typeof legacy.full_text !== "string") return;
+	if (typeof id !== "string" || !/^\d+$/.test(id)) return;
+	const counts = object(node.counts);
+	const perspective = object(node.perspective);
+	const legacy = object(node.legacy);
+	const details = object(node.details);
+	const media = Array.isArray(node.media_entities2) ? node.media_entities2 : void 0;
+	const favoriteCount = counts?.favorite_count;
+	const favorited = perspective?.favorited;
+	if (node.__typename !== "Tweet" && typeof favoriteCount !== "number" && typeof favorited !== "boolean" && !media && typeof details?.full_text !== "string") return;
 	const tweet = { id };
 	if (typeof favoriteCount === "number") tweet.favoriteCount = favoriteCount;
 	if (typeof favorited === "boolean") tweet.favorited = favorited;
-	if (typeof legacy.possibly_sensitive === "boolean") tweet.possiblySensitive = legacy.possibly_sensitive;
-	if (Array.isArray(media)) tweet.photos = media.flatMap((entity) => {
-		const item = object(entity);
-		if (item?.type !== "photo" || typeof item.media_url_https !== "string") return [];
-		const photo = readPhoto(item.media_url_https, typeof item.ext_alt_text === "string" ? item.ext_alt_text : "");
-		if (!photo) return [];
-		const originalInfo = object(item.original_info);
-		const sensitiveWarning = extractSensitiveMediaWarning(item);
-		const sized = withDimensions(photo, typeof originalInfo?.width === "number" ? originalInfo.width : void 0, typeof originalInfo?.height === "number" ? originalInfo.height : void 0);
-		return [sensitiveWarning ? {
-			...sized,
-			sensitiveWarning
-		} : sized];
-	});
+	if (typeof legacy?.possibly_sensitive === "boolean") tweet.possiblySensitive = legacy.possibly_sensitive;
+	else if (media && hasSensitiveMediaFlag(media)) tweet.possiblySensitive = true;
+	if (media) tweet.photos = parseMediaPhotos(media);
 	return tweet;
 }
 function createTweetIndex(capacity = 1e3) {
@@ -6467,8 +6787,36 @@ function createTweetIndex(capacity = 1e3) {
 }
 function captureTweets(page) {
 	const index = createTweetIndex();
-	interceptNetwork(page, isGraphqlTimeline, index.add);
-	return index;
+	let tweetResultQueryId = defaultTweetResultQueryId;
+	const observedProvidedVariables = {};
+	const observeRequestUrl = (input) => {
+		const parsed = parseGraphqlOperation(input);
+		if (!parsed) return;
+		if (parsed.operation === "TweetResultByRestId") tweetResultQueryId = parsed.queryId;
+		const rawVariables = parsed.url.searchParams.get("variables");
+		if (!rawVariables) return;
+		try {
+			Object.assign(observedProvidedVariables, extractProvidedVariables(JSON.parse(rawVariables)));
+		} catch {}
+	};
+	interceptNetwork(page, isGraphqlTimeline, (payload, url) => {
+		observeRequestUrl(url);
+		index.add(payload);
+	});
+	return {
+		...index,
+		async fetchTweet(id, signal, providedVariables) {
+			const payload = await fetchTweetResult(id, signal, {
+				queryId: tweetResultQueryId,
+				providedVariables: {
+					...observedProvidedVariables,
+					...providedVariables
+				}
+			});
+			if (payload !== void 0) index.add(payload);
+			return index.get(id);
+		}
+	};
 }
 
 // src/index.ts
@@ -6491,7 +6839,7 @@ function item(photo, status, possiblySensitive) {
 		resolveDirectory: status ? () => {
 			const active = getActiveSettings();
 			const level = photoSensitivity(photo, {
-				possiblySensitive,
+				possiblySensitive: possiblySensitive ?? tweets?.get(status)?.possiblySensitive,
 				includePossiblySensitive: active.includePossiblySensitiveDownloads
 			});
 			return resolveSensitiveDownloadDirectory(active, level);
@@ -6541,9 +6889,18 @@ const preview = {
 			context: { target }
 		} : null;
 	},
-	async loadMeta(target, id) {
+	async loadMeta(target, id, signal) {
 		if (!(target instanceof HTMLAnchorElement)) return null;
-		const { count, favorited } = readLikeState(target, id);
+		let { count, favorited } = readLikeState(target, id);
+		if (tweets && (count === void 0 || favorited === void 0)) {
+			if (csrfToken()) {
+				try {
+					await tweets.fetchTweet(id, signal, readRelayProvidedVariables(target));
+				} catch {}
+				if (signal.aborted) return null;
+				({count, favorited} = readLikeState(target, id));
+			} else if (count !== void 0 && favorited === void 0) favorited = false;
+		}
 		const captured = tweets?.get(id);
 		const photos = mergePhotoWarnings(captured?.photos, readPostPhotos(target, id));
 		const possiblySensitive = readPostTweet(target, id)?.possibly_sensitive ?? captured?.possiblySensitive;
@@ -6591,7 +6948,7 @@ function hideLikedTiles() {
 		if (!post) continue;
 		const { favorited } = readLikeState(anchor, post.status);
 		if (favorited !== true) continue;
-		const tile = anchor.closest("article") ?? anchor;
+		const tile = anchor.closest("[role=\"listitem\"]") ?? anchor;
 		tile.hidden = true;
 		tile.style.setProperty("display", "none", "important");
 		tile.dataset.previewerHidden = post.status;

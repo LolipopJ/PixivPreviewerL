@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [2026.1231.0] - 2026-12-31
+
 ### 修复
 
 - 适配 X 新版 `x-web` 前端，更新 DOM 绑定、Relay 状态读取、`api.x.com` GraphQL 拦截与解析、点赞按钮及变更接口、`xds-dock` 浮动窗口定位以及 `/media` 网格（`[role="listitem"]`）过滤，并在 `/media`（`UserPhotoTimeline`）缺少本人点赞状态和 `possibly_sensitive` 时按需请求 `TweetResultByRestId` 补齐。
@@ -98,7 +100,8 @@
 - 当 X 原生点赞状态相较于从预览点赞/取消点赞前观测到的状态发生变化时（包括无新时间线响应时的变化），优先采纳原生状态。
 - 下载与重试时沿用预览所使用的同一组原图 URL 候选列表，保留成功 URL 的文件名，并在候选返回非图片响应体时继续尝试下一个候选。
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1214.0...master
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1231.0...master
+[2026.1231.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1214.0...v2026.1231.0
 [2026.1214.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1211.0...v2026.1214.0
 [2026.1211.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1209.0...v2026.1211.0
 [2026.1209.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1207.0...v2026.1209.0

@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [2026.1231.0] - 2026-12-31
+
 ### 新增
 
 - 为 `createPreviewEngine` 的竖长图预览新增边界惯性过滤翻页：滚动到顶部或底部时先吸收残留惯性（通过手势停顿或衰减后重新加速识别新手势），再次滑动即刻切换上一张或下一张，并在切页后继续过滤残留惯性。
@@ -89,7 +91,8 @@
 
 - 提供跨 Pixiv、X 与微博共用的 Shadow DOM 宿主、浮动 Dock、悬浮预览引擎（支持单手模式、顶部进度条、尺寸预占位、失败重试与自定义媒体操作）、跨标签页下载管理器（5 并发、缩略图、取消与重试）、设置存储与面板、8 语种本地化、按需隐藏已收藏过滤器以及网络/浏览器工具函数。
 
-[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1214.0...master
+[unreleased]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1231.0...master
+[2026.1231.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1214.0...v2026.1231.0
 [2026.1214.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1211.0...v2026.1214.0
 [2026.1211.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1209.0...v2026.1211.0
 [2026.1209.0]: https://github.com/LolipopJ/PixivPreviewerL/compare/v2026.1207.0...v2026.1209.0
