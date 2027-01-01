@@ -20,6 +20,7 @@ import {
   getFavoriteBadgeColor,
   isLongImage,
   LONG_IMAGE_GESTURE_GAP_MS,
+  renderLoopingVideo,
 } from "../src/preview/index.ts";
 
 function createPreviewEnv() {
@@ -3330,4 +3331,197 @@ test("long image preview turns on next gesture after edge inertia and remembers 
     Date.now = originalNow;
     restore();
   }
+});
+
+test("per-page badges, generated download progress, and custom media click-to-turn work together", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const thumb = new FakeElement("img");
+    thumb.naturalWidth = 400;
+    thumb.naturalHeight = 300;
+    let progressCallback;
+    let renderedPage;
+    let disposeCount = 0;
+
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (el) => (el === thumb ? thumb : null),
+        getTargetId: () => "mixed-1",
+        resolveGallery: () => ({
+          id: "mixed-1",
+          customMediaPaging: true,
+          items: [
+            {
+              originalUrl: "https://video.twimg.com/tweet_video/clip.mp4",
+              previewUrl: "https://pbs.twimg.com/tweet_video_thumb/clip.jpg",
+              badges: [{ text: "GIF", background: "rgb(14, 116, 144)" }],
+              width: 400,
+              height: 300,
+            },
+            {
+              originalUrl: "https://pbs.twimg.com/media/still.jpg?name=orig",
+              width: 500,
+              height: 400,
+              loadImage: async () =>
+                Object.assign(new FakeElement("img"), {
+                  naturalWidth: 500,
+                  naturalHeight: 400,
+                }),
+            },
+          ],
+        }),
+        renderCustomMedia({ pageIndex, container, onReady }) {
+          renderedPage = pageIndex;
+          if (pageIndex !== 0) return false;
+          const video = new FakeElement("video");
+          container.replaceChildren(video);
+          onReady(400, 300);
+          return () => {
+            disposeCount += 1;
+          };
+        },
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          holdDelay: 450,
+          overlayDelay: 150,
+          downloadNoticeMs: 1500,
+          showFavoriteCount: false,
+        }),
+        subscribeSettings: () => () => {},
+        download(_input, onProgress) {
+          progressCallback = onProgress;
+          return new Promise(() => {});
+        },
+      }
+    );
+
+    const move = Object.assign(new Event("pointermove"), {
+      pointerType: "mouse",
+      clientX: 100,
+      clientY: 100,
+      ctrlKey: false,
+      metaKey: false,
+    });
+    Object.defineProperty(move, "target", { value: thumb });
+    doc.dispatchEvent(move);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    const panel = host.root.children[0];
+    const custom = panel.children[1];
+    const header = panel.children[3];
+    const meta = header.children[0];
+    const downloadButton = header.children[3];
+
+    assert.equal(renderedPage, 0);
+    assert.deepEqual(
+      meta.children.map((badge) => badge.textContent),
+      ["GIF"]
+    );
+
+    // Generated download progress drives main button background-size
+    downloadButton.dispatchEvent(new Event("click"));
+    assert.equal(typeof progressCallback, "function");
+    progressCallback({
+      status: "downloading",
+      progress: 63,
+      loaded: 0,
+      total: null,
+    });
+    assert.equal(
+      downloadButton.style.getPropertyValue("background-size"),
+      "63% 100%"
+    );
+
+    // Clicking the custom media element turns to page 2 and clears GIF badge
+    const click = new Event("click");
+    Object.defineProperty(click, "target", { value: custom.firstElementChild });
+    custom.dispatchEvent(click);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    assert.equal(renderedPage, 1);
+    assert.equal(disposeCount, 1);
+    assert.equal(meta.children.length, 0);
+  } finally {
+    restore();
+  }
+});
+
+test("renderLoopingVideo fires onError once for post-playback errors and ignores errors after dispose", async () => {
+  const listeners = new Map();
+  let errorCount = 0;
+  let readyCount = 0;
+  const video = {
+    muted: false,
+    loop: false,
+    playsInline: false,
+    preload: "",
+    draggable: true,
+    disablePictureInPicture: false,
+    src: "",
+    videoWidth: 320,
+    videoHeight: 240,
+    readyState: 4,
+    parentElement: null,
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    load() {},
+    play() {
+      return Promise.resolve();
+    },
+    pause() {},
+    removeAttribute(name) {
+      if (name === "src") this.src = "";
+    },
+    remove() {
+      this.parentElement = null;
+    },
+  };
+  const container = {
+    ownerDocument: {
+      createElement: () => video,
+      defaultView: {
+        setTimeout: globalThis.setTimeout.bind(globalThis),
+        clearTimeout: globalThis.clearTimeout.bind(globalThis),
+      },
+    },
+    append(node) {
+      node.parentElement = this;
+    },
+  };
+
+  const controller = new AbortController();
+  const dispose = renderLoopingVideo(
+    container,
+    "https://video.twimg.com/tweet_video/test.mp4",
+    controller.signal,
+    () => {
+      readyCount += 1;
+    },
+    () => {
+      errorCount += 1;
+    }
+  );
+  for (const fn of listeners.get("canplaythrough") ?? []) fn();
+  await Promise.resolve();
+  assert.equal(readyCount, 1);
+  assert.equal(errorCount, 0);
+
+  for (const fn of listeners.get("error") ?? []) fn();
+  for (const fn of listeners.get("error") ?? []) fn();
+  assert.equal(errorCount, 1);
+
+  assert.equal(typeof dispose, "function");
+  dispose();
+  for (const fn of listeners.get("error") ?? []) fn();
+  assert.equal(errorCount, 1);
 });

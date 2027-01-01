@@ -89,7 +89,7 @@ function isQuotedArticle(article: Element) {
   return false;
 }
 
-function extractStatusHref(rawHref: string | null) {
+export function extractStatusHref(rawHref: string | null) {
   if (!rawHref) return;
   let url: URL;
   try {
@@ -103,17 +103,19 @@ function extractStatusHref(rawHref: string | null) {
   return { id: match[1], isMedia: mediaStatusPath.test(url.pathname) };
 }
 
-function resolveArticleTweetId(article: Element) {
-  const wrapper = article.parentElement;
-  if (wrapper?.getAttribute("role") === "article") {
-    const parsed = extractStatusHref(wrapper.getAttribute("data-href"));
-    if (parsed && !parsed.isMedia) return parsed.id;
+export function resolveArticleTweetId(article: Element) {
+  if (article.tagName === "ARTICLE") {
+    const wrapper = article.parentElement;
+    if (wrapper?.getAttribute("role") === "article") {
+      const parsed = extractStatusHref(wrapper.getAttribute("data-href"));
+      if (parsed && !parsed.isMedia) return parsed.id;
+    }
   }
   const permalinkIds = new Set<string>();
   const nonMediaIds = new Set<string>();
   for (const anchor of article.querySelectorAll('a[href*="/status/"]')) {
-    if (anchor.closest("article") !== article) continue;
     if (isInsideQuotedContainer(anchor, article)) continue;
+    if (anchor.closest("[data-press-control]")) continue;
     const parsed = extractStatusHref(anchor.getAttribute("href"));
     if (!parsed) continue;
     const idAttr = anchor.getAttribute("id") ?? "";

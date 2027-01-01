@@ -13,4 +13,10 @@ export default {
   badgeNsfw: "成人",
   badgeSensitive: "敏感",
   badgePotential: "疑似敏感",
+  badgeGif: "GIF",
+  gifDownloadFormat: "GIF 下载格式",
+  gifDownloadFormatDesc:
+    "选择将 X GIF 转换为动态 .gif 文件，或直接保存原始 .mp4 文件。",
+  gifDownloadFormatGif: "GIF（动图）",
+  gifDownloadFormatMp4: "MP4（原始文件）",
 } satisfies Messages;

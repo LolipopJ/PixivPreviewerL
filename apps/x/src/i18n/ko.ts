@@ -14,4 +14,10 @@ export default {
   badgeNsfw: "성인",
   badgeSensitive: "민감",
   badgePotential: "민감 추정",
+  badgeGif: "GIF",
+  gifDownloadFormat: "GIF 다운로드 형식",
+  gifDownloadFormatDesc:
+    "X GIF를 애니메이션 .gif 파일로 변환하여 저장할지, 원본 .mp4 파일로 저장할지 선택합니다.",
+  gifDownloadFormatGif: "GIF (애니메이션)",
+  gifDownloadFormatMp4: "MP4 (원본)",
 } satisfies Messages;

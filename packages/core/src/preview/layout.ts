@@ -37,9 +37,20 @@ export function readTargetImageSize(target: Element) {
       : typeof target.querySelector === "function"
         ? target.querySelector("img")
         : null;
-  if (!image) return;
-  const width = (image as HTMLImageElement).naturalWidth;
-  const height = (image as HTMLImageElement).naturalHeight;
+  if (image) {
+    const width = (image as HTMLImageElement).naturalWidth;
+    const height = (image as HTMLImageElement).naturalHeight;
+    if (width > 0 && height > 0) return { width, height };
+  }
+  const video =
+    target.tagName === "VIDEO"
+      ? target
+      : typeof target.querySelector === "function"
+        ? target.querySelector("video")
+        : null;
+  if (!video) return;
+  const width = (video as HTMLVideoElement).videoWidth;
+  const height = (video as HTMLVideoElement).videoHeight;
   return width > 0 && height > 0 ? { width, height } : undefined;
 }
 

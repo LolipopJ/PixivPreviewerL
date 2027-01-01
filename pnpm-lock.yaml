@@ -78,6 +78,10 @@ importers:
       '@previewer/core':
         specifier: workspace:*
         version: link:../../packages/core
+    devDependencies:
+      '@bbrc-studios/gifenc':
+        specifier: 1.0.3
+        version: 1.0.3
 
   packages/core: {}
 

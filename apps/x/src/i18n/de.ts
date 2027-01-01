@@ -15,4 +15,10 @@ export default {
   badgeNsfw: "NSFW",
   badgeSensitive: "SENSIBEL",
   badgePotential: "POTENZIELL",
+  badgeGif: "GIF",
+  gifDownloadFormat: "GIF-Downloadformat",
+  gifDownloadFormatDesc:
+    "Wählen Sie, ob X-GIFs in animierte .gif-Dateien konvertiert oder als originale .mp4-Datei gespeichert werden.",
+  gifDownloadFormatGif: "GIF (animiert)",
+  gifDownloadFormatMp4: "MP4 (Original)",
 } satisfies Messages;

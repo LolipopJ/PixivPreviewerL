@@ -68,6 +68,9 @@ class FakeElement {
     return selector.split(",").some((raw) => {
       const part = raw.trim();
       if (part === "article") return this.tagName === "ARTICLE";
+      if (part === "[data-press-control]") {
+        return this.attrs.has("data-press-control");
+      }
       if (part === 'a[href*="/status/"]') {
         return (
           this.tagName === "A" &&
@@ -378,6 +381,25 @@ test("resolveNativeLikeButton detects state conflict without hiding the mismatch
     status: "ready",
     button,
     favorited: true,
+  });
+});
+
+test("resolveNativeLikeButton ignores attribution links inside [data-press-control]", () => {
+  const { article, photoAnchor, button } = createTweetArticle({
+    tweetId: "300",
+    pressed: "false",
+    focal: true,
+  });
+  const press = article.append(
+    new FakeElement("div", { "data-press-control": "" })
+  );
+  press.append(
+    new FakeElement("a", { href: "/nanajiang8888/status/2137784678798995625" })
+  );
+  assert.deepEqual(resolveNativeLikeButton(photoAnchor, "300", false), {
+    status: "ready",
+    button,
+    favorited: false,
   });
 });
 

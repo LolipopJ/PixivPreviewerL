@@ -45,6 +45,7 @@ import {
   LONG_IMAGE_REACCEL_MIN_DELTA,
   LONG_IMAGE_REACCEL_RATIO,
 } from "#preview-long-image-scroll";
+import { renderLoopingVideo } from "#preview-loop-video";
 import { previewStyle } from "#preview-styles";
 
 export {
@@ -65,6 +66,7 @@ export {
   LONG_IMAGE_REACCEL_MIN_DELTA,
   LONG_IMAGE_REACCEL_RATIO,
   MIN_LONG_IMAGE_ASPECT_RATIO,
+  renderLoopingVideo,
 };
 
 type NumericOverride = {
@@ -222,6 +224,8 @@ export interface PreviewGalleryItem {
   /** Known source dimensions, used to size the window before the first image loads. */
   width?: number;
   height?: number;
+  /** Per-page header badges shown alongside gallery-level metadata badges. */
+  badges?: PreviewMeta["badges"];
   loadImage?: (signal: AbortSignal) => Promise<HTMLImageElement | undefined>;
 }
 
@@ -863,10 +867,13 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       meta.append(badge);
       return badge;
     }
-    const beforeBadges = (data?.badges ?? []).filter(
+    const itemBadges =
+      session?.gallery.items[session.requestedIndex]?.badges ?? [];
+    const combinedBadges = [...(data?.badges ?? []), ...itemBadges];
+    const beforeBadges = combinedBadges.filter(
       (badge) => badge.position !== "after"
     );
-    const afterBadges = (data?.badges ?? []).filter(
+    const afterBadges = combinedBadges.filter(
       (badge) => badge.position === "after"
     );
     for (const badge of beforeBadges) add(i18n.t(badge.text), badge.background);
@@ -1106,7 +1113,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     const item = gallery.items[requestedIndex];
     const signal = (page = new AbortController()).signal;
     const hasImage = Boolean(displayed);
-    updateMediaControls();
+    updateMeta();
 
     if (!hasImage) showLoading(false);
     if (!item) {
@@ -1391,14 +1398,20 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         (record) => {
           if (signal.aborted || record.status !== "downloading") return;
           const percent =
-            typeof record.total === "number" &&
-            Number.isFinite(record.total) &&
-            record.total > 0
-              ? Math.min(
-                  100,
-                  Math.max(0, Math.round((record.loaded / record.total) * 100))
-                )
-              : 0;
+            typeof record.progress === "number" &&
+            Number.isFinite(record.progress)
+              ? Math.min(100, Math.max(0, Math.round(record.progress)))
+              : typeof record.total === "number" &&
+                  Number.isFinite(record.total) &&
+                  record.total > 0
+                ? Math.min(
+                    100,
+                    Math.max(
+                      0,
+                      Math.round((record.loaded / record.total) * 100)
+                    )
+                  )
+                : 0;
           download.style.setProperty("background-size", percent + "% 100%");
         },
         current.signal,
@@ -1441,7 +1454,14 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     { passive: true }
   );
   custom.addEventListener("click", (event) => {
-    if (fullscreen && event.target === custom) dismiss();
+    if (
+      event.target === custom.firstElementChild &&
+      session?.gallery.customMediaPaging
+    ) {
+      turn(1);
+    } else if (fullscreen && event.target === custom) {
+      dismiss();
+    }
   });
   panel.addEventListener("click", (event) => {
     if (fullscreen && event.target === panel) dismiss();

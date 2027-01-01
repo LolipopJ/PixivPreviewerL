@@ -14,4 +14,10 @@ export default {
   badgeNsfw: "成人向け",
   badgeSensitive: "センシティブ",
   badgePotential: "要注意",
+  badgeGif: "GIF",
+  gifDownloadFormat: "GIF の保存形式",
+  gifDownloadFormatDesc:
+    "X の GIF をアニメーション .gif に変換して保存するか、元の .mp4 ファイルのまま保存するかを選びます。",
+  gifDownloadFormatGif: "GIF（アニメーション）",
+  gifDownloadFormatMp4: "MP4（オリジナル）",
 } satisfies Messages;

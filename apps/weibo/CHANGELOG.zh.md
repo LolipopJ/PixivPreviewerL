@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 变更
+
+- Live 图预览复用 `@previewer/core/preview` 中的共用 `renderLoopingVideo`，补齐起播后发生错误时回退至静态封面的处理。
+
 ## [2026.1214.0] - 2026-12-14
 
 ### 新增

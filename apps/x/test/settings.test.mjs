@@ -46,6 +46,7 @@ describe("x settings schema", () => {
   test("defaults possibly_sensitive posts to the sensitive folder", () => {
     const { xSettingsSchema } = settingsMod;
     assert.equal(xSettingsSchema.defaults.separateSensitiveDownloads, false);
+    assert.equal(xSettingsSchema.defaults.gifDownloadFormat, "gif");
     assert.equal(
       xSettingsSchema.defaults.includePossiblySensitiveDownloads,
       true

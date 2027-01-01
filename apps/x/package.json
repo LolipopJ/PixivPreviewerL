@@ -21,9 +21,15 @@
   },
   "imports": {
     "#api": "./src/api.ts",
+    "#gif-download": "./src/gif-download.ts",
+    "#likes": "./src/likes.ts",
+    "#mp4": "./src/mp4.ts",
     "#photos": "./src/photos.ts"
   },
   "dependencies": {
     "@previewer/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@bbrc-studios/gifenc": "1.0.3"
   }
 }

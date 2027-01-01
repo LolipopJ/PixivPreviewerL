@@ -13,6 +13,7 @@ import {
 } from "../src/downloads/store.ts";
 import {
   isImageBlob,
+  isMediaBlob,
   isUnavailableTampermonkeySave,
   isUserCancelledSave,
   saveDownloadBlob,
@@ -1197,4 +1198,44 @@ test("batch retry coalesces full store refreshes and history trims", async () =>
   }
   assert.deepEqual(await Promise.all(retries), Array(20).fill("completed"));
   unsubscribe();
+});
+
+test("isMediaBlob accepts video blobs and rejects HTML error responses", () => {
+  assert.equal(isMediaBlob(new Blob(["mp4"], { type: "video/mp4" })), true);
+  assert.equal(isMediaBlob(new Blob(["png"], { type: "image/png" })), true);
+  assert.equal(isMediaBlob(new Blob([], { type: "video/mp4" })), false);
+  assert.equal(
+    isMediaBlob(new Blob(["<html/>"], { type: "text/html" })),
+    false
+  );
+});
+
+test("startGenerated forwards record updates to optional onRecord callback", async () => {
+  arrange();
+  const manager = createDownloadManager({
+    namespace: "generated-record-callback",
+    progressPersistMs: () => 0,
+  });
+  const updates = [];
+  const result = manager.startGenerated(
+    {
+      filename: "clip.gif",
+      createBlob: async (report) => {
+        report(35);
+        report(80);
+        return new Blob(["gif"], { type: "image/gif" });
+      },
+    },
+    undefined,
+    (record) =>
+      updates.push({ status: record.status, progress: record.progress })
+  );
+  assert.equal(await result, "completed");
+  assert.ok(
+    updates.some((u) => u.status === "downloading" && u.progress === 35)
+  );
+  assert.ok(
+    updates.some((u) => u.status === "downloading" && u.progress === 80)
+  );
+  assert.equal(updates.at(-1)?.status, "completed");
 });

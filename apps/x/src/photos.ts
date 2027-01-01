@@ -1,9 +1,20 @@
 import type { SensitivityLevel } from "@previewer/core/downloads";
 
-const photoLinkSelector = 'a[href*="/status/"][href*="/photo/"]';
+import { extractStatusHref, resolveArticleTweetId } from "#likes";
+
+const mediaLinkSelector =
+  'a[href*="/status/"][href*="/photo/"], a[href*="/status/"][href*="/video/"]';
 const photoPath = /^\/(?:\w+|i\/web)\/status\/(\d+)\/photo\/([1-9]\d*)\/?$/;
+const videoPath = /^\/(?:\w+|i\/web)\/status\/(\d+)\/video\/([1-9]\d*)\/?$/;
+const statusPagePath = /^\/(?:\w+|i\/web)\/status\/(\d+)(?:\/|$)/;
 const mediaPrefix = "https://pbs.twimg.com/media/";
 const mediaPath = /^\/media\/([\w-]+)(?:\.([a-z]+))?(?::[\w-]+)?$/i;
+const gifThumbPrefix = "https://pbs.twimg.com/tweet_video_thumb/";
+const gifThumbPath =
+  /^\/tweet_video_thumb\/([\w-]+)(?:\.([a-z]+))?(?::[\w-]+)?$/i;
+const gifVideoPrefix = "https://video.twimg.com/tweet_video/";
+const gifVideoPath = /^\/tweet_video\/([\w-]+)\.mp4$/i;
+const quotedFrameSelector = '[data-slot="embedded-tweet-frame"]';
 
 export interface Original {
   url: string;
@@ -22,6 +33,8 @@ export interface Photo {
   alt: string;
   width?: number;
   height?: number;
+  animatedUrl?: string;
+  posterUrl?: string;
   sensitiveWarning?: SensitiveMediaWarning;
 }
 
@@ -118,11 +131,23 @@ export function mergePhotoWarnings(
   const byAsset = new Map(secondary.map((photo) => [photo.asset, photo]));
   return primary.map((photo) => {
     const extra = byAsset.get(photo.asset);
+    if (!extra) return photo;
     const warning = mergeWarnings(
       photo.sensitiveWarning,
-      extra?.sensitiveWarning
+      extra.sensitiveWarning
     );
-    return warning ? { ...photo, sensitiveWarning: warning } : photo;
+    const animatedUrl = photo.animatedUrl ?? extra.animatedUrl;
+    const posterUrl = photo.posterUrl ?? extra.posterUrl;
+    const width = photo.width ?? extra.width;
+    const height = photo.height ?? extra.height;
+    return {
+      ...photo,
+      ...(width !== undefined ? { width } : {}),
+      ...(height !== undefined ? { height } : {}),
+      ...(animatedUrl ? { animatedUrl } : {}),
+      ...(posterUrl ? { posterUrl } : {}),
+      ...(warning ? { sensitiveWarning: warning } : {}),
+    };
   });
 }
 
@@ -216,13 +241,11 @@ function asRelayEnvironment(value: unknown): RelayEnvironment | undefined {
   return undefined;
 }
 
-function findRelayEnvironment(
-  anchor: HTMLAnchorElement
-): RelayEnvironment | undefined {
-  const key = Object.keys(anchor).find((name) =>
+function findRelayEnvironment(target: Element): RelayEnvironment | undefined {
+  const key = Object.keys(target).find((name) =>
     name.startsWith("__reactFiber$")
   );
-  const fibers = anchor as unknown as Record<string, Fiber | undefined>;
+  const fibers = target as unknown as Record<string, Fiber | undefined>;
   for (let fiber = key ? fibers[key] : undefined; fiber; fiber = fiber.return) {
     for (let dep = fiber.dependencies?.firstContext; dep; dep = dep.next) {
       const env =
@@ -239,12 +262,12 @@ function findRelayEnvironment(
 }
 
 export function readRelayProvidedVariables(
-  anchor: HTMLAnchorElement
+  target: Element
 ): Record<string, unknown> | undefined {
-  const key = Object.keys(anchor).find((name) =>
+  const key = Object.keys(target).find((name) =>
     name.startsWith("__reactFiber$")
   );
-  const fibers = anchor as unknown as Record<string, Fiber | undefined>;
+  const fibers = target as unknown as Record<string, Fiber | undefined>;
   for (let fiber = key ? fibers[key] : undefined; fiber; fiber = fiber.return) {
     const props = fiber.memoizedProps;
     if (!props) continue;
@@ -266,6 +289,67 @@ export function readRelayProvidedVariables(
   return undefined;
 }
 
+export function gifVideoUrl(asset: string) {
+  return `${gifVideoPrefix}${asset}.mp4`;
+}
+
+export function videoAssetFromUrl(url: string | undefined): string | undefined {
+  if (!url?.startsWith(gifVideoPrefix)) return undefined;
+  try {
+    const parsed = new URL(url);
+    return gifVideoPath.exec(parsed.pathname)?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
+export function gifPosterUrl(
+  asset: string,
+  source?: string,
+  name = "large"
+): string {
+  if (source) {
+    const swapped = mediaImage(source, name);
+    if (swapped) return swapped;
+  }
+  return `${gifThumbPrefix}${asset}.jpg?name=${name}`;
+}
+
+function readGifThumb(
+  source: string | undefined
+): { asset: string; url: string } | undefined {
+  if (!source?.startsWith(gifThumbPrefix)) return undefined;
+  try {
+    const url = new URL(source);
+    const match = gifThumbPath.exec(url.pathname);
+    if (match) return { asset: match[1], url: url.href };
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function pickGifVariantUrl(videoInfo: Record<string, unknown> | undefined) {
+  const variants = videoInfo?.variants;
+  if (!Array.isArray(variants)) return undefined;
+  for (const raw of variants) {
+    const variant = asObject(raw);
+    const url = typeof variant?.url === "string" ? variant.url : undefined;
+    const contentType =
+      typeof variant?.content_type === "string"
+        ? variant.content_type
+        : undefined;
+    if (
+      url &&
+      (!contentType || contentType === "video/mp4") &&
+      videoAssetFromUrl(url)
+    ) {
+      return url;
+    }
+  }
+  return undefined;
+}
+
 export function hasSensitiveMediaFlag(media: readonly unknown[]): boolean {
   return media.some((entry) => asObject(entry)?.possibly_sensitive === true);
 }
@@ -273,35 +357,194 @@ export function hasSensitiveMediaFlag(media: readonly unknown[]): boolean {
 export function parseMediaPhotos(media: readonly unknown[]): Photo[] {
   return media.flatMap((entry) => {
     const item = asObject(entry);
-    if (item?.type !== "photo" || typeof item.media_url_https !== "string") {
-      return [];
-    }
-    const photo = readPhoto(
-      item.media_url_https,
-      typeof item.ext_alt_text === "string" ? item.ext_alt_text : ""
-    );
-    if (!photo) return [];
+    if (!item) return [];
+    const mediaUrl =
+      typeof item.media_url_https === "string"
+        ? item.media_url_https
+        : undefined;
+    const alt = typeof item.ext_alt_text === "string" ? item.ext_alt_text : "";
     const originalInfo = asObject(item.original_info);
     const sensitiveWarning = extractSensitiveMediaWarning(item);
-    const sized = withDimensions(
-      photo,
-      typeof originalInfo?.width === "number" ? originalInfo.width : undefined,
-      typeof originalInfo?.height === "number" ? originalInfo.height : undefined
-    );
-    return [sensitiveWarning ? { ...sized, sensitiveWarning } : sized];
+    const width =
+      typeof originalInfo?.width === "number" ? originalInfo.width : undefined;
+    const height =
+      typeof originalInfo?.height === "number"
+        ? originalInfo.height
+        : undefined;
+
+    if (item.type === "photo" && mediaUrl) {
+      const photo = readPhoto(mediaUrl, alt);
+      if (!photo) return [];
+      const sized = withDimensions(photo, width, height);
+      return [sensitiveWarning ? { ...sized, sensitiveWarning } : sized];
+    }
+
+    const isGif =
+      item.type === "animated_gif" ||
+      (mediaUrl !== undefined && mediaUrl.startsWith(gifThumbPrefix));
+    if (isGif) {
+      const variantUrl = pickGifVariantUrl(asObject(item.video_info));
+      const thumb = readGifThumb(mediaUrl);
+      const asset = thumb?.asset ?? videoAssetFromUrl(variantUrl);
+      if (!asset) return [];
+      const gif: Photo = {
+        asset,
+        format: "mp4",
+        alt,
+        animatedUrl: variantUrl ?? gifVideoUrl(asset),
+        posterUrl: gifPosterUrl(asset, thumb?.url, "large"),
+      };
+      const sized = withDimensions(gif, width, height);
+      return [sensitiveWarning ? { ...sized, sensitiveWarning } : sized];
+    }
+
+    return [];
   });
 }
 
-export function photoLink(anchor: HTMLAnchorElement) {
+export function mediaLink(anchor: HTMLAnchorElement) {
   if (anchor.origin !== location.origin) return;
-  const match = photoPath.exec(anchor.pathname);
-  if (match) return { status: match[1], page: Number(match[2]) };
+  const photo = photoPath.exec(anchor.pathname);
+  if (photo) {
+    return { status: photo[1], page: Number(photo[2]), kind: "photo" as const };
+  }
+  const video = videoPath.exec(anchor.pathname);
+  if (video) {
+    return { status: video[1], page: Number(video[2]), kind: "video" as const };
+  }
 }
 
-export function findPhotoAnchor(target: EventTarget | null) {
-  if (!(target instanceof Element)) return;
-  const anchor = target.closest<HTMLAnchorElement>(photoLinkSelector);
-  if (anchor && photoLink(anchor)) return anchor;
+export function readGifFromVideo(video: HTMLVideoElement): Photo | undefined {
+  const src = video.currentSrc || video.src;
+  const asset = videoAssetFromUrl(src);
+  if (!asset) return undefined;
+  const poster = readGifThumb(video.poster);
+  return withDimensions(
+    {
+      asset,
+      format: "mp4",
+      alt: "",
+      animatedUrl: src,
+      posterUrl: gifPosterUrl(asset, poster?.url, "large"),
+    },
+    video.videoWidth || undefined,
+    video.videoHeight || undefined
+  );
+}
+
+export function readGifFromImage(image: HTMLImageElement): Photo | undefined {
+  const thumb =
+    readGifThumb(image.src) ?? readGifThumb(image.currentSrc || undefined);
+  if (!thumb) return undefined;
+  return withDimensions(
+    {
+      asset: thumb.asset,
+      format: "mp4",
+      alt: image.alt ?? "",
+      animatedUrl: gifVideoUrl(thumb.asset),
+      posterUrl: gifPosterUrl(thumb.asset, thumb.url, "large"),
+    },
+    readDimension(image, "width"),
+    readDimension(image, "height")
+  );
+}
+
+export function readGifFromContainer(container: Element): Photo | undefined {
+  for (const video of container.querySelectorAll("video")) {
+    const gif = readGifFromVideo(video);
+    if (gif) return gif;
+  }
+  for (const image of container.querySelectorAll("img")) {
+    const gif = readGifFromImage(image);
+    if (gif) return gif;
+  }
+  return undefined;
+}
+
+function readStatusFromLocation(): string | undefined {
+  if (typeof location === "undefined") return undefined;
+  return statusPagePath.exec(location.pathname)?.[1];
+}
+
+export function resolveTargetStatus(target: Element): string | undefined {
+  if (target instanceof HTMLAnchorElement) {
+    return mediaLink(target)?.status;
+  }
+  const container = resolveTweetContainer(target);
+  if (container) {
+    if (container.matches?.(quotedFrameSelector)) {
+      const fromHref = extractStatusHref(
+        container.getAttribute("data-href")
+      )?.id;
+      if (fromHref) return fromHref;
+    } else if (container.tagName === "ARTICLE") {
+      const parentQuote =
+        container.parentElement?.closest?.(quotedFrameSelector);
+      if (parentQuote && !isInsideDeeperQuote(container, parentQuote)) {
+        const fromQuoteHref = extractStatusHref(
+          parentQuote.getAttribute("data-href")
+        )?.id;
+        if (fromQuoteHref) return fromQuoteHref;
+      }
+    }
+    const fromContainer = resolveArticleTweetId(container);
+    if (fromContainer) return fromContainer;
+  }
+  if (
+    !target.closest?.(quotedFrameSelector) &&
+    !target.closest?.('[role="article"][data-href]')
+  ) {
+    return readStatusFromLocation();
+  }
+  return undefined;
+}
+
+export function findMediaTarget(
+  eventTarget: EventTarget | null,
+  isGifTweet?: (status: string) => boolean
+): Element | undefined {
+  if (!(eventTarget instanceof Element)) return undefined;
+  const anchor = eventTarget.closest<HTMLAnchorElement>("a[href]");
+  if (anchor) {
+    const link = mediaLink(anchor);
+    if (link?.kind === "photo") return anchor;
+    if (link?.kind === "video") {
+      if (
+        readThumbnail(anchor)?.animatedUrl ||
+        isGifTweet?.(link.status) ||
+        readPostPhotos(anchor, link.status).some((photo) => photo.animatedUrl)
+      ) {
+        return anchor;
+      }
+    }
+    return undefined;
+  }
+  if (eventTarget instanceof HTMLVideoElement) {
+    return readGifFromVideo(eventTarget)
+      ? (eventTarget.parentElement ?? eventTarget)
+      : undefined;
+  }
+  const press = eventTarget.closest("[data-press-control]");
+  if (press) {
+    const container = press.parentElement;
+    return container && readGifFromContainer(container) ? container : undefined;
+  }
+  if (
+    eventTarget instanceof HTMLImageElement &&
+    readGifFromImage(eventTarget)
+  ) {
+    return eventTarget.parentElement ?? eventTarget;
+  }
+  return undefined;
+}
+
+export function getMediaTargetId(target: Element): string | null {
+  if (target instanceof HTMLAnchorElement) return target.pathname;
+  if (target instanceof HTMLImageElement)
+    return target.currentSrc || target.src;
+  const gif = readGifFromContainer(target);
+  if (!gif) return null;
+  return `gif:${resolveTargetStatus(target) ?? ""}:${gif.asset}`;
 }
 
 export function readPhoto(
@@ -354,6 +597,11 @@ function readThumbnailFrom(root: ParentNode) {
         readDimension(image, "height")
       );
     }
+    const gif = readGifFromImage(image);
+    if (gif) return gif;
+  }
+  if (root instanceof Element) {
+    return readGifFromContainer(root);
   }
 }
 
@@ -362,17 +610,17 @@ function readThumbnail(anchor: HTMLAnchorElement) {
   if (direct) return direct;
   // Logged-out x-web places the empty overlay <a> beside the image wrapper.
   const parent = anchor.parentElement;
-  if (parent && parent.querySelectorAll(photoLinkSelector).length === 1) {
+  if (parent && parent.querySelectorAll(mediaLinkSelector).length === 1) {
     return readThumbnailFrom(parent);
   }
 }
 
 export function readPostTweet(
-  anchor: HTMLAnchorElement,
+  target: Element,
   status: string
 ): PostTweet | undefined {
   // The media grid renders a cover, while X's Relay store holds the full post.
-  const env = findRelayEnvironment(anchor);
+  const env = findRelayEnvironment(target);
   const source = env?.getStore()?.getSource?.();
   if (typeof source?.get !== "function") return undefined;
   const record = asObject(source.get(btoa("Tweet:" + status)));
@@ -383,6 +631,16 @@ export function readPostTweet(
   const legacy = derefRecord(source, record.legacy);
   const media = derefRecordList(source, record.media_entities2).map((item) => {
     const originalInfo = derefRecord(source, item.original_info);
+    const rawVideoInfo = derefRecord(source, item.video_info);
+    const variants = rawVideoInfo
+      ? derefRecordList(source, rawVideoInfo.variants)
+      : undefined;
+    const videoInfo = rawVideoInfo
+      ? {
+          ...rawVideoInfo,
+          ...(variants?.length ? { variants } : {}),
+        }
+      : undefined;
     const sensitiveWarning = derefRecord(source, item.sensitive_media_warning);
     const extSensitiveWarning = derefRecord(
       source,
@@ -391,6 +649,7 @@ export function readPostTweet(
     return {
       ...item,
       ...(originalInfo ? { original_info: originalInfo } : {}),
+      ...(videoInfo ? { video_info: videoInfo } : {}),
       ...(sensitiveWarning
         ? { sensitive_media_warning: sensitiveWarning }
         : {}),
@@ -425,37 +684,124 @@ export function readPostTweet(
   };
 }
 
-export function readPostPhotos(anchor: HTMLAnchorElement, status: string) {
-  return parseMediaPhotos(readPostTweet(anchor, status)?.media ?? []);
+export function readPostPhotos(target: Element, status: string) {
+  return parseMediaPhotos(readPostTweet(target, status)?.media ?? []);
 }
+
+function resolveTweetContainer(target: Element): Element | undefined {
+  const container = target.closest?.(`${quotedFrameSelector}, article`);
+  return container ?? undefined;
+}
+
+function isInsideDeeperQuote(node: Element, scope: Element) {
+  for (
+    let current = node.parentElement;
+    current && current !== scope;
+    current = current.parentElement
+  ) {
+    if (current.matches?.(quotedFrameSelector) || current.tagName === "ARTICLE")
+      return true;
+  }
+  return false;
+}
+
 export function readGallery(
-  anchor: HTMLAnchorElement,
+  target: Element,
   indexed?: readonly Photo[]
 ): Gallery | undefined {
-  const target = photoLink(anchor);
-  const first = readThumbnail(anchor);
-  if (!target || !first) return;
+  const isAnchor = target instanceof HTMLAnchorElement;
+  const status = resolveTargetStatus(target);
+  const first = isAnchor ? readThumbnail(target) : readGifFromContainer(target);
+  if (!status || !first) return;
 
-  const scope = anchor.closest("article") ?? document;
-  const links = scope.querySelectorAll<HTMLAnchorElement>(
-    `a[href*="/status/${target.status}/photo/"]`
-  );
-  const byPage = new Map([[target.page, first]]);
-  for (const link of links) {
-    const candidate = photoLink(link);
-    if (candidate?.status !== target.status || byPage.has(candidate.page))
-      continue;
-    const photo = readThumbnail(link);
-    if (photo) byPage.set(candidate.page, photo);
+  const anchorLink = isAnchor ? mediaLink(target) : undefined;
+  const scope = resolveTweetContainer(target);
+  const renderedItems: Photo[] = [];
+  const seenAssets = new Set<string>();
+  const anchorPages = new Map<string, number>();
+  let hasInlineMedia = false;
+
+  if (scope) {
+    const mediaNodes = scope.querySelectorAll(
+      `a[href*="/status/${status}/photo/"], a[href*="/status/${status}/video/"], video, img`
+    );
+    for (const node of mediaNodes) {
+      if (isInsideDeeperQuote(node, scope)) continue;
+      if (node instanceof HTMLAnchorElement) {
+        const candidate = mediaLink(node);
+        if (candidate?.status !== status) continue;
+        const photo = readThumbnail(node);
+        if (!photo) continue;
+        if (candidate.kind === "video" && !photo.animatedUrl) continue;
+        if (!seenAssets.has(photo.asset)) {
+          seenAssets.add(photo.asset);
+          renderedItems.push(photo);
+          anchorPages.set(photo.asset, candidate.page);
+        }
+      } else if (node instanceof HTMLVideoElement) {
+        const gif = readGifFromVideo(node);
+        if (gif && !seenAssets.has(gif.asset)) {
+          seenAssets.add(gif.asset);
+          renderedItems.push(gif);
+          hasInlineMedia = true;
+        }
+      } else if (node instanceof HTMLImageElement) {
+        const gif = readGifFromImage(node);
+        if (gif && !seenAssets.has(gif.asset)) {
+          seenAssets.add(gif.asset);
+          renderedItems.push(gif);
+          hasInlineMedia = true;
+        }
+      }
+    }
+    if (!seenAssets.has(first.asset)) {
+      seenAssets.add(first.asset);
+      renderedItems.push(first);
+      if (anchorLink) anchorPages.set(first.asset, anchorLink.page);
+    }
+    if (
+      !hasInlineMedia &&
+      renderedItems.every((photo) => anchorPages.has(photo.asset))
+    ) {
+      renderedItems.sort(
+        (a, b) => anchorPages.get(a.asset)! - anchorPages.get(b.asset)!
+      );
+    }
+  } else {
+    seenAssets.add(first.asset);
+    renderedItems.push(first);
+    if (anchorLink) anchorPages.set(first.asset, anchorLink.page);
+    if (typeof document !== "undefined") {
+      const links = document.querySelectorAll<HTMLAnchorElement>(
+        `a[href*="/status/${status}/photo/"], a[href*="/status/${status}/video/"]`
+      );
+      for (const link of links) {
+        const candidate = mediaLink(link);
+        if (candidate?.status !== status) continue;
+        const photo = readThumbnail(link);
+        if (!photo) continue;
+        if (candidate.kind === "video" && !photo.animatedUrl) continue;
+        if (!seenAssets.has(photo.asset)) {
+          seenAssets.add(photo.asset);
+          renderedItems.push(photo);
+          anchorPages.set(photo.asset, candidate.page);
+        }
+      }
+    }
+    if (renderedItems.every((photo) => anchorPages.has(photo.asset))) {
+      renderedItems.sort(
+        (a, b) => anchorPages.get(a.asset)! - anchorPages.get(b.asset)!
+      );
+    }
   }
 
-  const rendered = new Set(byPage.values());
+  const rendered = new Set(renderedItems);
   const postPhotos =
     indexed &&
     indexed.length >= rendered.size &&
     indexed.some((photo) => photo.asset === first.asset)
       ? indexed
-      : readPostPhotos(anchor, target.status);
+      : readPostPhotos(target, status);
   const start = postPhotos.findIndex((photo) => photo.asset === first.asset);
   if (start !== -1 && postPhotos.length >= rendered.size) {
     const byAsset = new Map(
@@ -469,23 +815,36 @@ export function readGallery(
         photo.width ?? renderedPhoto.width,
         photo.height ?? renderedPhoto.height
       );
-      return photo.sensitiveWarning
-        ? { ...sized, sensitiveWarning: photo.sensitiveWarning }
-        : sized;
+      const animatedUrl = photo.animatedUrl ?? renderedPhoto.animatedUrl;
+      const posterUrl = photo.posterUrl ?? renderedPhoto.posterUrl;
+      const merged: Photo = {
+        ...sized,
+        ...(animatedUrl ? { animatedUrl } : {}),
+        ...(posterUrl ? { posterUrl } : {}),
+        ...(photo.sensitiveWarning
+          ? { sensitiveWarning: photo.sensitiveWarning }
+          : {}),
+      };
+      return merged;
     });
     return { photos, start, rendered };
   }
 
-  const photos = Array.from(byPage)
-    .sort(([a], [b]) => a - b)
-    .map(([, photo]) => photo);
-  return { photos, start: photos.indexOf(first), rendered };
+  const fallbackStart = renderedItems.findIndex(
+    (photo) => photo.asset === first.asset
+  );
+  return {
+    photos: renderedItems,
+    start: fallbackStart >= 0 ? fallbackStart : 0,
+    rendered,
+  };
 }
 
 export function mediaImage(url: string, name: string) {
-  if (!url.startsWith(mediaPrefix)) return;
+  if (!url.startsWith(mediaPrefix) && !url.startsWith(gifThumbPrefix)) return;
   const parsed = new URL(url);
-  if (!mediaPath.test(parsed.pathname)) return;
+  if (!mediaPath.test(parsed.pathname) && !gifThumbPath.test(parsed.pathname))
+    return;
   parsed.searchParams.set("name", name);
   return parsed.href;
 }

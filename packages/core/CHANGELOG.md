@@ -6,6 +6,12 @@ This file records notable changes to `@previewer/core`, the shared foundation us
 
 ## [Unreleased]
 
+### Added
+
+- Support optional per-page `badges` on `PreviewGalleryItem` in `createPreviewEngine`, advance pageable custom media on click when `customMediaPaging` is enabled, drive main preview download button progress from `record.progress` for generated downloads, and detect `<video>` dimensions in `readTargetImageSize`.
+- Add `renderLoopingVideo` to `@previewer/core/preview` so platforms share off-DOM looping video buffering, cleanup, and post-playback error fallback.
+- Add `isMediaBlob` to `@previewer/core/downloads` (used by `createDownloadManager`) to accept `video/*` downloads while still rejecting empty and non-media responses, and add an optional `onRecord` callback to `startGenerated`.
+
 ## [2026.1231.0] - 2026-12-31
 
 ### Added

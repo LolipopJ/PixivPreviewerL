@@ -59,9 +59,14 @@ export default defineConfig({
 // @grant               GM_addValueChangeListener
 // @grant               GM_listValues
 // @grant               GM_deleteValues
+// @grant               GM_getResourceText
 // @grant               GM_xmlhttpRequest
 // @grant               GM_download
 // @connect             pbs.twimg.com
+// @connect             video.twimg.com
+// @resource            gifenc https://cdn.jsdelivr.net/npm/gifenc@${pkg.devDependencies["@bbrc-studios/gifenc"]}/dist/gifenc.min.js
+// @require             data:text/javascript,exports%3Dwindow.__xPreviewerGifenc%3D%7B%7D
+// @require             https://cdn.jsdelivr.net/npm/gifenc@${pkg.devDependencies["@bbrc-studios/gifenc"]}/dist/gifenc.min.js
 // ==/UserScript==
 `,
   },

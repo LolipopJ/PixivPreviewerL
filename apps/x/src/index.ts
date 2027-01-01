@@ -12,13 +12,17 @@ import type {
   PreviewAdapter,
   PreviewGalleryItem,
 } from "@previewer/core/preview";
-import { createPreviewEngine } from "@previewer/core/preview";
+import {
+  createPreviewEngine,
+  renderLoopingVideo,
+} from "@previewer/core/preview";
 import {
   createSettingsStore,
   mountSettingsPanel,
 } from "@previewer/core/settings";
 
 import { csrfToken } from "./api";
+import { createTwitterGif } from "./gif-download";
 import { messages } from "./i18n";
 import {
   clickNativeLikeButton,
@@ -29,18 +33,22 @@ import { mountNativeDock } from "./native-dock";
 import type { Photo } from "./photos";
 import {
   buildSensitiveBadges,
-  findPhotoAnchor,
+  findMediaTarget,
+  getMediaTargetId,
+  gifPosterUrl,
   loadOriginalPhoto,
   mediaImage,
+  mediaLink,
   mergePhotoWarnings,
   originalSources,
-  photoLink,
   photoSensitivity,
   readGallery,
   readPhoto,
   readPostPhotos,
   readPostTweet,
   readRelayProvidedVariables,
+  resolveTargetStatus,
+  videoAssetFromUrl,
   withDimensions,
 } from "./photos";
 import { createBackToTop } from "./scroll-top";
@@ -65,31 +73,47 @@ function item(
   status?: string,
   possiblySensitive?: boolean
 ): PreviewGalleryItem {
+  const recordLink = status
+    ? location.origin + "/i/web/status/" + status
+    : undefined;
+  const resolveDirectory = status
+    ? () => {
+        const active = getActiveSettings();
+        const level = photoSensitivity(photo, {
+          possiblySensitive:
+            possiblySensitive ?? tweets?.get(status)?.possiblySensitive,
+          includePossiblySensitive: active.includePossiblySensitiveDownloads,
+        });
+        return resolveSensitiveDownloadDirectory(active, level);
+      }
+    : undefined;
+
+  if (photo.animatedUrl) {
+    return {
+      originalUrl: photo.animatedUrl,
+      previewUrl: photo.posterUrl,
+      filename: `${photo.asset}.${getActiveSettings().gifDownloadFormat}`,
+      badges: [{ text: "badgeGif", background: "rgb(14, 116, 144)" }],
+      width: photo.width,
+      height: photo.height,
+      recordLink,
+      resolveDirectory,
+    };
+  }
+
   const sources = originalSources(photo);
   return {
     originalUrl: sources[0].url,
     downloadSources: sources,
     width: photo.width,
     height: photo.height,
-    recordLink: status
-      ? location.origin + "/i/web/status/" + status
-      : undefined,
-    resolveDirectory: status
-      ? () => {
-          const active = getActiveSettings();
-          const level = photoSensitivity(photo, {
-            possiblySensitive:
-              possiblySensitive ?? tweets?.get(status)?.possiblySensitive,
-            includePossiblySensitive: active.includePossiblySensitiveDownloads,
-          });
-          return resolveSensitiveDownloadDirectory(active, level);
-        }
-      : undefined,
+    recordLink,
+    resolveDirectory,
     loadImage: (signal) => loadOriginalPhoto(photo, signal),
   };
 }
 
-function readLikeState(target: HTMLAnchorElement, id: string) {
+function readLikeState(target: Element, id: string) {
   const current = readPostTweet(target, id);
   // 原生状态偏离操作前的基线后重新生效，即使随后又变回原样。
   tweets?.syncNative(id, current?.favorited);
@@ -104,25 +128,23 @@ function readLikeState(target: HTMLAnchorElement, id: string) {
 }
 
 interface XPreviewContext {
-  target: HTMLAnchorElement;
+  target: Element;
+  photos: Photo[];
 }
 
-const preview: PreviewAdapter<
-  HTMLAnchorElement | HTMLImageElement,
-  XPreviewContext
-> = {
+const preview: PreviewAdapter<Element, XPreviewContext> = {
   findTarget(eventTarget) {
     if (isDirectMedia)
       return eventTarget instanceof HTMLImageElement ? eventTarget : null;
-    return findPhotoAnchor(eventTarget) ?? null;
+    return (
+      findMediaTarget(eventTarget, (status) =>
+        Boolean(tweets?.get(status)?.photos?.some((photo) => photo.animatedUrl))
+      ) ?? null
+    );
   },
-  getTargetId(target) {
-    return target instanceof HTMLAnchorElement
-      ? target.pathname
-      : target.currentSrc || target.src;
-  },
+  getTargetId: getMediaTargetId,
   resolveGallery(target) {
-    if (target instanceof HTMLImageElement) {
+    if (isDirectMedia && target instanceof HTMLImageElement) {
       const photo = readPhoto(target.currentSrc || target.src, target.alt);
       return photo
         ? {
@@ -139,30 +161,31 @@ const preview: PreviewAdapter<
           }
         : null;
     }
-    const link = photoLink(target);
-    if (!link) return null;
-    const captured = tweets?.get(link.status);
+    const status = resolveTargetStatus(target);
+    if (!status) return null;
+    const captured = tweets?.get(status);
     const mergedPhotos = mergePhotoWarnings(
       captured?.photos,
-      readPostPhotos(target, link.status)
+      readPostPhotos(target, status)
     );
     const possiblySensitive =
-      readPostTweet(target, link.status)?.possibly_sensitive ??
+      readPostTweet(target, status)?.possibly_sensitive ??
       captured?.possiblySensitive;
     const gallery = readGallery(target, mergedPhotos);
     return gallery
       ? {
-          id: link.status,
+          id: status,
           items: gallery.photos.map((photo) =>
-            item(photo, link.status, possiblySensitive)
+            item(photo, status, possiblySensitive)
           ),
           initialIndex: gallery.start,
-          context: { target },
+          customMediaPaging: true,
+          context: { target, photos: gallery.photos },
         }
       : null;
   },
   async loadMeta(target, id, signal) {
-    if (!(target instanceof HTMLAnchorElement)) return null;
+    if (isDirectMedia) return null;
     let { count, favorited } = readLikeState(target, id);
     if (tweets && (count === undefined || favorited === undefined)) {
       if (csrfToken()) {
@@ -230,13 +253,31 @@ const preview: PreviewAdapter<
     tweets.setLike(gallery.id, favorited, count, favorite.favorited);
     return { ...favorite, count, favorited };
   },
+  renderCustomMedia({
+    gallery,
+    container,
+    pageIndex,
+    signal,
+    onReady,
+    onError,
+  }) {
+    const media = gallery.context?.photos[pageIndex];
+    if (!media?.animatedUrl) return false;
+    return renderLoopingVideo(
+      container,
+      media.animatedUrl,
+      signal,
+      onReady,
+      onError
+    );
+  },
 };
 
 function hideLikedTiles() {
   for (const anchor of document.querySelectorAll<HTMLAnchorElement>(
-    'a[href*="/status/"][href*="/photo/"]'
+    'a[href*="/status/"][href*="/photo/"], a[href*="/status/"][href*="/video/"]'
   )) {
-    const post = photoLink(anchor);
+    const post = mediaLink(anchor);
     if (!post) continue;
     const { favorited } = readLikeState(anchor, post.status);
     if (favorited !== true) continue;
@@ -248,6 +289,18 @@ function hideLikedTiles() {
 }
 
 function downloadImages(record: DownloadRecord) {
+  if (record.thumbnail) {
+    const thumbnail = mediaImage(record.thumbnail, "360x360");
+    const preview = mediaImage(record.thumbnail, "large");
+    if (thumbnail && preview) return { thumbnail, preview };
+  }
+  const asset = videoAssetFromUrl(record.url);
+  if (asset) {
+    return {
+      thumbnail: gifPosterUrl(asset, undefined, "360x360"),
+      preview: gifPosterUrl(asset, undefined, "large"),
+    };
+  }
   const thumbnail = mediaImage(record.url, "360x360");
   const preview = mediaImage(record.url, "large");
   return thumbnail && preview ? { thumbnail, preview } : undefined;
@@ -299,6 +352,41 @@ onDomReady(() => {
     settings: () => settings.value,
     subscribeSettings: settings.subscribe,
     rememberLastPage: () => isMediaPage(new URL(location.href)),
-    download: downloads?.start,
+    download: downloads
+      ? (input, onProgress, _gallerySignal, context) => {
+          const media = context?.photos.find(
+            (photo) => photo.animatedUrl === input.url
+          );
+          if (!media?.animatedUrl) return downloads.start(input, onProgress);
+          const thumbnail = gifPosterUrl(
+            media.asset,
+            media.posterUrl,
+            "360x360"
+          );
+          if (getActiveSettings().gifDownloadFormat === "mp4") {
+            return downloads.start(
+              { ...input, filename: `${media.asset}.mp4`, thumbnail },
+              onProgress
+            );
+          }
+          return downloads.startGenerated(
+            {
+              filename: `${media.asset}.gif`,
+              recordLink: input.recordLink,
+              thumbnail,
+              resolveDirectory: input.resolveDirectory,
+              createBlob: (report, signal, onBytes) =>
+                createTwitterGif({
+                  url: media.animatedUrl!,
+                  onProgress: report,
+                  onBytes,
+                  signal,
+                }),
+            },
+            undefined,
+            onProgress
+          );
+        }
+      : undefined,
   });
 });

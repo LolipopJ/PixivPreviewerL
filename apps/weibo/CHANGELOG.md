@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Reuse the shared `renderLoopingVideo` helper from `@previewer/core/preview` for Live photos, adding post-playback error fallback to the static cover.
+
 ## [2026.1214.0] - 2026-12-14
 
 ### Added

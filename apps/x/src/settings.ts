@@ -11,6 +11,19 @@ export const xSettingsSchema = composeSettingsSchema([
     options: languageOptions,
   },
   ...previewSettings,
+  {
+    key: "gifDownloadFormat",
+    kind: "select",
+    group: "downloads",
+    section: "common",
+    label: "gifDownloadFormat",
+    description: "gifDownloadFormatDesc",
+    defaultValue: "gif",
+    options: [
+      { value: "gif", label: "gifDownloadFormatGif" },
+      { value: "mp4", label: "gifDownloadFormatMp4" },
+    ],
+  },
   ...sensitiveDownloadSettings,
   {
     key: "includePossiblySensitiveDownloads",

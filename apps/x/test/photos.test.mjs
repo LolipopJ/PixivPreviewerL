@@ -4,14 +4,135 @@ import test from "node:test";
 import {
   buildSensitiveBadges,
   extractSensitiveMediaWarning,
+  findMediaTarget,
+  getMediaTargetId,
   mediaImage,
   mergePhotoWarnings,
+  parseMediaPhotos,
   parseSensitiveMediaWarning,
   photoSensitivity,
   readGallery,
   readPostTweet,
   readRelayProvidedVariables,
+  resolveTargetStatus,
+  videoAssetFromUrl,
 } from "../src/photos.ts";
+
+class FakeElement {
+  constructor(tagName = "div", attrs = {}, children = []) {
+    this.tagName = tagName.toUpperCase();
+    this.attrs = new Map(Object.entries(attrs));
+    this.children = [];
+    this.parentElement = null;
+    for (const child of children) this.append(child);
+  }
+  append(child) {
+    child.parentElement = this;
+    this.children.push(child);
+    return child;
+  }
+  getAttribute(name) {
+    return this.attrs.has(name) ? this.attrs.get(name) : null;
+  }
+  matches(selector) {
+    return selector.split(",").some((raw) => {
+      const part = raw.trim();
+      if (part === "article") return this.tagName === "ARTICLE";
+      if (part === "video") return this.tagName === "VIDEO";
+      if (part === "img") return this.tagName === "IMG";
+      if (part === "a[href]") {
+        return this.tagName === "A" && this.attrs.has("href");
+      }
+      if (part === "[data-press-control]") {
+        return this.attrs.has("data-press-control");
+      }
+      if (part === '[data-slot="embedded-tweet-frame"]') {
+        return this.getAttribute("data-slot") === "embedded-tweet-frame";
+      }
+      if (part === '[role="article"][data-href]') {
+        return (
+          this.getAttribute("role") === "article" && this.attrs.has("data-href")
+        );
+      }
+      if (part === 'a[href*="/status/"]') {
+        return (
+          this.tagName === "A" &&
+          (this.getAttribute("href") ?? "").includes("/status/")
+        );
+      }
+      const statusMediaMatch = /^a\[href\*="([^"]+)"\]$/.exec(part);
+      if (statusMediaMatch) {
+        return (
+          this.tagName === "A" &&
+          (this.getAttribute("href") ?? "").includes(statusMediaMatch[1])
+        );
+      }
+      return false;
+    });
+  }
+  closest(selector) {
+    for (let node = this; node; node = node.parentElement) {
+      if (node.matches(selector)) return node;
+    }
+    return null;
+  }
+  contains(target) {
+    for (let node = target; node; node = node.parentElement) {
+      if (node === this) return true;
+    }
+    return false;
+  }
+  querySelectorAll(selector) {
+    const out = [];
+    const visit = (node) => {
+      for (const child of node.children) {
+        if (child.matches(selector)) out.push(child);
+        visit(child);
+      }
+    };
+    visit(this);
+    return out;
+  }
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+}
+
+class FakeAnchor extends FakeElement {
+  constructor(href, attrs = {}, children = []) {
+    super("a", { href, ...attrs }, children);
+    const parsed = new URL(href, "https://x.com");
+    this.origin = parsed.origin;
+    this.pathname = parsed.pathname;
+  }
+}
+
+class FakeImage extends FakeElement {
+  constructor(src, attrs = {}) {
+    super("img", attrs);
+    this.src = src;
+    this.currentSrc = src;
+    this.alt = attrs.alt ?? "";
+    this.naturalWidth = attrs.naturalWidth ?? 0;
+    this.naturalHeight = attrs.naturalHeight ?? 0;
+  }
+}
+
+class FakeVideo extends FakeElement {
+  constructor(src, attrs = {}) {
+    super("video", attrs);
+    this.src = src;
+    this.currentSrc = src;
+    this.poster = attrs.poster ?? "";
+    this.videoWidth = attrs.videoWidth ?? 0;
+    this.videoHeight = attrs.videoHeight ?? 0;
+  }
+}
+
+globalThis.Element = FakeElement;
+globalThis.HTMLAnchorElement = FakeAnchor;
+globalThis.HTMLImageElement = FakeImage;
+globalThis.HTMLVideoElement = FakeVideo;
 
 const origin = "https://x.com";
 const status = "123";
@@ -22,13 +143,10 @@ Object.defineProperty(globalThis, "location", {
 });
 
 function thumbnail(page, asset) {
-  return {
-    origin,
-    pathname: `/author/status/${status}/photo/${page}`,
-    querySelectorAll: () => [
-      { src: `${media}${asset}?format=jpg`, alt: asset },
-    ],
-  };
+  const img = new FakeImage(`${media}${asset}?format=jpg`, { alt: asset });
+  return new FakeAnchor(`${origin}/author/status/${status}/photo/${page}`, {}, [
+    img,
+  ]);
 }
 
 test("a profile media tile includes photos and metadata from the Relay store", () => {
@@ -109,29 +227,31 @@ test("a profile media tile includes photos and metadata from the Relay store", (
 });
 
 test("an empty overlay photo anchor reads the sibling image wrapper", () => {
-  const overlayAnchor = {
-    origin,
-    pathname: `/author/status/${status}/photo/1`,
-    querySelectorAll: () => [],
-    parentElement: {
-      querySelectorAll(selector) {
-        if (selector === 'a[href*="/status/"][href*="/photo/"]') {
-          return [overlayAnchor];
-        }
-        if (selector === "img") {
-          return [
-            {
-              src: `${media}sibling?format=jpg`,
-              alt: "Sibling photo",
-              naturalWidth: 0,
-              naturalHeight: 0,
-              getAttribute: (name) =>
-                name === "width" ? "1200" : name === "height" ? "900" : null,
-            },
-          ];
-        }
-        return [];
-      },
+  const overlayAnchor = new FakeAnchor(
+    `${origin}/author/status/${status}/photo/1`
+  );
+  overlayAnchor.parentElement = {
+    querySelectorAll(selector) {
+      if (
+        selector === 'a[href*="/status/"][href*="/photo/"]' ||
+        selector ===
+          'a[href*="/status/"][href*="/photo/"], a[href*="/status/"][href*="/video/"]'
+      ) {
+        return [overlayAnchor];
+      }
+      if (selector === "img") {
+        return [
+          {
+            src: `${media}sibling?format=jpg`,
+            alt: "Sibling photo",
+            naturalWidth: 0,
+            naturalHeight: 0,
+            getAttribute: (name) =>
+              name === "width" ? "1200" : name === "height" ? "900" : null,
+          },
+        ];
+      }
+      return [];
     },
   };
   overlayAnchor.closest = () => ({ querySelectorAll: () => [overlayAnchor] });
@@ -301,4 +421,403 @@ test("sensitive warning parsing, sensitivity routing, and badge priority", () =>
     [{ ...plainPhoto, sensitiveWarning: { other: true } }]
   );
   assert.deepEqual(buildSensitiveBadges([plainPhoto], false), []);
+});
+
+test("parseMediaPhotos parses animated_gif (never aspect_ratio) and skips regular video", () => {
+  const photos = parseMediaPhotos([
+    {
+      type: "animated_gif",
+      media_url_https:
+        "https://pbs.twimg.com/tweet_video_thumb/Hap14KKbwAAqwo_.jpg",
+      ext_alt_text: "New Year GIF",
+      original_info: { width: 480, height: 640 },
+      video_info: {
+        aspect_ratio: [3, 4],
+        variants: [
+          {
+            bitrate: 0,
+            content_type: "video/mp4",
+            url: "https://video.twimg.com/tweet_video/Hap14KKbwAAqwo_.mp4",
+          },
+        ],
+      },
+      sensitive_media_warning: { other: true },
+    },
+    {
+      type: "video",
+      media_url_https: "https://pbs.twimg.com/ext_tw_video_thumb/123.jpg",
+      video_info: {
+        variants: [
+          {
+            content_type: "video/mp4",
+            url: "https://video.twimg.com/ext_tw_video/123.mp4",
+          },
+        ],
+      },
+    },
+    {
+      // tweet_video_thumb fallback even without explicit type
+      media_url_https:
+        "https://pbs.twimg.com/tweet_video_thumb/Ha1oO9RbgAAukgd?format=webp&name=large",
+    },
+  ]);
+
+  assert.equal(photos.length, 2);
+  assert.deepEqual(photos[0], {
+    asset: "Hap14KKbwAAqwo_",
+    format: "mp4",
+    alt: "New Year GIF",
+    width: 480,
+    height: 640,
+    animatedUrl: "https://video.twimg.com/tweet_video/Hap14KKbwAAqwo_.mp4",
+    posterUrl:
+      "https://pbs.twimg.com/tweet_video_thumb/Hap14KKbwAAqwo_.jpg?name=large",
+    sensitiveWarning: { other: true },
+  });
+  assert.equal(photos[1].asset, "Ha1oO9RbgAAukgd");
+  assert.equal(photos[1].width, undefined);
+  assert.equal(
+    photos[1].animatedUrl,
+    "https://video.twimg.com/tweet_video/Ha1oO9RbgAAukgd.mp4"
+  );
+  assert.equal(
+    videoAssetFromUrl(
+      "https://video.twimg.com/tweet_video/Hap14KKbwAAqwo_.mp4"
+    ),
+    "Hap14KKbwAAqwo_"
+  );
+  assert.equal(
+    videoAssetFromUrl("https://video.twimg.com/ext_tw_video/123.mp4"),
+    undefined
+  );
+  assert.equal(
+    mediaImage(
+      "https://pbs.twimg.com/tweet_video_thumb/Hap14KKbwAAqwo_?format=webp&name=large",
+      "360x360"
+    ),
+    "https://pbs.twimg.com/tweet_video_thumb/Hap14KKbwAAqwo_?format=webp&name=360x360"
+  );
+});
+
+test("findMediaTarget and resolveTargetStatus support embedded GIF 2138142867533201474 and ignore attribution links", () => {
+  const article = new FakeElement("article");
+  article.append(
+    new FakeAnchor("/ZhangXiaof97556/status/2138142867533201474", {
+      "aria-current": "page",
+    })
+  );
+  const player = article.append(new FakeElement("div"));
+  const video = player.append(
+    new FakeVideo("https://video.twimg.com/tweet_video/Hap14KKbwAAqwo_.mp4", {
+      poster:
+        "https://pbs.twimg.com/tweet_video_thumb/Hap14KKbwAAqwo_?format=webp&name=large",
+      videoWidth: 480,
+      videoHeight: 640,
+    })
+  );
+  const press = player.append(
+    new FakeElement("div", { "data-press-control": "" })
+  );
+  const posterImg = press.append(
+    new FakeImage(
+      "https://pbs.twimg.com/tweet_video_thumb/Hap14KKbwAAqwo_?format=webp&name=large",
+      { alt: "视频缩略图" }
+    )
+  );
+  const attribution = press.append(
+    new FakeAnchor("/nanajiang8888/status/2137784678798995625")
+  );
+
+  // Hovering video or paused overlay returns the stable player container
+  assert.equal(findMediaTarget(video), player);
+  assert.equal(findMediaTarget(press), player);
+  assert.equal(findMediaTarget(posterImg), player);
+  // Attribution link inside player must not be hijacked as a media target
+  assert.equal(findMediaTarget(attribution), undefined);
+
+  assert.equal(resolveTargetStatus(player), "2138142867533201474");
+  assert.equal(
+    getMediaTargetId(player),
+    "gif:2138142867533201474:Hap14KKbwAAqwo_"
+  );
+
+  const gallery = readGallery(player);
+  assert.equal(gallery?.photos.length, 1);
+  assert.equal(gallery?.photos[0].asset, "Hap14KKbwAAqwo_");
+  assert.equal(gallery?.photos[0].width, 480);
+  assert.equal(gallery?.photos[0].height, 640);
+
+  // Regular video outside tweet_video must never match
+  const regularVideo = new FakeVideo(
+    "https://video.twimg.com/ext_tw_video/999/pu/vid/1280x720/a.mp4"
+  );
+  const regularWrap = new FakeElement("div", {}, [regularVideo]);
+  assert.equal(findMediaTarget(regularVideo), undefined);
+  assert.equal(findMediaTarget(regularWrap), undefined);
+});
+
+test("readGallery builds mixed photo and GIF gallery in tweet order", () => {
+  const article = new FakeElement("article");
+  article.append(new FakeAnchor("/alice/status/555", { id: "_r_1_-time" }));
+  const photoAnchor = article.append(
+    new FakeAnchor("/alice/status/555/photo/1", {}, [
+      new FakeImage(`${media}still1?format=jpg`, {
+        naturalWidth: 800,
+        naturalHeight: 600,
+      }),
+    ])
+  );
+  const gifWrap = article.append(new FakeElement("div"));
+  gifWrap.append(
+    new FakeVideo("https://video.twimg.com/tweet_video/GifAsset.mp4", {
+      poster: "https://pbs.twimg.com/tweet_video_thumb/GifAsset.jpg",
+      videoWidth: 480,
+      videoHeight: 480,
+    })
+  );
+
+  const gallery = readGallery(photoAnchor);
+  assert.deepEqual(
+    gallery?.photos.map((p) => p.asset),
+    ["still1", "GifAsset"]
+  );
+  assert.equal(gallery?.start, 0);
+  assert.equal(
+    gallery?.photos[1].animatedUrl,
+    "https://video.twimg.com/tweet_video/GifAsset.mp4"
+  );
+});
+
+test("readGallery isolates /media grid tiles and quoted GIFs from unrelated GIFs", () => {
+  const previousDocument = globalThis.document;
+  try {
+    const gridTile = new FakeAnchor("/alice/status/100/video/1", {}, [
+      new FakeImage("https://pbs.twimg.com/tweet_video_thumb/TileA.jpg", {
+        naturalWidth: 400,
+        naturalHeight: 400,
+      }),
+    ]);
+    const otherGif = new FakeVideo(
+      "https://video.twimg.com/tweet_video/OtherB.mp4",
+      {
+        poster: "https://pbs.twimg.com/tweet_video_thumb/OtherB.jpg",
+        videoWidth: 400,
+        videoHeight: 400,
+      }
+    );
+    const root = new FakeElement("div", {}, [gridTile, otherGif]);
+    globalThis.document = {
+      querySelectorAll: (selector) => root.querySelectorAll(selector),
+    };
+
+    const indexed = [
+      {
+        asset: "TileA",
+        format: "mp4",
+        alt: "",
+        width: 400,
+        height: 400,
+        animatedUrl: "https://video.twimg.com/tweet_video/TileA.mp4",
+        posterUrl:
+          "https://pbs.twimg.com/tweet_video_thumb/TileA.jpg?name=large",
+        sensitiveWarning: { adultContent: true },
+      },
+    ];
+    const gridGallery = readGallery(gridTile, indexed);
+    assert.deepEqual(
+      gridGallery?.photos.map((p) => p.asset),
+      ["TileA"]
+    );
+    assert.deepEqual(gridGallery?.photos[0].sensitiveWarning, {
+      adultContent: true,
+    });
+
+    // Outer GIF tweet quoting an inner GIF tweet (without data-href or nested article)
+    const outerArticle = new FakeElement("article");
+    outerArticle.append(
+      new FakeAnchor("/outer/status/900", { id: "_r_outer_-time" })
+    );
+    const outerGifWrap = outerArticle.append(new FakeElement("div"));
+    outerGifWrap.append(
+      new FakeVideo("https://video.twimg.com/tweet_video/OuterGif.mp4", {
+        poster: "https://pbs.twimg.com/tweet_video_thumb/OuterGif.jpg",
+        videoWidth: 480,
+        videoHeight: 480,
+      })
+    );
+    const quoteFrame = outerArticle.append(
+      new FakeElement("div", { "data-slot": "embedded-tweet-frame" })
+    );
+    quoteFrame.append(
+      new FakeAnchor("/inner/status/901", { id: "_r_inner_-time" })
+    );
+    const innerGifWrap = quoteFrame.append(new FakeElement("div"));
+    innerGifWrap.append(
+      new FakeVideo("https://video.twimg.com/tweet_video/InnerGif.mp4", {
+        poster: "https://pbs.twimg.com/tweet_video_thumb/InnerGif.jpg",
+        videoWidth: 320,
+        videoHeight: 320,
+      })
+    );
+
+    assert.equal(resolveTargetStatus(innerGifWrap), "901");
+    assert.deepEqual(
+      readGallery(innerGifWrap)?.photos.map((p) => p.asset),
+      ["InnerGif"]
+    );
+    assert.deepEqual(
+      readGallery(outerGifWrap)?.photos.map((p) => p.asset),
+      ["OuterGif"]
+    );
+  } finally {
+    globalThis.document = previousDocument;
+  }
+});
+
+test("readGallery keeps consistent DOM order for mixed GIF 1 -> Photo 2 -> GIF 3 regardless of hovered item", () => {
+  const article = new FakeElement("article");
+  article.append(new FakeAnchor("/alice/status/777", { id: "_r_777_-time" }));
+  const gif1Wrap = article.append(new FakeElement("div"));
+  gif1Wrap.append(
+    new FakeVideo("https://video.twimg.com/tweet_video/Gif1.mp4", {
+      poster: "https://pbs.twimg.com/tweet_video_thumb/Gif1.jpg",
+      videoWidth: 300,
+      videoHeight: 300,
+    })
+  );
+  const photo2 = article.append(
+    new FakeAnchor("/alice/status/777/photo/2", {}, [
+      new FakeImage(`${media}Photo2?format=jpg`, {
+        naturalWidth: 800,
+        naturalHeight: 600,
+      }),
+    ])
+  );
+  const gif3Wrap = article.append(new FakeElement("div"));
+  gif3Wrap.append(
+    new FakeVideo("https://video.twimg.com/tweet_video/Gif3.mp4", {
+      poster: "https://pbs.twimg.com/tweet_video_thumb/Gif3.jpg",
+      videoWidth: 300,
+      videoHeight: 300,
+    })
+  );
+
+  for (const [target, expectedStart] of [
+    [gif1Wrap, 0],
+    [photo2, 1],
+    [gif3Wrap, 2],
+  ]) {
+    const gallery = readGallery(target);
+    assert.deepEqual(
+      gallery?.photos.map((p) => p.asset),
+      ["Gif1", "Photo2", "Gif3"]
+    );
+    assert.equal(gallery?.start, expectedStart);
+  }
+});
+
+test("readGallery and resolveTargetStatus handle quoted tweets with nested article and deeper nested quotes", () => {
+  // Quoted tweet WITH its own nested <article> and two GIFs (no indexed data)
+  const outer = new FakeElement("article");
+  outer.append(new FakeAnchor("/outer/status/101", { id: "_r_101_-time" }));
+  const quoteWithArticle = outer.append(
+    new FakeElement("div", {
+      "data-slot": "embedded-tweet-frame",
+      "data-href": "/quoted/status/202",
+    })
+  );
+  const quotedArticle = quoteWithArticle.append(new FakeElement("article"));
+  const qGif1 = quotedArticle.append(new FakeElement("div"));
+  qGif1.append(
+    new FakeVideo("https://video.twimg.com/tweet_video/one.mp4", {
+      poster: "https://pbs.twimg.com/tweet_video_thumb/one.jpg",
+      videoWidth: 320,
+      videoHeight: 320,
+    })
+  );
+  const qGif2 = quotedArticle.append(new FakeElement("div"));
+  qGif2.append(
+    new FakeVideo("https://video.twimg.com/tweet_video/two.mp4", {
+      poster: "https://pbs.twimg.com/tweet_video_thumb/two.jpg",
+      videoWidth: 320,
+      videoHeight: 320,
+    })
+  );
+
+  for (const [target, expectedStart] of [
+    [qGif1, 0],
+    [qGif2, 1],
+  ]) {
+    assert.equal(resolveTargetStatus(target), "202");
+    const gallery = readGallery(target);
+    assert.deepEqual(
+      gallery?.photos.map((p) => p.asset),
+      ["one", "two"]
+    );
+    assert.equal(gallery?.start, expectedStart);
+  }
+
+  // Quoted tweet (201, no data-href, no own article) containing a deeper quote (301, WITH article)
+  const midQuote = outer.append(
+    new FakeElement("div", { "data-slot": "embedded-tweet-frame" })
+  );
+  midQuote.append(new FakeAnchor("/mid/status/201", { id: "_r_201_-time" }));
+  const midGif = midQuote.append(new FakeElement("div"));
+  midGif.append(
+    new FakeVideo("https://video.twimg.com/tweet_video/MidGif.mp4", {
+      poster: "https://pbs.twimg.com/tweet_video_thumb/MidGif.jpg",
+      videoWidth: 300,
+      videoHeight: 300,
+    })
+  );
+  const deepQuote = midQuote.append(
+    new FakeElement("div", { "data-slot": "embedded-tweet-frame" })
+  );
+  const deepArticle = deepQuote.append(new FakeElement("article"));
+  deepArticle.append(
+    new FakeAnchor("/deep/status/301", { id: "_r_301_-time" })
+  );
+  const deepGif = deepArticle.append(new FakeElement("div"));
+  deepGif.append(
+    new FakeVideo("https://video.twimg.com/tweet_video/DeepGif.mp4", {
+      poster: "https://pbs.twimg.com/tweet_video_thumb/DeepGif.jpg",
+      videoWidth: 300,
+      videoHeight: 300,
+    })
+  );
+
+  assert.equal(resolveTargetStatus(midGif), "201");
+  assert.deepEqual(
+    readGallery(midGif)?.photos.map((p) => p.asset),
+    ["MidGif"]
+  );
+  assert.equal(resolveTargetStatus(deepGif), "301");
+  assert.deepEqual(
+    readGallery(deepGif)?.photos.map((p) => p.asset),
+    ["DeepGif"]
+  );
+
+  // Unresolvable quoted tweet on a focal tweet page must never fall back to location.pathname
+  const previousLocation = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "location"
+  );
+  Object.defineProperty(globalThis, "location", {
+    configurable: true,
+    value: { origin, pathname: "/owner/status/999" },
+  });
+  try {
+    const bareQuote = new FakeElement("div", {
+      "data-slot": "embedded-tweet-frame",
+    });
+    const bareGif = bareQuote.append(new FakeElement("div"));
+    bareGif.append(
+      new FakeVideo("https://video.twimg.com/tweet_video/BareGif.mp4")
+    );
+    assert.equal(resolveTargetStatus(bareGif), undefined);
+  } finally {
+    if (previousLocation) {
+      Object.defineProperty(globalThis, "location", previousLocation);
+    }
+  }
 });

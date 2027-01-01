@@ -15,7 +15,7 @@ import {
   resolveRecordStatus,
 } from "#downloads-store";
 import {
-  isImageBlob,
+  isMediaBlob,
   saveDownloadBlob,
   TampermonkeyDownloadError,
 } from "#downloads-transport";
@@ -284,7 +284,7 @@ export function createDownloadManager(options: Options) {
         void load(report, loadSignal.signal)
           .then(async (blob) => {
             if (!owns()) return;
-            if (!isImageBlob(blob)) {
+            if (!isMediaBlob(blob)) {
               finish("failed", "request");
               return;
             }
@@ -343,7 +343,7 @@ export function createDownloadManager(options: Options) {
       try {
         const blob = await request.promise;
         // 200 也可能返回 HTML 错误页，此时继续尝试下一个候选地址。
-        if (!isImageBlob(blob)) {
+        if (!isMediaBlob(blob)) {
           if (index === sources.length - 1)
             throw new Error("Download source did not return an image");
           continue;
@@ -407,7 +407,8 @@ export function createDownloadManager(options: Options) {
 
   async function startGenerated(
     input: GeneratedDownloadInput,
-    onProgress?: (percent: number) => void
+    onProgress?: (percent: number) => void,
+    onRecord?: (record: DownloadRecord) => void
   ) {
     const id = JSON.stringify(["generated", input.filename]);
     const result = await store.withRecordLock(id, (stored) => {
@@ -435,7 +436,7 @@ export function createDownloadManager(options: Options) {
       return transfer(
         record,
         input.resolveDirectory,
-        undefined,
+        onRecord,
         (report, signal) =>
           input.createBlob(
             (percent) => {
@@ -472,9 +473,10 @@ export function createDownloadManager(options: Options) {
     },
     startGenerated(
       input: GeneratedDownloadInput,
-      onProgress?: (percent: number) => void
+      onProgress?: (percent: number) => void,
+      onRecord?: (record: DownloadRecord) => void
     ) {
-      return startGenerated(input, onProgress);
+      return startGenerated(input, onProgress, onRecord);
     },
     retry: (id: string) => start(id),
     isLocal: (id: string) => active.has(id),

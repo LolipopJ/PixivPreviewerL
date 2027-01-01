@@ -19,14 +19,14 @@ XPreviewer adds hover previews for X photos: open a post's original gallery, lik
 
 ## Features
 
-- **Original gallery.** Hover over a post photo to open the post's original gallery starting at the photo you hovered.
+- **Original gallery.** Hover over a post photo or GIF (including embedded/attributed GIFs and mixed photo+GIF posts) to open the post's original gallery starting at the media you hovered. Regular videos are not previewed.
 - **One-handed mode.** Hold `Ctrl`/`Command` or long-press the primary mouse button to keep the preview open. Turn pages with the wheel anywhere on the page, the arrow keys, or a click on the preview. Press `Esc` or click outside the preview to exit.
 - **Long-image preview.** Tall vertical photos (height/width ≥ 3.0 by default and taller than the viewport) show the top portion at a readable width with a subtle bottom fade while hovering. In one-handed or fullscreen mode, scroll vertically with the wheel or `↑`/`↓` keys (stopping cleanly at the top and bottom), and turn gallery pages with `←`/`→` or a click on the image.
 - **Retry on failure.** If a gallery page fails to load, the preview keeps the previous photo and shows a retry button.
 - **Likes.** The preview shows the post's current like count and your like state. Click the like count to like or unlike the post; when the post's native like button is available on the page, it clicks that button so X's own icon and count stay in sync, and falls back to the direct API on `/media` grids or quoted posts.
 - **Remembered page.** On a profile's `/media` page, the preview remembers the last page you viewed for each post. Other pages start at the photo you hovered.
 - **Hide liked posts.** On a profile's `/media` page, click **Hide liked posts** to hide currently loaded liked posts. Click it again after scrolling to filter newly loaded posts.
-- **Cross-tab downloads.** The preview download button saves the selected original, including while it loads. The **Downloads** button in the bottom-right toolbar opens the cross-tab list with progress, cancellation, and retries. Each record shows a thumbnail you can hover to preview the larger image, and downloads, including **Retry all**, run up to five at a time.
+- **Cross-tab downloads.** The preview download button saves the selected original, including while it loads. GIFs export as animated `.gif` files by default (transcoded via WebCodecs in a background worker) or as original `.mp4` files via **GIF download format** in Settings. The **Downloads** button in the bottom-right toolbar opens the cross-tab list with progress, cancellation, and retries. Each record shows a static thumbnail you can hover to preview the larger image, and downloads, including **Retry all**, run up to five at a time.
 - **Image sources.** If a response is empty or invalid, the script tries the next available format. Retrying after a save failure starts with the last successful URL and tries each other URL at most once.
 - **Back to top.** On wide layouts the toolbar sits 12 px above X's own bottom-right floating buttons (Grok, chat, messages) and reuses their size, shape, colors, and shadow; when those buttons are absent it keeps the Pixiv-style 48 px round buttons at the bottom-right (28 px from the right, 48 px from the bottom). The back-to-top button stays visible and is disabled until you scroll down 400 px.
 - **Settings.** Open **Settings** in the Tampermonkey menu to turn previews on or off, and change the hover delay, long-press duration, page-loading bar delay, download message duration, like count display, like-badge color tiers, language, and the long-image aspect ratio threshold (under **Advanced settings**, minimum `2.5`). The UI follows the page language by default and is available in English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Russian, German, and French.
@@ -41,7 +41,7 @@ Install [XPreviewer on Greasy Fork](https://greasyfork.org/en/scripts/608992), o
 
 ## Limitations
 
-- Previews cover photos in posts; videos are not supported.
+- Previews cover photos and GIFs in posts; regular videos are not supported.
 - Direct `pbs.twimg.com/media/` image pages only provide the preview. Likes, filtering, downloads, and back-to-top are available on X only.
 
 ## Development

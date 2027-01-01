@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 在 `createPreviewEngine` 中支持 `PreviewGalleryItem` 的分页级 `badges`，在启用 `customMediaPaging` 时支持点击自定义媒体翻页，使用生成任务的 `record.progress` 驱动主下载按钮进度，并让 `readTargetImageSize` 支持读取 `<video>` 尺寸。
+- 在 `@previewer/core/preview` 新增共用 `renderLoopingVideo` 渲染器，统一离屏缓冲播放、清理与起播后错误回退静态封面逻辑。
+- 在 `@previewer/core/downloads` 新增 `isMediaBlob`（供 `createDownloadManager` 使用）以允许 `video/*` 下载并继续拒绝空响应与非媒体响应，同时为 `startGenerated` 增加可选 `onRecord` 回调。
+
 ## [2026.1231.0] - 2026-12-31
 
 ### 新增

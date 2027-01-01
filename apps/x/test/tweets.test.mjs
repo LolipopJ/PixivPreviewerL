@@ -28,6 +28,20 @@ test("index unwraps visible timeline tweets, retains partial data and limits cap
                     original_info: { width: 1200, height: 800 },
                   },
                   {
+                    type: "animated_gif",
+                    media_url_https:
+                      "https://pbs.twimg.com/tweet_video_thumb/gif1.jpg",
+                    original_info: { width: 480, height: 640 },
+                    video_info: {
+                      variants: [
+                        {
+                          content_type: "video/mp4",
+                          url: "https://video.twimg.com/tweet_video/gif1.mp4",
+                        },
+                      ],
+                    },
+                  },
+                  {
                     type: "video",
                     media_url_https: "https://pbs.twimg.com/media/video.jpg",
                   },
@@ -53,6 +67,16 @@ test("index unwraps visible timeline tweets, retains partial data and limits cap
     favorited: true,
     photos: [
       { asset: "cover", format: "png", alt: "Alt", width: 1200, height: 800 },
+      {
+        asset: "gif1",
+        format: "mp4",
+        alt: "",
+        width: 480,
+        height: 640,
+        animatedUrl: "https://video.twimg.com/tweet_video/gif1.mp4",
+        posterUrl:
+          "https://pbs.twimg.com/tweet_video_thumb/gif1.jpg?name=large",
+      },
     ],
   });
   index.add({ result: { rest_id: "101", counts: { favorite_count: 9 } } });

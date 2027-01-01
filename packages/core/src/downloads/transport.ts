@@ -8,6 +8,13 @@ export function isImageBlob(blob: Blob) {
   );
 }
 
+export function isMediaBlob(blob: Blob) {
+  return (
+    isImageBlob(blob) ||
+    (blob instanceof Blob && blob.size > 0 && blob.type.startsWith("video/"))
+  );
+}
+
 const fallbackSaveErrors = new Set([
   "not_enabled",
   "not_whitelisted",
