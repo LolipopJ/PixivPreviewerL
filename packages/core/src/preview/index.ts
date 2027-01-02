@@ -461,6 +461,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   let hintWidth = 1;
   let hintHeight = 1;
   let modifier = false;
+  let altHeld = false;
   let pinned = false;
   let fullscreen = false;
   let longImage = false;
@@ -1345,6 +1346,22 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
     }
   }
 
+  function setAltHeld(held: boolean) {
+    if (held === altHeld) return;
+    altHeld = held;
+    panel.classList.toggle("chrome-hidden", altHeld);
+    if (altHeld) {
+      const active = host.root.activeElement;
+      if (
+        active &&
+        typeof header.contains === "function" &&
+        header.contains(active)
+      ) {
+        (active as Partial<HTMLElement>).blur?.();
+      }
+    }
+  }
+
   async function startDownload() {
     const current = session;
     if (
@@ -1491,6 +1508,7 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
       pointerY = event.clientY;
       if (holdTimer !== undefined) movePress();
       setModifier(Boolean(event.ctrlKey || event.metaKey));
+      setAltHeld(Boolean(event.altKey));
       if (pinned || modifier) return;
       originX = pointerX;
       originY = pointerY;
@@ -1564,108 +1582,145 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
         suppressClick = false;
         event.preventDefault();
         event.stopImmediatePropagation();
-      } else if (pinned && !event.composedPath().includes(panel)) {
+        return;
+      }
+      const insidePanel = event.composedPath().includes(panel);
+      if (!panel.hidden && (event.altKey || altHeld)) {
+        event.preventDefault();
+        if (!insidePanel) {
+          event.stopImmediatePropagation();
+          if (pinned) dismiss();
+          return;
+        }
+      }
+      if (pinned && !insidePanel) {
         dismiss();
       }
     },
     true
   );
 
-  doc.addEventListener("keydown", (event) => {
-    if (event.key === "Control" || event.key === "Meta") setModifier(true);
-    if (event.defaultPrevented || panel.hidden) return;
-    if (event.key === "Escape" && (pinned || fullscreen)) {
-      event.preventDefault();
-      dismiss();
-      return;
-    }
-    const focused = event.composedPath()[0];
-    if (
-      focused instanceof Element &&
-      focused.closest(
-        '[role="dialog"], input, textarea, select, [contenteditable]'
-      )
-    )
-      return;
-    if (event.key === "Shift" && !event.repeat) {
-      if (fullscreen) {
+  doc.addEventListener(
+    "keydown",
+    (event) => {
+      const wasPrevented = event.defaultPrevented;
+      if (event.key === "Control" || event.key === "Meta") setModifier(true);
+      if (event.key === "Alt" || event.altKey) setAltHeld(true);
+      const altActive =
+        !panel.hidden && (event.key === "Alt" || event.altKey || altHeld);
+      if (altActive) {
         event.preventDefault();
-        setFullscreen(false);
-      } else if (pinned || event.ctrlKey || event.metaKey || modifier) {
-        event.preventDefault();
-        setFullscreen(true);
+        event.stopPropagation();
       }
-      return;
-    }
-    if (
-      (event.key === "d" || event.key === "D") &&
-      !event.repeat &&
-      !event.altKey &&
-      (pinned || event.ctrlKey || event.metaKey || modifier)
-    ) {
-      event.preventDefault();
-      void startDownload();
-      return;
-    }
-    if (!pinned && !event.ctrlKey && !event.metaKey) return;
-    if (longImage) {
-      const step = Math.max(80, Math.round((stage.clientHeight || 400) * 0.2));
-      const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
+      if (wasPrevented || panel.hidden || event.key === "Alt") return;
+      if (event.key === "Escape" && (pinned || fullscreen)) {
+        event.preventDefault();
+        dismiss();
+        return;
+      }
+      const focused = event.composedPath()[0];
       if (
-        event.key === "ArrowUp" ||
-        event.key === "ArrowDown" ||
-        event.key === "PageUp" ||
-        event.key === "PageDown"
+        focused instanceof Element &&
+        focused.closest(
+          '[role="dialog"], input, textarea, select, [contenteditable]'
+        )
+      )
+        return;
+      if (event.key === "Shift" && !event.repeat) {
+        if (fullscreen) {
+          event.preventDefault();
+          setFullscreen(false);
+        } else if (pinned || event.ctrlKey || event.metaKey || modifier) {
+          event.preventDefault();
+          setFullscreen(true);
+        }
+        return;
+      }
+      if (
+        (event.key === "d" ||
+          event.key === "D" ||
+          (event.altKey && event.code === "KeyD")) &&
+        !event.repeat &&
+        (pinned || event.ctrlKey || event.metaKey || modifier)
       ) {
-        const prev = stage.scrollTop;
-        const delta =
-          event.key === "ArrowUp"
-            ? -step
-            : event.key === "ArrowDown"
-              ? step
-              : event.key === "PageUp"
-                ? -Math.round((stage.clientHeight || 400) * 0.85)
-                : Math.round((stage.clientHeight || 400) * 0.85);
-        scrollLongImage(delta);
-        if (stage.scrollTop !== prev) {
-          if (delta < 0 && stage.scrollTop <= LONG_IMAGE_EDGE_EPSILON) {
+        event.preventDefault();
+        void startDownload();
+        return;
+      }
+      if (!pinned && !event.ctrlKey && !event.metaKey) return;
+      if (longImage) {
+        const step = Math.max(
+          80,
+          Math.round((stage.clientHeight || 400) * 0.2)
+        );
+        const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight);
+        if (
+          event.key === "ArrowUp" ||
+          event.key === "ArrowDown" ||
+          event.key === "PageUp" ||
+          event.key === "PageDown"
+        ) {
+          const prev = stage.scrollTop;
+          const delta =
+            event.key === "ArrowUp"
+              ? -step
+              : event.key === "ArrowDown"
+                ? step
+                : event.key === "PageUp"
+                  ? -Math.round((stage.clientHeight || 400) * 0.85)
+                  : Math.round((stage.clientHeight || 400) * 0.85);
+          scrollLongImage(delta);
+          if (stage.scrollTop !== prev) {
+            if (delta < 0 && stage.scrollTop <= LONG_IMAGE_EDGE_EPSILON) {
+              edgeTurn.notifyEdgeReached(-1, Date.now());
+            } else if (
+              delta > 0 &&
+              stage.scrollTop >= maxScroll - LONG_IMAGE_EDGE_EPSILON
+            ) {
+              edgeTurn.notifyEdgeReached(1, Date.now());
+            }
+          }
+        } else if (event.key === "Home") {
+          const prev = stage.scrollTop;
+          stage.scrollTop = 0;
+          saveLongImageScroll();
+          if (stage.scrollTop !== prev) {
             edgeTurn.notifyEdgeReached(-1, Date.now());
-          } else if (
-            delta > 0 &&
-            stage.scrollTop >= maxScroll - LONG_IMAGE_EDGE_EPSILON
-          ) {
+          }
+        } else if (event.key === "End") {
+          const prev = stage.scrollTop;
+          stage.scrollTop = maxScroll;
+          saveLongImageScroll();
+          if (stage.scrollTop !== prev) {
             edgeTurn.notifyEdgeReached(1, Date.now());
           }
-        }
-      } else if (event.key === "Home") {
-        const prev = stage.scrollTop;
-        stage.scrollTop = 0;
-        saveLongImageScroll();
-        if (stage.scrollTop !== prev) {
-          edgeTurn.notifyEdgeReached(-1, Date.now());
-        }
-      } else if (event.key === "End") {
-        const prev = stage.scrollTop;
-        stage.scrollTop = maxScroll;
-        saveLongImageScroll();
-        if (stage.scrollTop !== prev) {
-          edgeTurn.notifyEdgeReached(1, Date.now());
-        }
-      } else if (event.key === "ArrowRight") turn(1);
-      else if (event.key === "ArrowLeft") turn(-1);
+        } else if (event.key === "ArrowRight") turn(1);
+        else if (event.key === "ArrowLeft") turn(-1);
+        else return;
+        event.preventDefault();
+        return;
+      }
+      if (event.key === "ArrowUp" || event.key === "ArrowRight") turn(1);
+      else if (event.key === "ArrowDown" || event.key === "ArrowLeft") turn(-1);
       else return;
       event.preventDefault();
-      return;
-    }
-    if (event.key === "ArrowUp" || event.key === "ArrowRight") turn(1);
-    else if (event.key === "ArrowDown" || event.key === "ArrowLeft") turn(-1);
-    else return;
-    event.preventDefault();
-  });
-  doc.addEventListener("keyup", (event) => {
-    if (event.key === "Control" || event.key === "Meta")
-      setModifier(Boolean(event.ctrlKey || event.metaKey));
-  });
+    },
+    true
+  );
+  doc.addEventListener(
+    "keyup",
+    (event) => {
+      if (event.key === "Control" || event.key === "Meta")
+        setModifier(Boolean(event.ctrlKey || event.metaKey));
+      const altKeyUp = event.key === "Alt";
+      if (!panel.hidden && (altKeyUp || event.altKey || altHeld)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      if (altKeyUp) setAltHeld(Boolean(event.altKey));
+    },
+    true
+  );
   doc.addEventListener(
     "wheel",
     (event) => {
@@ -1703,6 +1758,14 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
   win.addEventListener("blur", () => {
     resetHold();
     setModifier(false);
+    setAltHeld(false);
+  });
+  doc.addEventListener("visibilitychange", () => {
+    if (doc.hidden) {
+      resetHold();
+      setModifier(false);
+      setAltHeld(false);
+    }
   });
 
   function translate() {

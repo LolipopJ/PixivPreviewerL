@@ -8,6 +8,7 @@
 
 ### 新增
 
+- 在 `createPreviewEngine` 中支持按住 `Alt`（macOS 为 `Option`）隐藏预览顶部栏、顶部加载进度条与非交互态竖长图底部渐隐遮罩；预览打开期间阻止浏览器和页面的默认 `Alt` 行为，并保留预览自身全部快捷键（含 `D` / `Option+D` 下载）。
 - 在 `createPreviewEngine` 中支持 `PreviewGalleryItem` 的分页级 `badges`，在启用 `customMediaPaging` 时支持点击自定义媒体翻页，使用生成任务的 `record.progress` 驱动主下载按钮进度，并让 `readTargetImageSize` 支持读取 `<video>` 尺寸。
 - 在 `@previewer/core/preview` 新增共用 `renderLoopingVideo` 渲染器，统一离屏缓冲播放、清理与起播后错误回退静态封面逻辑。
 - 让 `createDownloadManager` 通过内部函数 `isMediaBlob` 允许 `video/*` 下载并继续拒绝空响应与非媒体响应，同时为 `startGenerated` 增加可选 `onRecord` 回调。

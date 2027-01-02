@@ -8,6 +8,7 @@ This file records notable changes to `@previewer/core`, the shared foundation us
 
 ### Added
 
+- Hide preview header, top progress bar, and non-interactive long-image bottom fade while holding `Alt` (`Option` on macOS) in `createPreviewEngine`, suppressing browser/page default `Alt` behaviors while the preview is open and keeping all preview shortcuts (including `D` / `Option+D` download) active.
 - Support optional per-page `badges` on `PreviewGalleryItem` in `createPreviewEngine`, advance pageable custom media on click when `customMediaPaging` is enabled, drive main preview download button progress from `record.progress` for generated downloads, and detect `<video>` dimensions in `readTargetImageSize`.
 - Add `renderLoopingVideo` to `@previewer/core/preview` so platforms share off-DOM looping video buffering, cleanup, and post-playback error fallback.
 - Use the internal `isMediaBlob` helper in `createDownloadManager` to accept `video/*` downloads while still rejecting empty and non-media responses, and add an optional `onRecord` callback to `startGenerated`.

@@ -22,6 +22,7 @@ import {
   LONG_IMAGE_GESTURE_GAP_MS,
   renderLoopingVideo,
 } from "../src/preview/index.ts";
+import { previewStyle } from "../src/preview/styles.ts";
 
 function createPreviewEnv() {
   const OriginalCSSStyleSheet = globalThis.CSSStyleSheet;
@@ -3536,4 +3537,209 @@ test("renderLoopingVideo fires onError once for post-playback errors and ignores
   dispose();
   for (const fn of listeners.get("error") ?? []) fn();
   assert.equal(errorCount, 1);
+});
+
+test("holding Alt hides preview chrome, suppresses browser/page Alt defaults while open, keeps shortcuts, and resets cleanly", async () => {
+  const { FakeElement, doc, host, i18n, restore } = createPreviewEnv();
+  try {
+    const target = new FakeElement("a");
+    const downloads = [];
+    const blurred = [];
+    const dispatchKey = (type, props) => {
+      let stopped = false;
+      const event = Object.assign(new Event(type, { cancelable: true }), props);
+      event.stopPropagation = () => {
+        stopped = true;
+      };
+      doc.dispatchEvent(event);
+      return { prevented: event.defaultPrevented, stopped };
+    };
+
+    createPreviewEngine(
+      host,
+      {
+        findTarget: (node) => (node === target ? target : null),
+        getTargetId: () => "alt-clean-view",
+        resolveGallery: () => ({
+          id: "alt-clean-view",
+          items: [
+            {
+              originalUrl: "https://example.com/alt-1.png",
+              loadImage: async () =>
+                Object.assign(new FakeElement("img"), {
+                  naturalWidth: 400,
+                  naturalHeight: 300,
+                }),
+            },
+            {
+              originalUrl: "https://example.com/alt-2.png",
+              loadImage: async () =>
+                Object.assign(new FakeElement("img"), {
+                  naturalWidth: 400,
+                  naturalHeight: 300,
+                }),
+            },
+          ],
+        }),
+      },
+      i18n,
+      {
+        settings: () => ({
+          enablePreview: true,
+          hoverDelay: 0,
+          holdDelay: 20,
+          overlayDelay: 0,
+          downloadNoticeMs: 10,
+          showFavoriteCount: false,
+        }),
+        subscribeSettings() {},
+        download: async (file) => {
+          downloads.push(file.url);
+          return "completed";
+        },
+      }
+    );
+
+    const panel = host.root.children[0];
+    const header = panel.children[3];
+    const counter = header.children[2];
+    const pageNumber = counter.children[0];
+    const focusedBtn = header.children[1];
+    header.contains = (el) => el === focusedBtn;
+    focusedBtn.blur = () => blurred.push("header-btn");
+    host.root.activeElement = focusedBtn;
+
+    // 1. Holding Alt while preview is hidden does not prevent browser defaults,
+    //    but marks chrome-hidden so opening enters clean view immediately.
+    const preAltDown = dispatchKey("keydown", { key: "Alt", altKey: true });
+    assert.equal(preAltDown.prevented, false);
+    assert.equal(preAltDown.stopped, false);
+    assert.equal(panel.classList.classes.has("chrome-hidden"), true);
+    assert.deepEqual(blurred, ["header-btn"]);
+
+    const move = (altKey) => {
+      const event = Object.assign(new Event("pointermove"), {
+        pointerType: "mouse",
+        clientX: 100,
+        clientY: 100,
+        ctrlKey: false,
+        metaKey: false,
+        altKey,
+      });
+      Object.defineProperty(event, "target", { value: target });
+      doc.dispatchEvent(event);
+    };
+    move(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(panel.hidden, false);
+    assert.equal(panel.classList.classes.has("chrome-hidden"), true);
+    assert.equal(panel.classList.classes.has("interactive"), false);
+
+    // Releasing Alt while preview is visible suppresses menu focus and restores chrome.
+    const altUp = dispatchKey("keyup", { key: "Alt", altKey: false });
+    assert.equal(altUp.prevented, true);
+    assert.equal(altUp.stopped, true);
+    assert.equal(panel.classList.classes.has("chrome-hidden"), false);
+
+    // 2. Pressing Alt while open suppresses defaults without making preview interactive.
+    const openAltDown = dispatchKey("keydown", { key: "Alt", altKey: true });
+    assert.equal(openAltDown.prevented, true);
+    assert.equal(openAltDown.stopped, true);
+    assert.equal(panel.classList.classes.has("chrome-hidden"), true);
+    assert.equal(panel.classList.classes.has("interactive"), false);
+
+    // Non-script Alt+* keys are blocked while preview is open.
+    const altLeftHover = dispatchKey("keydown", {
+      key: "ArrowLeft",
+      altKey: true,
+    });
+    assert.equal(altLeftHover.prevented, true);
+    assert.equal(altLeftHover.stopped, true);
+    assert.equal(pageNumber.textContent, "1/2");
+
+    // 3. Script shortcuts stay active while Alt is held.
+    // Alt+Ctrl+Shift enters fullscreen.
+    const altShift = dispatchKey("keydown", {
+      key: "Shift",
+      altKey: true,
+      ctrlKey: true,
+      repeat: false,
+    });
+    assert.equal(altShift.prevented, true);
+    assert.equal(altShift.stopped, true);
+    assert.equal(panel.classList.classes.has("fullscreen"), true);
+
+    // Non-script Alt+f in pinned/fullscreen mode is blocked.
+    const altF = dispatchKey("keydown", { key: "f", altKey: true });
+    assert.equal(altF.prevented, true);
+    assert.equal(altF.stopped, true);
+
+    // Alt+D and macOS Option+D (key "∂", code "KeyD") trigger download.
+    const altD = dispatchKey("keydown", {
+      key: "d",
+      altKey: true,
+      repeat: false,
+    });
+    assert.equal(altD.prevented, true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const optD = dispatchKey("keydown", {
+      key: "∂",
+      code: "KeyD",
+      altKey: true,
+      repeat: false,
+    });
+    assert.equal(optD.prevented, true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(downloads, [
+      "https://example.com/alt-1.png",
+      "https://example.com/alt-1.png",
+    ]);
+
+    // Alt+ArrowRight turns page while Alt is held.
+    const altRight = dispatchKey("keydown", {
+      key: "ArrowRight",
+      altKey: true,
+    });
+    assert.equal(altRight.prevented, true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(pageNumber.textContent, "2/2");
+
+    // Alt+Escape dismisses preview while preserving chrome-hidden until released.
+    const altEsc = dispatchKey("keydown", { key: "Escape", altKey: true });
+    assert.equal(altEsc.prevented, true);
+    assert.equal(panel.hidden, true);
+    assert.equal(panel.classList.classes.has("chrome-hidden"), true);
+
+    // 4. pointermove(altKey: false), window blur, and visibilitychange reset chrome-hidden.
+    move(false);
+    assert.equal(panel.classList.classes.has("chrome-hidden"), false);
+
+    dispatchKey("keydown", { key: "Alt", altKey: true });
+    assert.equal(panel.classList.classes.has("chrome-hidden"), true);
+    doc.defaultView.dispatchEvent(new Event("blur"));
+    assert.equal(panel.classList.classes.has("chrome-hidden"), false);
+
+    dispatchKey("keydown", { key: "Alt", altKey: true });
+    assert.equal(panel.classList.classes.has("chrome-hidden"), true);
+    doc.hidden = true;
+    doc.dispatchEvent(new Event("visibilitychange"));
+    assert.equal(panel.classList.classes.has("chrome-hidden"), false);
+  } finally {
+    restore();
+  }
+});
+
+test("previewStyle defines chrome-hidden fade rules and reduced-motion override", () => {
+  assert.match(previewStyle, /\.hover-preview\.chrome-hidden \.preview-header/);
+  assert.match(previewStyle, /visibility:\s*hidden;/);
+  assert.match(previewStyle, /pointer-events:\s*none;/);
+  assert.match(
+    previewStyle,
+    /\.hover-preview\.chrome-hidden \.preview-progress/
+  );
+  assert.match(
+    previewStyle,
+    /\.hover-preview\.chrome-hidden\[data-long-image="true"\]:not\(\.interactive\):not\(\.fullscreen\)::after/
+  );
+  assert.match(previewStyle, /transition:\s*none;/);
 });
