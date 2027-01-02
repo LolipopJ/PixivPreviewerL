@@ -44,6 +44,15 @@ type DynamicNumber = number | (() => number);
 
 interface Options {
   namespace: string;
+  generators?: Record<
+    string,
+    (input: {
+      url: string;
+      onProgress: (percent: number) => void;
+      onBytes: (loaded: number) => void;
+      signal: AbortSignal;
+    }) => Promise<Blob>
+  >;
   buildRequestOptions?: (record: DownloadRecord) => RequestPolicy;
   resolveRecordLink?: (record: DownloadRecord) => string | undefined;
   stallTimeoutMs?: DynamicNumber;
@@ -376,11 +385,20 @@ export function createDownloadManager(options: Options) {
       )
         return;
       const photo = input ?? previous!;
+      const generate = photo.generator
+        ? options.generators?.[photo.generator]
+        : undefined;
+      if (photo.generator && !generate) return;
       const resolveDirectory = input?.resolveDirectory;
       const now = Date.now();
       pending.add(id);
       const record: DownloadRecord = {
         url: photo.url,
+        ...(generate && {
+          generator: photo.generator,
+          generated: true,
+          progress: 0,
+        }),
         filename: photo.filename,
         alternates: photo.alternates,
         thumbnail: photo.thumbnail,
@@ -396,7 +414,14 @@ export function createDownloadManager(options: Options) {
         error: undefined,
       };
       return transfer(record, resolveDirectory, progress, (report, signal) =>
-        loadOriginal(record, report, signal)
+        generate
+          ? generate({
+              url: record.url,
+              signal,
+              onProgress: (progress) => report({ progress }),
+              onBytes: (loaded) => report({ loaded }),
+            })
+          : loadOriginal(record, report, signal)
       );
     });
     if (result) {

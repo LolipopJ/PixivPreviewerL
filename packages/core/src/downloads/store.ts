@@ -4,6 +4,8 @@ export interface DownloadSource {
 }
 
 export interface DownloadInput {
+  /** 使用已注册的生成器处理源地址，重试时沿用原生成器。 */
+  generator?: string;
   url: string;
   filename: string;
   /** 主地址失败时依次尝试的备用地址；成功后记录实际使用的地址与文件名。 */
@@ -35,7 +37,7 @@ export interface DownloadRecord extends Omit<
   total: number | null;
   /** 生成下载的 0-100 进度；普通下载使用 `loaded` / `total`。 */
   progress?: number;
-  /** 生成下载无法从历史记录重试。 */
+  /** 只有指定了生成器的生成下载才能从历史记录重试。 */
   generated?: boolean;
   error?: "timeout" | "request";
 }
@@ -44,16 +46,16 @@ export function isFinished(status: DownloadStatus) {
   return status === "completed" || status === "sent";
 }
 
-export function isRetryable(record: DownloadRecord) {
+export function canRetry(record: DownloadRecord) {
   return (
-    !record.generated &&
+    (!record.generated || !!record.generator) &&
     record.status !== "downloading" &&
-    !isFinished(record.status)
+    record.status !== "completed"
   );
 }
 
-export function canRetry(record: DownloadRecord) {
-  return !record.generated && (isRetryable(record) || record.status === "sent");
+export function isRetryable(record: DownloadRecord) {
+  return canRetry(record) && record.status !== "sent";
 }
 
 export function resolveRecordStatus(

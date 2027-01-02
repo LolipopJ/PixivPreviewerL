@@ -328,6 +328,7 @@ onDomReady(() => {
     ? undefined
     : createDownloadManager({
         namespace: "xpreviewer",
+        generators: { gif: createTwitterGif },
         buildRequestOptions: () => ({ anonymous: true }),
         resolveRecordLink: (record) => record.recordLink,
       });
@@ -363,27 +364,14 @@ onDomReady(() => {
             media.posterUrl,
             "360x360"
           );
-          if (getActiveSettings().gifDownloadFormat === "mp4") {
-            return downloads.start(
-              { ...input, filename: `${media.asset}.mp4`, thumbnail },
-              onProgress
-            );
-          }
-          return downloads.startGenerated(
+          const format = getActiveSettings().gifDownloadFormat;
+          return downloads.start(
             {
-              filename: `${media.asset}.gif`,
-              recordLink: input.recordLink,
+              ...input,
+              filename: `${media.asset}.${format}`,
               thumbnail,
-              resolveDirectory: input.resolveDirectory,
-              createBlob: (report, signal, onBytes) =>
-                createTwitterGif({
-                  url: media.animatedUrl!,
-                  onProgress: report,
-                  onBytes,
-                  signal,
-                }),
+              generator: format === "gif" ? "gif" : undefined,
             },
-            undefined,
             onProgress
           );
         }

@@ -139,13 +139,6 @@ const panelCss = `
   }
 `;
 
-function failedDownload(record: DownloadRecord) {
-  return (
-    !record.generated &&
-    (record.status === "failed" || record.status === "cancelled")
-  );
-}
-
 export interface DownloadPanelOptions {
   onOpen?: () => void;
   /** 自定义浮动栏按钮的内容；不传时使用内置下载图标。 */
@@ -436,14 +429,14 @@ export function mountDownloadPanel(
   });
   const retry = button(async () => {
     if (retryingFailed) return;
-    const failed = records.filter(failedDownload);
+    const failed = records.filter(isRetryable);
     retryingFailed = true;
     retry.disabled = true;
     try {
       await Promise.allSettled(failed.map(({ id }) => manager.retry(id)));
     } finally {
       retryingFailed = false;
-      retry.disabled = !records.some(failedDownload);
+      retry.disabled = !records.some(isRetryable);
     }
   });
   const dismiss = button(() => {
@@ -483,7 +476,7 @@ export function mountDownloadPanel(
     if (panel.hidden) return;
 
     clear.disabled = completed === 0;
-    retry.disabled = retryingFailed || !records.some(failedDownload);
+    retry.disabled = retryingFailed || attention === 0;
     dismiss.disabled = attention === 0;
     summary.textContent = records.length
       ? i18n.format("downloadSummary", active, completed, attention)

@@ -807,6 +807,14 @@ test("readGallery and resolveTargetStatus handle quoted tweets with nested artic
     value: { origin, pathname: "/owner/status/999" },
   });
   try {
+    const reply = new FakeElement("article");
+    const player = reply.append(new FakeElement("div"));
+    player.append(
+      new FakeVideo("https://video.twimg.com/tweet_video/Reply.mp4")
+    );
+    assert.equal(resolveTargetStatus(player), undefined);
+    assert.equal(readGallery(player), undefined);
+
     const bareQuote = new FakeElement("div", {
       "data-slot": "embedded-tweet-frame",
     });

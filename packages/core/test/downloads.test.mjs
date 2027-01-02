@@ -419,6 +419,39 @@ test("generated downloads report percent progress and complete into history", as
   assert.equal((await manager.records()).length, 0);
 });
 
+test("retry regenerates a GIF from its stored source after reload", async () => {
+  arrange();
+  const url = "https://video.twimg.com/tweet_video/clip.mp4";
+  const namespace = "gif-retry";
+  const manager = createDownloadManager({
+    namespace,
+    generators: {
+      gif: async () => {
+        throw new Error("encode failed");
+      },
+    },
+  });
+  assert.equal(
+    await manager.start({ url, filename: "clip.gif", generator: "gif" }),
+    "failed"
+  );
+  const [record] = await manager.records();
+  assert.equal(isRetryable(record), true);
+  let source;
+  const next = createDownloadManager({
+    namespace,
+    generators: {
+      gif: async (input) => {
+        source = input.url;
+        return new Blob(["gif"], { type: "image/gif" });
+      },
+    },
+  });
+  assert.equal(await next.retry(record.id), "completed");
+  assert.equal(source, url);
+  assert.equal((await next.records())[0].filename, "clip.gif");
+});
+
 test("failed generated downloads cannot be retried but can be removed", async () => {
   arrange();
   const manager = createDownloadManager({ namespace: "generated-failed" });

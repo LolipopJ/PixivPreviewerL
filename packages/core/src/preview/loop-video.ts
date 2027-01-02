@@ -17,8 +17,7 @@ export function renderLoopingVideo(
   video.preload = "auto";
   video.draggable = false;
   video.disablePictureInPicture = true;
-  let starting = false;
-  let ready = false;
+  let started = false;
   let failed = false;
   let disposed = false;
   let fallbackTimer: number | undefined;
@@ -38,25 +37,24 @@ export function renderLoopingVideo(
   };
 
   const play = () => {
-    if (starting || ready || failed || disposed || signal.aborted) return;
+    if (started || failed || disposed || signal.aborted) return;
     const width = video.videoWidth;
     const height = video.videoHeight;
     if (!width || !height) return;
-    starting = true;
+    started = true;
     clearFallback();
     if (video.parentElement !== container) container.append(video);
     void video
       .play()
       .then(() => {
         if (failed || disposed || signal.aborted) return;
-        ready = true;
         onReady(width, height);
       })
       .catch(fail);
   };
 
   const onCanPlay = () => {
-    if (starting || ready || failed || disposed || signal.aborted) return;
+    if (started || failed || disposed || signal.aborted) return;
     if (video.readyState >= 4) {
       play();
       return;

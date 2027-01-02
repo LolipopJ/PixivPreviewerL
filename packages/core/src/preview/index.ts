@@ -1048,10 +1048,16 @@ export function createPreviewEngine<Target extends Element, Context = unknown>(
 
   function fallbackToStatic() {
     clearCustomMedia();
-    if (displayed) {
+    const item = session?.gallery.items[session.requestedIndex];
+    if (
+      displayed &&
+      session &&
+      item &&
+      displayedScrollKey === getLongImageScrollKey(session.gallery.id, item)
+    ) {
       fit(displayed.naturalWidth, displayed.naturalHeight);
-    } else if (imageLoading) {
-      showLoading(false);
+    } else if (imageLoading || displayed) {
+      showLoading(Boolean(displayed), imageLoading ? "loading" : "retry");
     } else {
       dismiss();
       return;

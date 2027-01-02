@@ -3340,6 +3340,7 @@ test("per-page badges, generated download progress, and custom media click-to-tu
     thumb.naturalWidth = 400;
     thumb.naturalHeight = 300;
     let progressCallback;
+    let failVideo;
     let renderedPage;
     let disposeCount = 0;
 
@@ -3355,6 +3356,7 @@ test("per-page badges, generated download progress, and custom media click-to-tu
             {
               originalUrl: "https://video.twimg.com/tweet_video/clip.mp4",
               previewUrl: "https://pbs.twimg.com/tweet_video_thumb/clip.jpg",
+              loadImage: async () => undefined,
               badges: [{ text: "GIF", background: "rgb(14, 116, 144)" }],
               width: 400,
               height: 300,
@@ -3371,7 +3373,8 @@ test("per-page badges, generated download progress, and custom media click-to-tu
             },
           ],
         }),
-        renderCustomMedia({ pageIndex, container, onReady }) {
+        renderCustomMedia({ pageIndex, container, onReady, onError }) {
+          failVideo = onError;
           renderedPage = pageIndex;
           if (pageIndex !== 0) return false;
           const video = new FakeElement("video");
@@ -3446,6 +3449,15 @@ test("per-page badges, generated download progress, and custom media click-to-tu
     assert.equal(renderedPage, 1);
     assert.equal(disposeCount, 1);
     assert.equal(meta.children.length, 0);
+
+    // Return to the GIF, whose poster failed while the video was playing.
+    header.children[2].dispatchEvent(new Event("click"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(custom.hidden, false);
+    failVideo();
+    const loading = panel.children[2];
+    assert.equal(loading.hidden, false);
+    assert.equal(loading.children[1].hidden, false);
   } finally {
     restore();
   }

@@ -6,7 +6,6 @@ const mediaLinkSelector =
   'a[href*="/status/"][href*="/photo/"], a[href*="/status/"][href*="/video/"]';
 const photoPath = /^\/(?:\w+|i\/web)\/status\/(\d+)\/photo\/([1-9]\d*)\/?$/;
 const videoPath = /^\/(?:\w+|i\/web)\/status\/(\d+)\/video\/([1-9]\d*)\/?$/;
-const statusPagePath = /^\/(?:\w+|i\/web)\/status\/(\d+)(?:\/|$)/;
 const mediaPrefix = "https://pbs.twimg.com/media/";
 const mediaPath = /^\/media\/([\w-]+)(?:\.([a-z]+))?(?::[\w-]+)?$/i;
 const gifThumbPrefix = "https://pbs.twimg.com/tweet_video_thumb/";
@@ -461,11 +460,6 @@ export function readGifFromContainer(container: Element): Photo | undefined {
   return undefined;
 }
 
-function readStatusFromLocation(): string | undefined {
-  if (typeof location === "undefined") return undefined;
-  return statusPagePath.exec(location.pathname)?.[1];
-}
-
 export function resolveTargetStatus(target: Element): string | undefined {
   if (target instanceof HTMLAnchorElement) {
     return mediaLink(target)?.status;
@@ -487,14 +481,7 @@ export function resolveTargetStatus(target: Element): string | undefined {
         if (fromQuoteHref) return fromQuoteHref;
       }
     }
-    const fromContainer = resolveArticleTweetId(container);
-    if (fromContainer) return fromContainer;
-  }
-  if (
-    !target.closest?.(quotedFrameSelector) &&
-    !target.closest?.('[role="article"][data-href]')
-  ) {
-    return readStatusFromLocation();
+    return resolveArticleTweetId(container);
   }
   return undefined;
 }

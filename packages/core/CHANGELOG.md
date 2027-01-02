@@ -10,7 +10,12 @@ This file records notable changes to `@previewer/core`, the shared foundation us
 
 - Support optional per-page `badges` on `PreviewGalleryItem` in `createPreviewEngine`, advance pageable custom media on click when `customMediaPaging` is enabled, drive main preview download button progress from `record.progress` for generated downloads, and detect `<video>` dimensions in `readTargetImageSize`.
 - Add `renderLoopingVideo` to `@previewer/core/preview` so platforms share off-DOM looping video buffering, cleanup, and post-playback error fallback.
-- Add `isMediaBlob` to `@previewer/core/downloads` (used by `createDownloadManager`) to accept `video/*` downloads while still rejecting empty and non-media responses, and add an optional `onRecord` callback to `startGenerated`.
+- Use the internal `isMediaBlob` helper in `createDownloadManager` to accept `video/*` downloads while still rejecting empty and non-media responses, and add an optional `onRecord` callback to `startGenerated`.
+
+### Fixed
+
+- Show a retry button when playback and poster loading both fail after a page turn so the previous image cannot be mistaken for the current poster.
+- Allow individual and bulk retries to rebuild files with registered generators. Include interrupted downloads in bulk retries.
 
 ## [2026.1231.0] - 2026-12-31
 

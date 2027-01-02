@@ -9,6 +9,11 @@
 - Support hover preview and downloading for X GIF tweets (including embedded/attributed GIFs such as `2138142867533201474`, mixed photo+GIF galleries in DOM order, quoted-tweet GIFs, and `/media` grid tiles) while excluding regular videos: reuse `@previewer/core/preview`'s `renderLoopingVideo` with post-playback error fallback, show a per-page `GIF` badge, keep static poster thumbnails in the download list, isolate gallery video scanning to the tweet or quote container, and ignore attribution links inside `[data-press-control]` during target and tweet-ID resolution.
 - Add the **GIF download format** (`gifDownloadFormat`) setting across all 8 languages, defaulting to animated `.gif` (single-pass WebCodecs `VideoDecoder` + `gifenc` streaming transcode capped at 20 fps / 720 px with timeline-grid sampling, accurate final-frame duration, synchronous `VideoFrame` close with decode-queue backpressure, abortable stalled decode, serialized transcoding, `stsz` allocation bounds check, Dedicated Web Worker via `@resource gifenc`, and chunked main-thread fallback) with an option to save the original `.mp4` file directly.
 
+### Fixed
+
+- Retry failed or interrupted GIF downloads individually or in bulk using the original MP4 URL and export format.
+- Skip embedded GIFs whose post cannot be identified so downloads and likes cannot target the thread owner by mistake.
+
 ## [2026.1231.0] - 2026-12-31
 
 ### Fixed
